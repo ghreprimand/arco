@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Undo checkpoints in Git projects no longer leave temporary packs in the repository each time a capture fails or times out, and no longer copy large files. Files over 32 MiB that are new or changed are left out, counted on the changed-files line and left as they are by undo. When new or changed files exceed 1 GiB, the checkpoint is skipped with a notice. A checkpoint that misses the two-second start window is cancelled instead of finishing in the background. Updating does not remove leftovers from earlier versions; read the checkpoint guide before deleting any.
+
 - Codex Chat and original-worker handoffs accept an installed Codex that reports an optional feature as deprecated and disabled. Required tool restrictions still apply.
 
 - Docs: `POST /api/files/write` and `POST /api/image/write` now state that a workflow id binds to the server's registered project root (body `cwd` ignored), and that a bare `cwd` must be a root the server already knows.

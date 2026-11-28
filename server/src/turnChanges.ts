@@ -61,14 +61,15 @@ export async function summarizeTurnChanges(cwd: string, from: string, to: string
   } catch { return null; }
 }
 
-// A timed-out pre-turn capture may finish later, but its result is discarded:
-// the worker can already be editing by then and the ref is not a safe baseline.
-export async function timelyCheckpoint<T>(capture: Promise<T | null>, timeoutMs = 2000): Promise<T | null> {
+// A timed-out pre-turn capture is never used: the worker can already be
+// editing by then and the ref is not a safe baseline. `onTimeout` lets the
+// caller cancel it so it stops and publishes nothing.
+export async function timelyCheckpoint<T>(capture: Promise<T | null>, timeoutMs = 2000, onTimeout?: () => void): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       capture.catch(() => null),
-      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); }),
+      new Promise<null>(resolve => { timer = setTimeout(() => { onTimeout?.(); resolve(null); }, timeoutMs); }),
     ]);
   } finally { if (timer) clearTimeout(timer); }
 }

@@ -25,7 +25,7 @@ import { restoreLegacyTar } from './legacyTarRestore.js';
 // would mutate the user's real index). Always pass GIT_INDEX_FILE, and always
 // use execFile with an argv array (no shell string interpolation).
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setImmediate } from 'node:timers/promises';
 import { promises as fs } from 'node:fs';
@@ -89,6 +89,9 @@ export interface CreateCheckpointArgs {
   // Internal admission token for the restore's own safety snapshot.
   restoreOwner?: symbol;
   onSkipped?: (message: string) => void;
+  // Cancels the capture: running Git commands are stopped, the operation's
+  // objects are discarded and no ref is published.
+  signal?: AbortSignal;
 }
 
 export interface CheckpointResult {
@@ -113,11 +116,15 @@ async function runGit(
   cwd: string,
   args: string[],
   extraEnv?: NodeJS.ProcessEnv,
+  timeout = GIT_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<{ stdout: string; stderr: string; code: number }> {
+  if (signal?.aborted) return { stdout: '', stderr: 'aborted', code: 1 };
   try {
     const { stdout, stderr } = await execFileAsync('git', args, {
       cwd,
-      timeout: GIT_TIMEOUT_MS,
+      timeout,
+      ...(signal ? { signal } : {}),
       maxBuffer: GIT_MAX_BUFFER,
       env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
     });
@@ -155,8 +162,8 @@ function refFor(workflowId: string, seq: number): string {
 
 // Count files in a tree object (recursive). Used for the fileCount surfaced to
 // the operator. `-r` recurses, one line per blob.
-async function countTreeFiles(cwd: string, gitDir: string, treeish: string): Promise<number> {
-  const out = await runGit(cwd, ['--git-dir', gitDir, 'ls-tree', '-r', '--name-only', treeish]);
+async function countTreeFiles(cwd: string, gitDir: string, treeish: string, env?: NodeJS.ProcessEnv): Promise<number> {
+  const out = await runGit(cwd, ['--git-dir', gitDir, 'ls-tree', '-r', '--name-only', treeish], env);
   if (out.code !== 0) return 0;
   return out.stdout.split('\n').filter((l) => l.trim().length > 0).length;
 }
@@ -194,6 +201,56 @@ async function pruneOldCheckpoints(
   }
 }
 
+// Write the checkpoint ref unless the capture was cancelled. A cancellation
+// that lands while update-ref runs is undone again, conditionally on the ref
+// still pointing at this capture, so a late capture never leaves an undo point.
+async function publishRef(cwd: string, gitDir: string, ref: string, sha: string, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
+  const update = await runGit(cwd, ['--git-dir', gitDir, 'update-ref', ref, sha]);
+  if (update.code !== 0) {
+    console.error(`[arco] gitSnapshots update-ref failed: ${update.stderr.trim()}`);
+    return false;
+  }
+  if (signal?.aborted) {
+    await withdrawRef(cwd, gitDir, ref, sha);
+    return false;
+  }
+  return true;
+}
+
+// Delete a checkpoint ref only while it still points at this capture.
+async function withdrawRef(cwd: string, gitDir: string, ref: string, sha: string): Promise<void> {
+  await runGit(cwd, ['--git-dir', gitDir, 'update-ref', '-d', ref, sha]);
+}
+
+// Sizes of the blobs just staged for `paths`, checked against the per-file
+// and included-total caps. Fails closed when the sizes cannot be read.
+async function stagedWithinCaps(cwd: string, gitDir: string, env: NodeJS.ProcessEnv, staged: Map<string, { mode: string; sha: string }>, paths: string[], signal?: AbortSignal): Promise<boolean> {
+  const shas = paths.map(p => staged.get(p)).filter((e): e is { mode: string; sha: string } => !!e && e.mode !== '160000').map(e => e.sha);
+  if (!shas.length) return true;
+  const sizes = await gitWithInput(cwd, ['--git-dir', gitDir, 'cat-file', '--batch-check=%(objectsize)'], shas.join('\n') + '\n', env, signal);
+  if (sizes === null) return false;
+  const values = sizes.split('\n').filter(Boolean).map(Number);
+  if (values.length !== shas.length || values.some(v => !Number.isFinite(v))) return false;
+  const fileCap = fileCapBytes(), totalCap = totalCapBytes();
+  if (fileCap > 0 && values.some(v => v > fileCap)) return false;
+  return !(totalCap > 0 && values.reduce((a, b) => a + b, 0) > totalCap);
+}
+
+function gitWithInput(cwd: string, args: string[], input: string, extraEnv: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string | null> {
+  return new Promise((resolve) => {
+    const child = spawn('git', args, { cwd, env: { ...process.env, ...extraEnv }, stdio: ['pipe', 'pipe', 'ignore'], ...(signal ? { signal } : {}) });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const timer = setTimeout(() => child.kill(), GIT_TIMEOUT_MS);
+    child.stdout.on('data', (chunk: Buffer) => { size += chunk.length; if (size <= GIT_MAX_BUFFER) chunks.push(chunk); else child.kill(); });
+    child.on('error', () => { clearTimeout(timer); resolve(null); });
+    child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 && size <= GIT_MAX_BUFFER ? Buffer.concat(chunks).toString('utf8') : null); });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
+
 async function createGitCheckpoint(
   args: CreateCheckpointArgs,
   gitDir: string,
@@ -215,29 +272,51 @@ async function createGitCheckpoint(
   // what the operator would see). On an unborn HEAD (fresh repo, no commits)
   // skip the read-tree and let add -A build the index from scratch.
   const snapEnv: NodeJS.ProcessEnv = { GIT_INDEX_FILE: snapIndex };
-  const protectedPaths = await providerHomePaths(await gitCheckpointWorkTree(cwd, gitDir));
+  const root = await gitCheckpointWorkTree(cwd, gitDir);
+  const protectedPaths = await providerHomePaths(root);
   if (protectedPaths.includes('.')) return null;
-  const headExists = (await runGit(cwd, ['--git-dir', gitDir, 'rev-parse', '--verify', 'HEAD'])).code === 0;
+  const signal = args.signal;
+  const headExists = (await runGit(cwd, ['--git-dir', gitDir, 'rev-parse', '--verify', 'HEAD'], undefined, GIT_TIMEOUT_MS, signal)).code === 0;
+  let quarantine: ObjectQuarantine | null = null;
+  let cleaned = false;
+  const cleanup = async () => {
+    cleaned = true;
+    await fs.rm(snapIndex, { force: true }).catch(() => {});
+    if (quarantine) await discardQuarantine(quarantine.dir);
+  };
 
   try {
-    if (headExists) {
-      const readTree = await runGit(cwd, ['--git-dir', gitDir, 'read-tree', 'HEAD'], snapEnv);
-      if (readTree.code !== 0) {
-        console.error(`[arco] gitSnapshots read-tree failed: ${readTree.stderr.trim()}`);
-        return null;
-      }
-    }
-    // Stage the whole working tree into the SEPARATE index (never the user's).
-    const add = await runGit(cwd, ['--git-dir', gitDir, 'add', '-A', '--', ':/', ...protectedPaths.map(p => `:(top,exclude,literal)${p}`)], snapEnv);
-    if (add.code !== 0) {
-      console.error(`[arco] gitSnapshots add -A failed: ${add.stderr.trim()}`);
+    if (headExists && !(await seedFromHead(cwd, gitDir, snapEnv, signal))) {
+      console.error('[arco] gitSnapshots read-tree failed');
       return null;
     }
-    if (protectedPaths.length) {
-      const drop = await runGit(cwd, ['--git-dir', gitDir, 'rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', ...protectedPaths.map(p => `:(top,literal)${p}`)], snapEnv);
-      if (drop.code !== 0) return null;
+    // Scope before staging: nothing is hashed until large inputs are known.
+    const scope = await scanGitScope(cwd, gitDir, root, snapEnv, protectedPaths, signal);
+    if (!scope) return null;
+    if (exceedsTotalCap(scope)) {
+      args.onSkipped?.(CHECKPOINT_SKIP_NOTICE);
+      console.error(`[arco] [${workflowId.slice(0, 8)}] gitSnapshots: snapshot skipped — new or changed files exceed the included-total cap (ARCO_CHECKPOINT_TOTAL_CAP_BYTES)`);
+      return null;
     }
-    const writeTree = await runGit(cwd, ['--git-dir', gitDir, 'write-tree'], snapEnv);
+    const skipped = scope.largePaths;
+    quarantine = await openQuarantine(cwd, gitDir, signal);
+    if (!quarantine) return null;
+    const workEnv: NodeJS.ProcessEnv = { ...snapEnv, ...quarantine.env };
+    // Stage the measured paths into the SEPARATE index (never the user's).
+    const staged = await stageGitScope(cwd, gitDir, root, workEnv, {
+      staged: scope.stagePaths,
+      removed: scope.removedPaths,
+      dropped: [...protectedPaths, ...skipped],
+      pinned: [],
+    }, signal);
+    if (!staged) return null;
+    // A measured file can still grow between the scan and staging; the
+    // staged blobs are checked against the same caps before anything is kept.
+    if (!(await stagedWithinCaps(cwd, gitDir, workEnv, staged, scope.stagePaths, signal))) {
+      console.error(`[arco] [${workflowId.slice(0, 8)}] gitSnapshots: files grew past the checkpoint caps while being captured`);
+      return null;
+    }
+    const writeTree = await runGit(cwd, ['--git-dir', gitDir, 'write-tree'], workEnv, GIT_TIMEOUT_MS, signal);
     if (writeTree.code !== 0) {
       console.error(`[arco] gitSnapshots write-tree failed: ${writeTree.stderr.trim()}`);
       return null;
@@ -249,7 +328,7 @@ async function createGitCheckpoint(
     // chain off the user's history. Identity is fixed so we don't depend on
     // (or pollute) the user's git config. Message carries the label + seq.
     const commitEnv: NodeJS.ProcessEnv = {
-      ...snapEnv,
+      ...workEnv,
       GIT_AUTHOR_NAME: 'arco-checkpoint',
       GIT_AUTHOR_EMAIL: 'checkpoint@arco.local',
       GIT_COMMITTER_NAME: 'arco-checkpoint',
@@ -259,6 +338,8 @@ async function createGitCheckpoint(
       cwd,
       ['--git-dir', gitDir, 'commit-tree', tree, '-m', `arco checkpoint: ${label} (seq ${seq})`],
       commitEnv,
+      GIT_TIMEOUT_MS,
+      signal,
     );
     if (commit.code !== 0) {
       console.error(`[arco] gitSnapshots commit-tree failed: ${commit.stderr.trim()}`);
@@ -266,21 +347,41 @@ async function createGitCheckpoint(
     }
     const sha = commit.stdout.trim();
     if (!sha) return null;
-
-    const ref = refFor(workflowId, seq);
-    const update = await runGit(cwd, ['--git-dir', gitDir, 'update-ref', ref, sha]);
-    if (update.code !== 0) {
-      console.error(`[arco] gitSnapshots update-ref failed: ${update.stderr.trim()}`);
+    const fileCount = await countTreeFiles(cwd, gitDir, tree, workEnv);
+    // Objects reach the real store only once the whole capture succeeded,
+    // and a cancelled capture publishes nothing.
+    if (signal?.aborted) return null;
+    if (!(await migrateQuarantine(quarantine, signal))) {
+      console.error('[arco] gitSnapshots: could not move checkpoint objects into the object store');
       return null;
     }
 
-    const fileCount = await countTreeFiles(cwd, gitDir, tree);
-    await pruneOldCheckpoints(cwd, gitDir, workflowId).catch(() => {});
+    const ref = refFor(workflowId, seq);
+    const metadataRoot = checkpointStoreRoot(cwd);
+    if (skipped.length) await writeSkippedManifest(cwd, workflowId, seq, skipped);
+    else await fs.rm(skippedManifestPath(cwd, workflowId, seq), { force: true }).catch(() => {});
+    if (!(await publishRef(cwd, gitDir, ref, sha, signal))) {
+      await fs.rm(skippedManifestPath(cwd, workflowId, seq), { force: true }).catch(() => {});
+      return null;
+    }
+    // Finish every await before the last cancellation check. If the deadline
+    // passed meanwhile, withdraw the ref so a turn that missed its cutoff has
+    // no undo point. After the check nothing awaits until the result reaches
+    // the caller, and pruning starts only for a kept checkpoint, so a
+    // discarded attempt never removes an older usable one.
+    await cleanup();
+    if (signal?.aborted) {
+      await withdrawRef(cwd, gitDir, ref, sha);
+      await fs.rm(skippedManifestPath(cwd, workflowId, seq), { force: true }).catch(() => {});
+      return null;
+    }
+    void pruneOldCheckpoints(cwd, gitDir, workflowId, metadataRoot).catch(() => {});
 
-    return { ref, fileCount, ts, backend: 'git', label };
+    return { ref, fileCount, ts, backend: 'git', label, ...(skipped.length ? { skippedLargeFiles: skipped.length } : {}) };
   } finally {
-    // Clean up the separate index; harmless if it's already gone.
-    await fs.rm(snapIndex, { force: true }).catch(() => {});
+    // Clean up the separate index and quarantine unless already done. A kept
+    // checkpoint has cleaned up before its last check, so no await runs here.
+    if (!cleaned) await cleanup();
   }
 }
 
@@ -308,7 +409,8 @@ async function createGitCheckpoint(
 // bytes backstops pathological many-small-file trees; over it the snapshot is
 // skipped entirely (null = "no checkpoint this turn"). Overrides:
 // ARCO_CHECKPOINT_FILE_CAP_BYTES / ARCO_CHECKPOINT_TOTAL_CAP_BYTES
-// (0 disables either). Caps apply only to this fallback, never to real repos.
+// (0 disables either). Git-backed checkpoints apply the same caps before
+// staging; see the Git-backed scope section below.
 const DEFAULT_FILE_CAP_BYTES = 32 * 1024 * 1024; // 32 MiB per file
 const DEFAULT_TOTAL_CAP_BYTES = 1024 * 1024 * 1024; // 1 GiB included total
 // `git add` re-hashes every listed file (the object store dedupes writes, not
@@ -343,6 +445,290 @@ function shadowGitDir(cwd: string): string {
   return path.join(checkpointStoreRoot(cwd), 'git');
 }
 
+// ── Operation-owned object quarantine ──
+//
+// Every checkpoint operation writes its new Git objects into its own
+// directory under the store's objects folder (`arco-incoming-*`), with the
+// real object store as an alternate so existing objects still dedupe. A
+// successful capture moves its finished objects into the real store before
+// its ref is published; a failed, timed-out or cancelled capture removes only
+// its own directory. Restore comparisons always discard theirs. Interrupted
+// staging therefore cannot leave temporary packs or loose objects in the
+// project, and nothing pre-existing in the store is ever deleted. Git refuses
+// ref updates while GIT_QUARANTINE_PATH is set, so a ref can never point at
+// objects that are about to be discarded. A directory left behind by a
+// crashed server is never swept automatically: its age and name alone do not
+// prove that no other process still owns it.
+const QUARANTINE_PREFIX = 'arco-incoming-';
+
+interface ObjectQuarantine {
+  dir: string;
+  objects: string;
+  env: NodeJS.ProcessEnv;
+}
+
+async function openQuarantine(cwd: string, gitDir: string, signal?: AbortSignal): Promise<ObjectQuarantine | null> {
+  const located = await runGit(cwd, ['--git-dir', gitDir, 'rev-parse', '--git-path', 'objects'], undefined, GIT_TIMEOUT_MS, signal);
+  if (located.code !== 0 || !located.stdout.trim()) return null;
+  const objects = path.resolve(cwd, located.stdout.trim());
+  const dir = await fs.mkdtemp(path.join(objects, QUARANTINE_PREFIX)).catch(() => null);
+  if (!dir) return null;
+  return { dir, objects, env: { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: objects, GIT_QUARANTINE_PATH: dir } };
+}
+
+async function discardQuarantine(dir: string): Promise<void> {
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+}
+
+// Make one finished object file visible in the real store under its final
+// name in a single step. A hard link does that directly. Where links are not
+// available the bytes are first copied to a temporary name that Git itself
+// treats as garbage (`tmp_obj_*`), then renamed, so no reader can see a
+// partly written object. An object that already exists is identical by
+// content address and is left alone.
+async function placeObject(src: string, dst: string): Promise<'placed' | 'existed' | 'failed'> {
+  try {
+    await fs.link(src, dst);
+    return 'placed';
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return 'existed';
+  }
+  const staged = path.join(path.dirname(dst), `tmp_obj_arco_${process.pid}_${randomUUID()}`);
+  try {
+    await fs.copyFile(src, staged, fs.constants.COPYFILE_EXCL);
+    try {
+      await fs.link(staged, dst);
+      return 'placed';
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return 'existed';
+      await fs.rename(staged, dst);
+      return 'placed';
+    }
+  } catch {
+    return 'failed';
+  } finally {
+    await fs.rm(staged, { force: true }).catch(() => {});
+  }
+}
+
+// Move completed objects into the real store, never Git's own incomplete
+// temporary files. Nothing placed under a final name is ever removed again,
+// even when a later step fails: another operation may already have found the
+// object or pack and published a ref that needs it. Pack data goes before its
+// index, so a pack only becomes usable once complete. A failure can therefore
+// leave unreferenced loose objects, or pack data without its index, which
+// ordinary `git gc` handles or which stay as bounded garbage. Cancellation is
+// checked between objects, so a cancelled capture stops moving promptly.
+async function migrateQuarantine(q: ObjectQuarantine, signal?: AbortSignal): Promise<boolean> {
+  try {
+    for (const name of await fs.readdir(q.dir)) {
+      if (!/^[0-9a-f]{2}$/.test(name)) continue;
+      const files = (await fs.readdir(path.join(q.dir, name))).filter(file => /^[0-9a-f]{38,62}$/.test(file));
+      if (!files.length) continue;
+      await fs.mkdir(path.join(q.objects, name), { recursive: true });
+      for (const file of files) {
+        if (signal?.aborted) return false;
+        if (await placeObject(path.join(q.dir, name, file), path.join(q.objects, name, file)) === 'failed') return false;
+      }
+    }
+    const packDir = path.join(q.dir, 'pack');
+    const indexes = (await fs.readdir(packDir).catch(() => [] as string[])).filter(name => /^pack-[0-9a-f]+\.idx$/.test(name));
+    if (indexes.length) await fs.mkdir(path.join(q.objects, 'pack'), { recursive: true });
+    for (const index of indexes) {
+      const base = index.slice(0, -'.idx'.length);
+      for (const name of [`${base}.pack`, `${base}.rev`, `${base}.bitmap`, index]) {
+        if (signal?.aborted) return false;
+        const src = path.join(packDir, name);
+        if (!name.endsWith('.idx') && !(await fs.access(src).then(() => true, () => false))) continue;
+        if (await placeObject(src, path.join(q.objects, 'pack', name)) === 'failed') return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ── Git-backed scope ──
+//
+// The scratch index starts from the HEAD tree but borrows the stat data of
+// the user's own index for entries that match HEAD (`read-tree -m`), so Git
+// can tell unchanged files apart without reading them. Only paths that may
+// differ from HEAD and untracked, non-ignored files are then measured. Large
+// changed or untracked files are left out of the checkpoint, recorded in the
+// skipped-path manifest, and preserved by undo; an unchanged committed large
+// file keeps its committed entry without being read. The remaining new or
+// modified bytes are bounded by the included-total cap: over it, the
+// checkpoint is skipped instead of copying them. Unchanged committed data is
+// never charged against that cap.
+interface GitScope {
+  largePaths: string[];
+  // The measured in-scope paths that may differ from the seed. Only these are
+  // staged, so a file appearing after the scan is never admitted unmeasured.
+  stagePaths: string[];
+  // Tracked paths that no longer hold a file or link; recorded as deletions.
+  removedPaths: string[];
+  eligibleBytes: number;
+}
+
+async function seedFromHead(cwd: string, gitDir: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
+  const index = env.GIT_INDEX_FILE!;
+  const userIndex = path.join(gitDir, 'index');
+  // Read-only use of the user's index: copy it, keep its timestamp so Git's
+  // racy-clean detection still applies, and merge HEAD into the copy.
+  const st = await fs.stat(userIndex).catch(() => null);
+  if (st) {
+    const copied = await fs.copyFile(userIndex, index).then(() => fs.utimes(index, st.atime, st.mtime)).then(() => true, () => false);
+    if (copied && (await runGit(cwd, ['--git-dir', gitDir, 'read-tree', '-m', 'HEAD'], env, GIT_TIMEOUT_MS, signal)).code === 0) return true;
+    await fs.rm(index, { force: true }).catch(() => {});
+  }
+  return (await runGit(cwd, ['--git-dir', gitDir, 'read-tree', 'HEAD'], env, GIT_TIMEOUT_MS, signal)).code === 0;
+}
+
+function gitPathList(stdout: string, protectedPaths: string[]): string[] {
+  return stdout.split('\0').filter(item => item && !item.endsWith('/') && !protectedPaths.some(folder => pathsOverlap(item, folder)));
+}
+
+async function scanGitScope(cwd: string, gitDir: string, root: string, env: NodeJS.ProcessEnv, protectedPaths: string[], signal?: AbortSignal): Promise<GitScope | null> {
+  const fileCap = fileCapBytes();
+  // Paths whose working file may differ from the seeded entry. Entries without
+  // borrowed stat data are listed too, so this errs toward measuring more.
+  const changed = await runGit(cwd, ['--git-dir', gitDir, 'diff-files', '--name-only', '-z', '--no-renames', '--', ':/'], env, GIT_TIMEOUT_MS, signal);
+  const untracked = await runGit(cwd, ['--git-dir', gitDir, 'ls-files', '-z', '--full-name', '--others', '--exclude-standard', '--', ':/'], env, GIT_TIMEOUT_MS, signal);
+  const seeded = await indexEntries(cwd, gitDir, env, signal);
+  if (changed.code !== 0 || untracked.code !== 0 || !seeded) return null;
+  const largePaths: string[] = [];
+  const stagePaths: string[] = [];
+  const removedPaths: string[] = [];
+  let eligibleBytes = 0;
+  const candidates = [...new Set([...gitPathList(changed.stdout, protectedPaths), ...gitPathList(untracked.stdout, protectedPaths)])];
+  for (let i = 0; i < candidates.length; i += 128) {
+    if (signal?.aborted) return null;
+    await Promise.all(candidates.slice(i, i + 128).map(async (rel) => {
+      const st = await fs.lstat(path.join(root, rel)).catch(() => null);
+      const entry = seeded.get(rel);
+      if (st?.isFile()) {
+        if (fileCap > 0 && st.size > fileCap) largePaths.push(rel);
+        else { eligibleBytes += st.size; stagePaths.push(rel); }
+      } else if (st?.isSymbolicLink() || (st?.isDirectory() && entry?.mode === '160000')) {
+        // Links and submodule commits are recorded without reading contents.
+        stagePaths.push(rel);
+      } else if (entry) {
+        // A tracked path that is gone, or is now a folder or special file, is
+        // recorded as a deletion without staging anything below it. Files in
+        // a folder that replaced it are listed and measured on their own.
+        removedPaths.push(rel);
+      }
+    }));
+  }
+  return { largePaths: largePaths.sort(), stagePaths: stagePaths.sort(), removedPaths: removedPaths.sort(), eligibleBytes };
+}
+
+// Stage-0 entries of a scratch index: path -> mode and blob id.
+async function indexEntries(cwd: string, gitDir: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Map<string, { mode: string; sha: string }> | null> {
+  const listed = await runGit(cwd, ['--git-dir', gitDir, 'ls-files', '-s', '-z', '--full-name', '--', ':/'], env, GIT_TIMEOUT_MS, signal);
+  if (listed.code !== 0) return null;
+  const entries = new Map<string, { mode: string; sha: string }>();
+  for (const line of listed.stdout.split('\0')) {
+    const match = /^(\d+) ([0-9a-f]+) (\d)\t(.+)$/s.exec(line);
+    if (match) entries.set(match[4], { mode: match[1], sha: match[2] });
+  }
+  return entries;
+}
+
+function exceedsTotalCap(scope: GitScope): boolean {
+  const cap = totalCapBytes();
+  return cap > 0 && scope.eligibleBytes > cap;
+}
+
+// Blob id and mode for each path of a tree, so a large file can be compared
+// with what the tree records without hashing it into the store.
+async function treeBlobs(cwd: string, gitDir: string, treeish: string): Promise<Map<string, { mode: string; sha: string }> | null> {
+  const out = await runGit(cwd, ['--git-dir', gitDir, 'ls-tree', '-r', '-z', '--full-tree', treeish]);
+  if (out.code !== 0) return null;
+  const blobs = new Map<string, { mode: string; sha: string }>();
+  for (const line of out.stdout.split('\0')) {
+    const match = /^(\d+) blob ([0-9a-f]+)\t(.+)$/s.exec(line);
+    if (match) blobs.set(match[3], { mode: match[1], sha: match[2] });
+  }
+  return blobs;
+}
+
+// Git resolves index and pathname arguments against the invocation prefix.
+function fromCwd(cwd: string, root: string, rel: string): string {
+  return path.relative(cwd, path.join(root, rel)).split(path.sep).join('/') || '.';
+}
+
+// Hash without -w: reads the file through the path's filters, writes nothing.
+async function matchesBlob(cwd: string, gitDir: string, root: string, rel: string, sha: string): Promise<boolean> {
+  const local = fromCwd(cwd, root, rel);
+  const out = await runGit(cwd, ['--git-dir', gitDir, 'hash-object', `--path=${local}`, '--', local], undefined, STAGE_TIMEOUT_MS);
+  return out.code === 0 && out.stdout.trim() === sha;
+}
+
+async function withPathspecFile<T>(specs: string[], fn: (file: string) => Promise<T>): Promise<T> {
+  const file = path.join(tmpdir(), `arco-pathspec-${process.pid}-${randomUUID()}.txt`);
+  await fs.writeFile(file, specs.join('\0') + '\0');
+  try { return await fn(file); }
+  finally { await fs.rm(file, { force: true }).catch(() => {}); }
+}
+
+interface GitStagePlan {
+  // The measured paths to stage; every other seeded entry stays as it is.
+  staged: string[];
+  // Seeded entries recorded as deletions before anything is staged.
+  removed: string[];
+  // Removed from the scratch index after staging.
+  dropped: string[];
+  // Recorded with an existing blob id instead of hashing the file again.
+  pinned: { path: string; mode: string; sha: string }[];
+}
+
+// Stage the working tree into a scratch index without hashing out-of-scope
+// large files.
+async function stageGitScope(cwd: string, gitDir: string, root: string, env: NodeJS.ProcessEnv, plan: GitStagePlan, signal?: AbortSignal): Promise<Map<string, { mode: string; sha: string }> | null> {
+  // Plain arguments in small batches: `git rm --pathspec-from-file` is
+  // refused when Git adds the invocation prefix of a subdirectory work tree.
+  const unstage = async (paths: string[], recursive: boolean): Promise<boolean> => {
+    for (let i = 0; i < paths.length; i += 200) {
+      const drop = await runGit(cwd, ['--git-dir', gitDir, 'rm', '--cached', ...(recursive ? ['-r'] : []), '-q', '--ignore-unmatch', '--',
+        ...paths.slice(i, i + 200).map(p => `:(top,literal)${p}`)], env, GIT_TIMEOUT_MS, signal);
+      if (drop.code !== 0) { console.error(`[arco] gitSnapshots rm --cached failed: ${drop.stderr.trim()}`); return false; }
+    }
+    return true;
+  };
+  if (!(await unstage(plan.removed, false))) return null;
+  const before = await indexEntries(cwd, gitDir, env, signal);
+  if (!before) return null;
+  // A measured path that disappears before staging fails the capture; the
+  // next turn captures again.
+  const add = plan.staged.length ? await withPathspecFile(plan.staged.map(p => `:(top,literal)${p}`), file =>
+    runGit(cwd, ['--git-dir', gitDir, 'add', '-A', '--pathspec-from-file', file, '--pathspec-file-nul'], env, GIT_TIMEOUT_MS, signal)) : { code: 0, stderr: '' };
+  if (add.code !== 0) {
+    console.error(`[arco] gitSnapshots add -A failed: ${add.stderr.trim()}`);
+    return null;
+  }
+  if (!(await unstage(plan.dropped, true))) return null;
+  for (const pin of plan.pinned) {
+    const set = await runGit(cwd, ['--git-dir', gitDir, 'update-index', '--add', '--cacheinfo', `${pin.mode},${pin.sha},${fromCwd(cwd, root, pin.path)}`], env);
+    if (set.code !== 0) return null;
+  }
+  // A measured file replaced by a folder before staging would make `add`
+  // record the folder's contents unmeasured. Any entry that was neither
+  // seeded nor measured fails the whole operation, and its objects are
+  // discarded with the quarantine.
+  const after = await indexEntries(cwd, gitDir, env, signal);
+  if (!after) return null;
+  const expected = new Set([...plan.staged, ...plan.pinned.map(pin => pin.path)]);
+  for (const file of after.keys()) {
+    if (!before.has(file) && !expected.has(file)) {
+      console.error('[arco] gitSnapshots: an unmeasured path appeared during staging');
+      return null;
+    }
+  }
+  return after;
+}
+
 interface SnapshotWalk {
   // cwd-relative POSIX paths a snapshot covers, sorted for determinism.
   files: string[];
@@ -363,6 +749,7 @@ async function collectSnapshotFiles(
   root: string,
   fileCap: number,
   totalCap: number,
+  signal?: AbortSignal,
 ): Promise<SnapshotWalk> {
   const files: string[] = [];
   const protectedPaths = await providerHomePaths(root);
@@ -374,7 +761,7 @@ async function collectSnapshotFiles(
   let remaining = Math.max(1, Math.floor(scanLimit('ARCO_CHECKPOINT_SCAN_ENTRIES', 20_000)));
   const deadline = performance.now() + scanLimit('ARCO_CHECKPOINT_SCAN_MS', 5000);
   while (stack.length > 0) {
-    if (remaining <= 0 || performance.now() >= deadline) return { files, skippedLargePaths, exceededTotal: false, exceededScan: true };
+    if (remaining <= 0 || performance.now() >= deadline || signal?.aborted) return { files, skippedLargePaths, exceededTotal: false, exceededScan: true };
     await setImmediate();
     const rel = stack.pop()!;
     const abs = rel ? path.join(root, rel) : root;
@@ -454,6 +841,8 @@ async function stagePathspecs(
   gitDir: string,
   indexFile: string,
   files: string[],
+  extraEnv: NodeJS.ProcessEnv = {},
+  signal?: AbortSignal,
 ): Promise<boolean> {
   if (files.length === 0) return true; // empty tree is a valid snapshot
   const pathspecFile = path.join(gitDir, `pathspec-${process.pid}-${randomUUID()}.tmp`);
@@ -469,9 +858,18 @@ async function stagePathspecs(
         cwd,
         timeout: STAGE_TIMEOUT_MS,
         maxBuffer: GIT_MAX_BUFFER,
-        env: { ...process.env, GIT_INDEX_FILE: indexFile },
+        env: { ...process.env, ...extraEnv, GIT_INDEX_FILE: indexFile },
+        ...(signal ? { signal } : {}),
       },
     );
+    // A listed file replaced by a folder before staging would bring the
+    // folder's contents in unwalked; such a staging fails as a whole.
+    const listed = await runGit(cwd, ['--git-dir', gitDir, '--work-tree', cwd, 'ls-files', '-z', '--full-name'], { ...extraEnv, GIT_INDEX_FILE: indexFile }, GIT_TIMEOUT_MS, signal);
+    const walked = new Set(files);
+    if (listed.code !== 0 || listed.stdout.split('\0').some(file => file && !walked.has(file))) {
+      console.error('[arco] gitSnapshots shadow staging failed: an unwalked path appeared during staging');
+      return false;
+    }
     return true;
   } catch (err) {
     console.error(`[arco] gitSnapshots shadow staging failed: ${(err as Error).message}`);
@@ -559,7 +957,9 @@ async function createShadowGitCheckpoint(args: CreateCheckpointArgs): Promise<Ch
   const label = args.label ?? `before turn ${seq}`;
   const ts = Date.now();
 
-  const walk = await collectSnapshotFiles(cwd, fileCapBytes(), totalCapBytes());
+  const signal = args.signal;
+  const walk = await collectSnapshotFiles(cwd, fileCapBytes(), totalCapBytes(), signal);
+  if (signal?.aborted) return null;
   if (walk.exceededTotal || walk.exceededScan) {
     args.onSkipped?.(CHECKPOINT_SKIP_NOTICE);
     console.error(
@@ -576,11 +976,19 @@ async function createShadowGitCheckpoint(args: CreateCheckpointArgs): Promise<Ch
   // here (unlike the revert path) because snapshotting never runs `-u`.
   // Per-operation naming prevents same-cwd workflows from sharing a lock.
   const snapIndex = path.join(gitDir, `snap-${process.pid}-${randomUUID()}.index`);
-  const env: NodeJS.ProcessEnv = { GIT_INDEX_FILE: snapIndex };
+  const quarantine = await openQuarantine(cwd, gitDir, signal);
+  if (!quarantine) return null;
+  const env: NodeJS.ProcessEnv = { GIT_INDEX_FILE: snapIndex, ...quarantine.env };
+  let cleaned = false;
+  const cleanup = async () => {
+    cleaned = true;
+    await fs.rm(snapIndex, { force: true }).catch(() => {});
+    await discardQuarantine(quarantine.dir);
+  };
   try {
-    if (!(await stagePathspecs(cwd, gitDir, snapIndex, walk.files))) return null;
+    if (!(await stagePathspecs(cwd, gitDir, snapIndex, walk.files, quarantine.env, signal))) return null;
 
-    const writeTree = await runGit(cwd, ['--git-dir', gitDir, 'write-tree'], env);
+    const writeTree = await runGit(cwd, ['--git-dir', gitDir, 'write-tree'], env, GIT_TIMEOUT_MS, signal);
     if (writeTree.code !== 0) {
       console.error(`[arco] gitSnapshots shadow write-tree failed: ${writeTree.stderr.trim()}`);
       return null;
@@ -599,6 +1007,8 @@ async function createShadowGitCheckpoint(args: CreateCheckpointArgs): Promise<Ch
       cwd,
       ['--git-dir', gitDir, 'commit-tree', tree, '-m', `arco checkpoint: ${label} (seq ${seq})`],
       commitEnv,
+      GIT_TIMEOUT_MS,
+      signal,
     );
     if (commit.code !== 0) {
       console.error(`[arco] gitSnapshots shadow commit-tree failed: ${commit.stderr.trim()}`);
@@ -606,23 +1016,36 @@ async function createShadowGitCheckpoint(args: CreateCheckpointArgs): Promise<Ch
     }
     const sha = commit.stdout.trim();
     if (!sha) return null;
-
-    const ref = refFor(workflowId, seq);
-    await writeSkippedManifest(cwd, workflowId, seq, [...walk.skippedLargePaths, ...(walk.skippedNestedPaths ?? [])], walk.skippedNestedPaths ?? []);
-    const update = await runGit(cwd, ['--git-dir', gitDir, 'update-ref', ref, sha]);
-    if (update.code !== 0) {
-      await fs.rm(skippedManifestPath(cwd, workflowId, seq), { force: true }).catch(() => {});
-      console.error(`[arco] gitSnapshots shadow update-ref failed: ${update.stderr.trim()}`);
+    const fileCount = await countTreeFiles(cwd, gitDir, tree, env);
+    if (signal?.aborted) return null;
+    if (!(await migrateQuarantine(quarantine, signal))) {
+      console.error('[arco] gitSnapshots: could not move shadow checkpoint objects into its object store');
       return null;
     }
 
-    await pruneOldCheckpoints(cwd, gitDir, workflowId, checkpointStoreRoot(cwd)).catch(() => {});
-    // Best-effort repack so pruned checkpoints' objects don't pile up loose.
-    await runGit(cwd, ['--git-dir', gitDir, 'gc', '--auto', '-q']).catch(() => {});
+    const ref = refFor(workflowId, seq);
+    await writeSkippedManifest(cwd, workflowId, seq, [...walk.skippedLargePaths, ...(walk.skippedNestedPaths ?? [])], walk.skippedNestedPaths ?? []);
+    if (!(await publishRef(cwd, gitDir, ref, sha, signal))) {
+      await fs.rm(skippedManifestPath(cwd, workflowId, seq), { force: true }).catch(() => {});
+      return null;
+    }
+
+    // Same contract as the Git-backed capture: every await finishes before
+    // the last cancellation check, and pruning starts only once kept.
+    await cleanup();
+    if (signal?.aborted) {
+      await withdrawRef(cwd, gitDir, ref, sha);
+      await fs.rm(skippedManifestPath(cwd, workflowId, seq), { force: true }).catch(() => {});
+      return null;
+    }
+    // Best-effort repack afterwards so pruned checkpoints' objects don't pile up loose.
+    void pruneOldCheckpoints(cwd, gitDir, workflowId, checkpointStoreRoot(cwd))
+      .then(() => runGit(cwd, ['--git-dir', gitDir, 'gc', '--auto', '-q']))
+      .catch(() => {});
 
     return {
       ref,
-      fileCount: await countTreeFiles(cwd, gitDir, tree),
+      fileCount,
       ts,
       backend: 'shadow-git',
       label,
@@ -630,7 +1053,7 @@ async function createShadowGitCheckpoint(args: CreateCheckpointArgs): Promise<Ch
       ...(walk.skippedLargePaths.length > 0 ? { skippedLargeFiles: walk.skippedLargePaths.length } : {}),
     };
   } finally {
-    await fs.rm(snapIndex, { force: true }).catch(() => {});
+    if (!cleaned) await cleanup();
   }
 }
 
@@ -750,7 +1173,14 @@ interface PreparedRestore {
   tree: string;
   env: NodeJS.ProcessEnv;
   index: string;
+  // Objects written while comparing or seeding are never kept.
+  quarantine: string;
   limitation?: string;
+}
+
+async function releasePrepared(p: { index: string; quarantine?: string }): Promise<void> {
+  await fs.rm(p.index, { force: true }).catch(() => {});
+  if (p.quarantine) await discardQuarantine(p.quarantine);
 }
 
 type PrepareOutcome = PreparedRestore | { problem: 'missing' | 'legacy' | 'failed' | 'too-large' | 'capped-overlap' | 'nested-overlap' | 'legacy-overlap' | 'provider-overlap'; limitation?: string };
@@ -773,8 +1203,16 @@ async function prepareGitRestore(cwd: string, gitDir: string, workflowId: string
   const root = await gitCheckpointWorkTree(cwd, gitDir);
   if (await protectedTree(cwd, gitDir, tree, root)) return { problem: 'provider-overlap' };
   const protectedPaths = await providerHomePaths(root);
+  // Paths left out when the target was captured stay out of the seed, so the
+  // restore neither deletes nor rewrites them. Checkpoints without a manifest
+  // recorded everything.
+  const targetSkipped = await readSkippedManifest(cwd, workflowId, seq);
+  if (!targetSkipped) {
+    console.error('[arco] gitSnapshots revert aborted: skipped-path manifest is unreadable');
+    return { problem: 'failed' };
+  }
   const index = scratchIndex(cwd, workflowId, seq);
-  const env: NodeJS.ProcessEnv = { GIT_INDEX_FILE: index };
+  const seedEnv: NodeJS.ProcessEnv = { GIT_INDEX_FILE: index };
   await fs.rm(index, { force: true }).catch(() => {});
   // Seed the scratch index from the LIVE working tree so every currently
   // present file (tracked + untracked) is registered there. `read-tree -u
@@ -786,42 +1224,58 @@ async function prepareGitRestore(cwd: string, gitDir: string, workflowId: string
   // seed so a revert never sweeps them even if a project failed to gitignore
   // .arco. Checkpoint trees normally don't contain .arco anyway (it's
   // gitignored in a project cwd), so the target tree won't re-create it.
-  const headExists = (await runGit(cwd, ['--git-dir', gitDir, 'rev-parse', '--verify', 'HEAD'], env)).code === 0;
-  if (headExists) {
-    const rt = await runGit(cwd, ['--git-dir', gitDir, 'read-tree', 'HEAD'], env);
-    if (rt.code !== 0) {
-      console.error(`[arco] gitSnapshots revert seed read-tree failed: ${rt.stderr.trim()}`);
-      await fs.rm(index, { force: true }).catch(() => {});
-      return { problem: 'failed' };
-    }
+  const headExists = (await runGit(cwd, ['--git-dir', gitDir, 'rev-parse', '--verify', 'HEAD'], seedEnv)).code === 0;
+  if (headExists && !(await seedFromHead(cwd, gitDir, seedEnv))) {
+    console.error('[arco] gitSnapshots revert seed read-tree failed');
+    await releasePrepared({ index });
+    return { problem: 'failed' };
   }
+  const scope = await scanGitScope(cwd, gitDir, root, seedEnv, protectedPaths);
+  if (!scope) { await releasePrepared({ index }); return { problem: 'failed' }; }
+  if (exceedsTotalCap(scope)) { await releasePrepared({ index }); return { problem: 'too-large' }; }
+  // A changed or untracked file over the per-file cap is never hashed into the
+  // store. If the target would write that path, its current bytes must already
+  // match the target, because neither the target nor the safety snapshot can
+  // hold them. An unchanged committed large file is held by HEAD and by the
+  // safety snapshot, so the restore may replace it.
+  const target = scope.largePaths.length ? await treeBlobs(cwd, gitDir, tree) : null;
+  if (scope.largePaths.length && !target) { await releasePrepared({ index }); return { problem: 'failed' }; }
+  const pinned: GitStagePlan['pinned'] = [];
+  for (const rel of scope.largePaths) {
+    const blob = target?.get(rel);
+    const overlapping = !blob && target && [...target.keys()].some(file => pathsOverlap(file, rel));
+    if (overlapping || (blob && !(await matchesBlob(cwd, gitDir, root, rel, blob.sha)))) {
+      console.error('[arco] gitSnapshots revert aborted: a file over the per-file cap overlaps the target tree');
+      await releasePrepared({ index });
+      return { problem: 'capped-overlap' };
+    }
+    if (blob) pinned.push({ path: rel, ...blob });
+  }
+  const quarantine = await openQuarantine(cwd, gitDir);
+  if (!quarantine) { await releasePrepared({ index }); return { problem: 'failed' }; }
+  const env: NodeJS.ProcessEnv = { ...seedEnv, ...quarantine.env };
   // NOTE: this used to be `add -A -- ':!.arco' ':!.git'`, but an
   // exclude-only pathspec makes git treat matched-but-IGNORED dirs as
   // explicitly requested — with a global `**/.arco/` ignore rule (the operator's
   // ~/.config/git/ignore) the add REFUSED (.arco "ignored by one of your
   // .gitignore files") and every revert in a repo containing .arco failed
-  // (found 2026-08-19). Plain `add -A` skips ignored files silently; the
-  // follow-up `rm --cached` then drops .arco from the seed where a project
-  // does NOT ignore it. Both must succeed — a seeded .arco would be swept
-  // from the working tree by `read-tree -u --reset` (it's absent from every
-  // checkpoint tree).
-  const add = await runGit(cwd, ['--git-dir', gitDir, 'add', '-A', '--', ':/', ...protectedPaths.map(p => `:(top,exclude,literal)${p}`)], env);
-  if (add.code !== 0) {
-    console.error(`[arco] gitSnapshots revert seed add -A failed: ${add.stderr.trim()}`);
-    await fs.rm(index, { force: true }).catch(() => {});
+  // (found 2026-08-19). Plain `add -A` with a positive `:/` skips ignored files
+  // silently; the dropped `.arco` then leaves the seed where a project does
+  // NOT ignore it. Both must succeed — a seeded .arco would be swept from the
+  // working tree by `read-tree -u --reset` (it's absent from every checkpoint
+  // tree).
+  const outOfScope = [...protectedPaths, ...scope.largePaths, ...targetSkipped.paths];
+  const stateDir = path.relative(root, path.join(await fs.realpath(cwd), '.arco')).split(path.sep).join('/');
+  // Only measured paths enter the seed. A file that appears after the scan is
+  // absent from the seed, so the restore leaves it in place.
+  const inScope = (file: string) => ![stateDir, ...targetSkipped.paths].some(out => pathsOverlap(file, out));
+  const staged = scope.stagePaths.filter(inScope);
+  if (!(await stageGitScope(cwd, gitDir, root, env, { staged, removed: scope.removedPaths.filter(inScope), dropped: [stateDir, ...outOfScope], pinned }))) {
+    console.error('[arco] gitSnapshots revert seed failed');
+    await releasePrepared({ index, quarantine: quarantine.dir });
     return { problem: 'failed' };
   }
-  const drop = await runGit(
-    cwd,
-    ['--git-dir', gitDir, 'rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', '.arco', ...protectedPaths.map(p => `:(top,literal)${p}`)],
-    env,
-  );
-  if (drop.code !== 0) {
-    console.error(`[arco] gitSnapshots revert seed .arco drop failed: ${drop.stderr.trim()}`);
-    await fs.rm(index, { force: true }).catch(() => {});
-    return { problem: 'failed' };
-  }
-  return { gitDir, workTree: [], ref, tree, env, index };
+  return { gitDir, workTree: [], ref, tree, env, index, quarantine: quarantine.dir };
 }
 
 // Shadow store: the scratch index is seeded from the current capped walk plus
@@ -885,11 +1339,13 @@ async function prepareShadowRestore(cwd: string, workflowId: string, seq: number
     legacyFolders.size ? `Older checkpoint left unrecorded folders unchanged: ${namedScope([...legacyFolders])}.` : ''].filter(Boolean).join(' ');
   const index = scratchIndex(cwd, workflowId, seq);
   await fs.rm(index, { force: true }).catch(() => {});
-  if (!(await stagePathspecs(cwd, gitDir, index, seedFiles))) {
-    await fs.rm(index, { force: true }).catch(() => {});
+  const quarantine = await openQuarantine(cwd, gitDir);
+  if (!quarantine) return { problem: 'failed' };
+  if (!(await stagePathspecs(cwd, gitDir, index, seedFiles, quarantine.env))) {
+    await releasePrepared({ index, quarantine: quarantine.dir });
     return { problem: 'failed' };
   }
-  return { gitDir, workTree: ['--work-tree', cwd], ref, tree, env: { GIT_INDEX_FILE: index }, index, ...(limitation ? { limitation } : {}) };
+  return { gitDir, workTree: ['--work-tree', cwd], ref, tree, env: { GIT_INDEX_FILE: index, ...quarantine.env }, index, quarantine: quarantine.dir, ...(limitation ? { limitation } : {}) };
 }
 
 async function prepareRestore(cwd: string, workflowId: string, seq: number): Promise<PrepareOutcome> {
@@ -898,7 +1354,7 @@ async function prepareRestore(cwd: string, workflowId: string, seq: number): Pro
 }
 
 // The live tree a restore would replace, as a tree object (written into the
-// same object store; unreferenced, so ordinary gc reclaims it).
+// operation's quarantine and discarded with it).
 async function liveTree(cwd: string, p: PreparedRestore): Promise<string | null> {
   const out = await runGit(cwd, ['--git-dir', p.gitDir, 'write-tree'], p.env);
   return out.code === 0 && out.stdout.trim() ? out.stdout.trim() : null;
@@ -907,7 +1363,7 @@ async function liveTree(cwd: string, p: PreparedRestore): Promise<string | null>
 async function countRestoreChanges(cwd: string, p: PreparedRestore): Promise<CheckpointRestoreChanges | null> {
   const live = await liveTree(cwd, p);
   if (!live) return null;
-  const diff = await runGit(cwd, ['--git-dir', p.gitDir, 'diff-tree', '-r', '-z', '--no-renames', '--name-status', live, p.tree]);
+  const diff = await runGit(cwd, ['--git-dir', p.gitDir, 'diff-tree', '-r', '-z', '--no-renames', '--name-status', live, p.tree], p.env);
   if (diff.code !== 0) return null;
   const parts = diff.stdout.split('\0');
   const changes: CheckpointRestoreChanges = { changed: 0, removed: 0, restored: 0, unchanged: 0, paths: [], pathsTruncated: false };
@@ -948,7 +1404,7 @@ export async function previewCheckpointRevert(args: RevertCheckpointArgs): Promi
     const changes = await countRestoreChanges(cwd, p);
     return changes ? { ok: true, changes, ...(p.limitation ? { limitation: p.limitation } : {}) } : { ok: false, error: PREVIEW_PROBLEMS.failed };
   } finally {
-    await fs.rm(p.index, { force: true }).catch(() => {});
+    await releasePrepared(p);
   }
 }
 
@@ -965,10 +1421,10 @@ export async function diffCheckpointToNow(cwd: string, workflowId: string, seq: 
   try {
     const live = await liveTree(cwd, p);
     if (!live) return { problem: 'failed' };
-    const diff = await runGit(cwd, ['--git-dir', p.gitDir, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', p.tree, live]);
+    const diff = await runGit(cwd, ['--git-dir', p.gitDir, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', p.tree, live], p.env);
     return diff.code === 0 ? { patch: diff.stdout } : { problem: 'failed' };
   } finally {
-    await fs.rm(p.index, { force: true }).catch(() => {});
+    await releasePrepared(p);
   }
 }
 
@@ -988,7 +1444,7 @@ async function revertPrepared(cwd: string, p: PreparedRestore): Promise<RevertRe
     const fileCount = await countTreeFiles(cwd, p.gitDir, p.tree);
     return { fileCount, backend: 'git', restoredFrom: p.ref, ...(changes ? { changes } : {}), ...(p.limitation ? { limitation: p.limitation } : {}) };
   } finally {
-    await fs.rm(p.index, { force: true }).catch(() => {});
+    await releasePrepared(p);
   }
 }
 

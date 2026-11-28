@@ -2749,7 +2749,10 @@ export async function handleUserMessage(
       if (!(firstIteration && primitive === 'plan-review') && shouldCaptureTurn({ chatMode, planMode: armPlanMode, isolated: isolatedMember, provider: wf.primary.provider, tools: wf.primary.tools })) {
         checkpointGuardSeq = currentWorkflowSeq(cwd, workflowId);
         activeTurnObservation = observeCheckoutWriters(workflowWritePaths(wf), wf.manager);
-        checkpoint = await timelyCheckpoint((deps.captureCheckpoint ?? createCheckpoint)({ cwd, workflowId, seq: checkpointGuardSeq, onSkipped: onCheckpointSkipped }));
+        // A capture that misses the cutoff is cancelled, so it neither keeps
+        // working in the background nor publishes an undo point later.
+        const lateCapture = new AbortController();
+        checkpoint = await timelyCheckpoint((deps.captureCheckpoint ?? createCheckpoint)({ cwd, workflowId, seq: checkpointGuardSeq, onSkipped: onCheckpointSkipped, signal: lateCapture.signal }), 2000, () => lateCapture.abort());
         if (!checkpoint || !ownsBusy(wf, busyToken)) {
           activeTurnObservation.stop(); activeTurnObservation = undefined;
           checkpoint = null;

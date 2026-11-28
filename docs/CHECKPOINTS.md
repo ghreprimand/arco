@@ -16,7 +16,44 @@ Both checkpoint backends exclude the actual Arco state folder, including when AR
    - A unique `GIT_INDEX_FILE=$TMPDIR/arco-snapshot-<cwd-hash>-<pid>-<uuid>.index` for every operation
      (the isolation is load-bearing; uniqueness prevents concurrent workflows in one cwd contending on the
      same index lock, and keeping it outside the worktree prevents one capture staging another's scratch).
-   - `read-tree HEAD` into the snap index (skipped on an unborn HEAD), then `add -A`, then `write-tree`.
+   - The snap index starts as a copy of the user's index (its timestamp kept, so racy-clean detection
+     still applies) merged with `read-tree -m HEAD`: the content is exactly the HEAD tree, and entries that
+     match HEAD borrow the user's stat data, so unchanged files are not read again. The user's index is
+     only read. If the copy or merge fails, plain `read-tree HEAD` is used. An unborn HEAD starts empty.
+   - **Scope before staging.** `diff-files` against the snap index lists paths that may differ from HEAD
+     (entries without borrowed stat data are listed too), and `ls-files --others --exclude-standard`
+     lists untracked, non-ignored files. Only those are measured. A file over the per-file cap (32 MiB by
+     default) is left out of `add -A` and the snapshot tree, counted as `skippedLargeFiles`, and recorded
+     in the `<wfid>.<seq>.skipped.json` manifest. An unchanged committed large file keeps its committed
+     entry without being read. When the remaining new or changed bytes exceed the included-total cap
+     (1 GiB by default), the snapshot is skipped with the checkpoint skip notice; unchanged committed data
+     never counts. The same `ARCO_CHECKPOINT_FILE_CAP_BYTES` / `ARCO_CHECKPOINT_TOTAL_CAP_BYTES` overrides
+     apply (`0` disables either). Then `add -A` and `write-tree`.
+   - **Measured staging.** Only the measured paths are staged, and the staged blobs are checked against
+     the same caps before anything is kept, so a file that appears or grows after the scan cannot enter
+     the checkpoint unmeasured; such a capture fails and the next turn captures again. A tracked path
+     that is gone, or is now a folder or special file, is recorded as a deletion before staging, and the
+     files of a replacing folder are measured on their own. If staging leaves any index entry that was
+     neither seeded nor measured (a measured file replaced by a folder meanwhile), the capture fails and
+     its objects are discarded with the quarantine. The shadow store checks its staged paths the same way.
+   - **Object quarantine.** New objects go to an operation-owned directory, `<objects>/arco-incoming-*`,
+     through `GIT_OBJECT_DIRECTORY`, with the real object store as `GIT_ALTERNATE_OBJECT_DIRECTORIES` so
+     existing objects still dedupe. `GIT_QUARANTINE_PATH` makes Git refuse ref updates meanwhile. On
+     success, finished objects are moved into the real store before the ref is written: each by a hard
+     link, or by a copy to a `tmp_obj_*` name and a rename, so no partial object is ever visible. Pack data
+     goes before its index. Nothing placed under a final name is removed again, even when a later step
+     fails, because another operation may already reference it. A failed or cancelled move can therefore
+     leave unreferenced loose objects, or pack data without its index, bounded by the caps. Git's own
+     `tmp_*` files are never moved. On failure, timeout or cancellation the operation removes its own
+     directory. A server crash can leave that directory behind. It is never swept automatically: its
+     name, its age and a moment without activity do not prove that no other process owns it. Treat it
+     like the leftovers described under [Repositories used with earlier versions](#repositories-used-with-earlier-versions).
+   - **Cancellation.** `createCheckpoint` takes an `AbortSignal`. Cancelling stops running Git commands,
+     stops moving objects between files, discards the quarantine and publishes no ref. A kept capture
+     finishes its cleanup before a last cancellation check; if the deadline passed by then, the ref is
+     withdrawn with a conditional `update-ref -d`. Nothing awaits between that check and the result, so
+     the caller sees a result exactly when the ref stays. Pruning of older checkpoints starts only after
+     a capture is kept, so a discarded attempt never removes a usable one.
    - `commit-tree` wraps the tree in a **parentless** commit (checkpoints are a flat series, not a branch).
    - `update-ref refs/arco/<workflowId>/<seq>` stores it. The user's `git status`, index, branch, and
      HEAD are **byte-identical** afterward.
@@ -32,7 +69,8 @@ Both checkpoint backends exclude the actual Arco state folder, including when AR
    videos are inert ballast no per-turn snapshot scheme can afford to copy. A **1 GiB included-total cap**
    backstops many-small-file trees; over it the snapshot is skipped entirely (logged, returns null).
    Overrides: `ARCO_CHECKPOINT_FILE_CAP_BYTES` / `ARCO_CHECKPOINT_TOTAL_CAP_BYTES` (`0` disables
-   either). Caps apply only to this fallback, never to real repos. Every ref has a small
+   either). Git-backed snapshots apply the same caps before staging (see above). The shadow store uses
+   the same object quarantine. Every ref has a small
    `<wfid>.<seq>.skipped.json` sidecar recording the exact out-of-scope paths: a target-skipped file remains
    untouched even if it later shrinks, and revert aborts before writing when a currently over-cap path
    overlaps the target tree. The safety snapshot cannot recover those bytes, so abort is the only safe path.
@@ -55,6 +93,25 @@ revert.
 Returns `{ ref, fileCount, ts, backend, skippedLargeFiles? }`, or `null` if it skipped/failed (never throws
 into the turn).
 
+## Repositories used with earlier versions
+
+Before this scoping and quarantine, a Git-backed capture hashed every untracked, non-ignored file. A
+capture that timed out could leave `tmp_pack_*` files in `.git/objects/pack/` (Git streams files over
+`core.bigFileThreshold`, 512 MiB by default, into a temporary pack) or loose objects, once per turn.
+
+Containment and recovery are separate. Updating stops new growth; it does not remove what is already on
+disk. Keeping large read-only inputs outside the work tree, or listing them in `.gitignore` or
+`.git/info/exclude`, keeps any version from staging them.
+
+Recovery deletes nothing automatically. A file's name, its location and a moment without open handles
+do not prove it is abandoned. Before deleting a `tmp_pack_*` file or an `arco-incoming-*` directory,
+stop every Arco turn and every other process that writes to that object store, attribute the file to a
+known failed or interrupted capture (its time matching that failure), check again that nothing is
+running, back up the project, and delete only the files individually identified this way. Leave
+doubtful files. Finished `pack-*` files are never deleted by name; ordinary `git gc` handles
+unreferenced objects. Immediate pruning such as `git gc --prune=now` can remove objects another writer
+has not yet referenced and is not a recovery step.
+
 ## Hook (`server/src/ws/turnEngine.ts`)
 
 The snapshot fires in `handleUserMessage`, immediately before `runPrimaryTurn(...)`, **only for operator
@@ -63,7 +120,7 @@ primitive also used by reviewers, handoff seeds, `exportContext`, and Task child
 checkpoint the operator's working tree. It is:
 
 - **Skipped when `armPlanMode` is true** (plan-mode turns are read-only until `ExitPlanMode`), for chat and isolated scratch sessions, and for an explicit Ollama allowlist containing only known read-only tools. Unknown or dynamic tools are treated as potentially mutating.
-- **Bounded pre-capture**: wait up to two seconds before starting the provider. A timeout or failure lets the turn proceed and omits its changed-files line; a late capture is never used as a baseline.
+- **Bounded pre-capture**: wait up to two seconds before starting the provider. A timeout or failure lets the turn proceed and omits its changed-files line. A capture that misses the cutoff is cancelled: it stops its Git commands, discards its objects and publishes no ref, so it never becomes a baseline or an undo point and cannot pile up behind later turns. The end-of-turn capture is not cut off; the workflow stays busy until it finishes, and each Git step it runs has the existing timeout.
 - Followed by a `checkpoint_created { workflowId, checkpointSeq, ref, label, ts, fileCount, skippedLargeFiles? }`
   broadcast (`shared/src/protocol/checkpoints.ts`). `checkpointSeq` is the **guard seq** (the turn the
   checkpoint protects, from `currentSeq()`); the event gets its own next events.jsonl `seq`. `skippedLargeFiles` appears on shadow-store snapshots that excluded per-file-capped
@@ -133,6 +190,13 @@ reservation does not replace isolation through a separate worktree.
      REFUSES ("ignored by one of your .gitignore files"), failing every revert in a repo containing
      `.arco` (found 2026-08-19). Both seed steps must succeed: a seeded `.arco` would be swept from the
      working tree by `read-tree -u --reset` (it's absent from every checkpoint tree).
+   - The seed applies the same size scope. Current files over the per-file cap and paths in the target's
+     skipped-path manifest stay out of it, so the restore neither hashes nor deletes them. If the target
+     tree would write a changed or untracked path that is now over the cap, the current file must match
+     the target blob (`hash-object` without `-w`) and is recorded with that blob; otherwise preview and
+     revert refuse (`capped-overlap`) before any write. An unchanged committed large file is held by HEAD
+     and the safety snapshot, so the restore may replace it. New or changed bytes over the total cap refuse
+     as `too-large`. Seed and comparison objects go to an operation quarantine that is always discarded.
    - `read-tree -u --reset <tree>` against the scratch index updates the working tree to match the
      checkpoint tree AND **deletes files the scratch index tracked but the target tree lacks**, that's
      what makes "files created after the checkpoint are removed" a TRUE revert.
