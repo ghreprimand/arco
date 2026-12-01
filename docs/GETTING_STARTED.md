@@ -361,10 +361,11 @@ tunnel or a private network such as Tailscale. Read
 beyond this computer. A desktop window narrower than 600 CSS pixels also
 offers an **Open mobile view** link above the chat.
 
-**The list of tabs.** It opens on **NEEDS YOU**: questions, approvals and
-review gates waiting on you, and members that are idle with unread mail. Each
-row says what it needs. Below it are clusters, research projects, agents,
-chats and Home, in your saved tab order. Quick research appears with Chats.
+**The list of tabs.** It opens on your tabs: clusters, research projects,
+agents, chats and Home, in your saved tab order. Each row shows its state:
+**NEEDS YOU** for a question, an approval or a review gate waiting on you, or
+for a member that is idle with unread mail; **WORKING**; or **IDLE**. Open the
+row to answer: the question waits in a bar above the message box. Quick research appears with Chats.
 A cluster row opens the cluster on its Director, or on the member you looked
 at last; **MEMBERS** on the row lists its members. Clusters start folded.
 **+ NEW** at the bottom right starts an agent, a cluster, a research project

@@ -689,7 +689,7 @@ export const workspace: Section[] = [
         <p>
           On a phone, open the <strong>/mobile</strong> address (the
           workbench in a phone-sized window links to it). It lists your tabs,
-          with what needs you first, and shows one conversation at a time with
+          each with its state, and shows one conversation at a time with
           larger text. The phone's Back closes the top layer.{' '}
           <strong>PANELS</strong> opens files, plan, board, terminal,
           CATCH ME UP, Settings, Recall, Media or System full screen. Colours

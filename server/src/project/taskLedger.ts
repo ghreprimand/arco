@@ -369,16 +369,35 @@ export async function loadKernel(cwd: string, boardKey?: TaskBoardKey): Promise<
   if (!cwd) return { tasks: [], comments: [], runs: [] };
   const snapshot = await readKernelSnapshot(cwd, boardKey);
   if (snapshot !== null) return snapshot;
-  const tasks = await rebuildFromEvents(cwd, boardKey);
-  const comments = await rebuildCommentsFromEvents(cwd, boardKey);
-  const runs = await rebuildRunsFromEvents(cwd, boardKey);
-  const proposalReceipts: Record<string, string> = {};
-  for (const event of await taskLedgerEvents(cwd, boardKey)) {
-    const receipt = event.payload?.proposalReceipt as { key?: unknown; taskId?: unknown } | undefined;
-    if (typeof receipt?.key === 'string' && typeof receipt.taskId === 'string') proposalReceipts[receipt.key] = receipt.taskId;
-  }
-  await saveKernel(cwd, { tasks, comments, runs, proposalReceipts }, boardKey).catch(() => { /* best-effort cache write */ });
-  return { tasks, comments, runs, proposalReceipts };
+  return rebuildKernelOnce(cwd, boardKey);
+}
+
+// Without a snapshot the board is folded from every conversation's log in the
+// project. Reconnecting tabs of one project each ask for the board at once, so
+// concurrent requests share one rebuild: N tabs used to start N rebuilds, each
+// reading all N logs again, and the server answered none of them for many
+// seconds on a project with long histories.
+const kernelRebuilds = new Map<string, Promise<TaskKernelState>>();
+function rebuildKernelOnce(cwd: string, boardKey?: TaskBoardKey): Promise<TaskKernelState> {
+  const key = `${cwd}\0${sanitizeBoardKey(boardKey) ?? ''}`;
+  const running = kernelRebuilds.get(key);
+  if (running) return running;
+  const started = (async () => {
+    // One pass over the logs gives the tasks, comments, runs and receipts.
+    const events = await taskLedgerEvents(cwd, boardKey);
+    const tasks = foldTasks(events);
+    const comments = foldComments(events);
+    const runs = foldRuns(events);
+    const proposalReceipts: Record<string, string> = {};
+    for (const event of events) {
+      const receipt = event.payload?.proposalReceipt as { key?: unknown; taskId?: unknown } | undefined;
+      if (typeof receipt?.key === 'string' && typeof receipt.taskId === 'string') proposalReceipts[receipt.key] = receipt.taskId;
+    }
+    await saveKernel(cwd, { tasks, comments, runs, proposalReceipts }, boardKey).catch(() => { /* best-effort cache write */ });
+    return { tasks, comments, runs, proposalReceipts };
+  })().finally(() => { kernelRebuilds.delete(key); });
+  kernelRebuilds.set(key, started);
+  return started;
 }
 
 export async function saveKernel(cwd: string, state: TaskKernelState, boardKey?: TaskBoardKey): Promise<void> {
@@ -506,22 +525,7 @@ function eventBelongsToBoard(ev: TaskLedgerEventMessage, boardKey?: TaskBoardKey
   return sanitizeBoardKey(ev.boardKey) === sanitizeBoardKey(boardKey);
 }
 
-export async function rebuildFromEvents(cwd: string, boardKey?: TaskBoardKey): Promise<LedgerTask[]> {
-  if (!cwd) return [];
-  const metas = await listWorkflowMetas(cwd).catch(() => []);
-  const events: Array<TaskLedgerEventMessage & { seq: number }> = [];
-  for (const meta of metas) {
-    const msgs = await replayEvents(cwd, meta.workflowId, 0).catch(() => []);
-    for (const m of msgs) {
-      if (m.type !== 'task_ledger_event') continue;
-      const ev = m as unknown as TaskLedgerEventMessage & { seq?: number };
-      // Only fold events for THIS cwd (a workflow's log is cwd-local, but the
-      // event carries cwd explicitly — guard against a moved log).
-      if (ev.cwd !== cwd || !eventBelongsToBoard(ev, boardKey)) continue;
-      events.push({ ...ev, seq: ev.seq ?? 0 });
-    }
-  }
-  events.sort((a, b) => (a.at - b.at) || (a.seq - b.seq));
+function foldTasks(events: Array<TaskLedgerEventMessage & { seq: number }>): LedgerTask[] {
   const byId = new Map<string, LedgerTask>();
   for (const ev of events) {
     if (ev.op === 'delete') {
@@ -532,6 +536,11 @@ export async function rebuildFromEvents(cwd: string, boardKey?: TaskBoardKey): P
     }
   }
   return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function rebuildFromEvents(cwd: string, boardKey?: TaskBoardKey): Promise<LedgerTask[]> {
+  if (!cwd) return [];
+  return foldTasks(await taskLedgerEvents(cwd, boardKey));
 }
 
 async function taskLedgerEvents(cwd: string, boardKey?: TaskBoardKey): Promise<Array<TaskLedgerEventMessage & { seq: number }>> {
@@ -551,9 +560,9 @@ async function taskLedgerEvents(cwd: string, boardKey?: TaskBoardKey): Promise<A
   return events;
 }
 
-export async function rebuildCommentsFromEvents(cwd: string, boardKey?: TaskBoardKey): Promise<TaskComment[]> {
+function foldComments(events: Array<TaskLedgerEventMessage & { seq: number }>): TaskComment[] {
   const comments: TaskComment[] = [];
-  for (const ev of await taskLedgerEvents(cwd, boardKey)) {
+  for (const ev of events) {
     const comment = ev.payload?.comment;
     if (isTaskComment(comment)) {
       comments.push(normalizeComment(comment));
@@ -563,9 +572,13 @@ export async function rebuildCommentsFromEvents(cwd: string, boardKey?: TaskBoar
   return comments;
 }
 
-export async function rebuildRunsFromEvents(cwd: string, boardKey?: TaskBoardKey): Promise<TaskRun[]> {
+export async function rebuildCommentsFromEvents(cwd: string, boardKey?: TaskBoardKey): Promise<TaskComment[]> {
+  return foldComments(await taskLedgerEvents(cwd, boardKey));
+}
+
+function foldRuns(events: Array<TaskLedgerEventMessage & { seq: number }>): TaskRun[] {
   const byId = new Map<string, TaskRun>();
-  for (const ev of await taskLedgerEvents(cwd, boardKey)) {
+  for (const ev of events) {
     const run = ev.payload?.run;
     if (
       (ev.op === 'run_started'
@@ -581,6 +594,10 @@ export async function rebuildRunsFromEvents(cwd: string, boardKey?: TaskBoardKey
     }
   }
   return [...byId.values()].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+export async function rebuildRunsFromEvents(cwd: string, boardKey?: TaskBoardKey): Promise<TaskRun[]> {
+  return foldRuns(await taskLedgerEvents(cwd, boardKey));
 }
 
 // ── mutation helpers (pure — caller persists + emits the event) ──────────────

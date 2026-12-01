@@ -7,7 +7,7 @@ import { join, parse } from 'node:path';
 import type { ServerMessage } from '@arco/shared';
 import { initNotifications, _setMutesPathForTest, _resetTransportsForTest, registerNoticeTransport, onTurnStarted, onTurnEnded } from './notifications.js';
 import {
-  _setChannelsPathForTest, _setFetchForTest, channelsView, loadChannels, observeAttention, resolvePhoneTarget, saveChannels, sendPhone, sendTest, MIN_FINISHED_TURN_MS,
+  _setChannelsPathForTest, _setFetchForTest, channelsView, loadChannels, observeAttention, acknowledgeSighting, resolvePhoneTarget, saveChannels, sendPhone, sendTest, MIN_FINISHED_TURN_MS,
 } from './attention.js';
 
 const sent: ServerMessage[] = [];
@@ -55,6 +55,16 @@ test('a pending question raises one desktop event and one phone message, without
   const ev = sent.find((m) => m.type === 'attention_event') as unknown as { workflowName: string; text?: string };
   assert.equal(ev.workflowName, 'Fix login');
   assert.equal(ev.text, undefined);
+});
+
+test('a gate restored after a restart raises no second alert, a new gate does', () => {
+  const id = wf();
+  const gate = (gateId: string) => ({ type: 'gate_required', workflowId: id, gateId, reason: 'run a command' }) as unknown as ServerMessage;
+  acknowledgeSighting('gate-restored');
+  observeAttention(id, gate('gate-restored'), info);
+  assert.equal(sent.filter((m) => m.type === 'attention_event').length, 0);
+  observeAttention(id, gate('gate-new'), info);
+  assert.equal(sent.filter((m) => m.type === 'attention_event').length, 1);
 });
 
 test('message text is included only when switched on', async () => {

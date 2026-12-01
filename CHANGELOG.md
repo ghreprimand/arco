@@ -5,6 +5,12 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Phone view: the list of tabs opens directly on your tabs, without the separate NEEDS YOU list above them. Each row still shows NEEDS YOU, WORKING or IDLE, and a waiting question is answered from the bar above the message box.
+
+- Reconnecting a laptop or phone no longer shows old failures, auto-pickup notices or question alerts again. Restored history is rebuilt quietly; a new event that arrives during the catch-up still alerts once. A pending review gate that Arco shows again after a restart no longer sends a second desktop or phone alert.
+
+- Reconnecting to a project with a long history is no longer slow when its task board file is missing: concurrent tabs share one rebuild of the board, which reads each conversation log once instead of four times.
+
 ## v0.2.4 - 2026-12-01
 
 - This is the npm release of the checkpoint, Connections, Codex, Quick research and mobile shortcut fixes listed under v0.2.3 below. The v0.2.3 tag did not produce an npm package. Updating from 0.2.2 includes all six changes. See [Undo checkpoints](docs/CHECKPOINTS.md) for the capture limits and guidance on existing temporary packs.

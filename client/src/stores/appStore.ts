@@ -1,3 +1,4 @@
+import { isReplaying } from './replayContext';
 import { phoneUploadRequest } from '../utils/phoneUploadApi';
 import { validateSettings } from '../utils/settingsResponse';
 import { create } from 'zustand';
@@ -851,7 +852,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   takeCreatorPrefill: () => { const prefill = get().creatorPrefill; if (prefill) set({ creatorPrefill: null }); return prefill; },
 
   pushNotification: (level, message, workflowId, action) =>
-    set((s) => ({
+    // Restored history raises no toast (stores/replayContext.ts).
+    isReplaying() ? undefined : set((s) => ({
       notifications: [
         ...s.notifications.slice(-9),
         { id: crypto.randomUUID(), level, message, createdAt: Date.now(), ...(workflowId ? { workflowId } : {}), ...(action ? { action } : {}) },

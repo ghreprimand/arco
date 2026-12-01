@@ -20,7 +20,6 @@ import { focusNoticeWorkflow } from '../alerts/focusNotice';
 import { useTerminalTarget } from '../hooks/useTerminalTarget';
 import { usePhoneOverlay } from '../layout/phoneOverlay';
 import { PhoneBottomSheet } from '../layout/PhoneBottomSheet';
-import { firstQuestionText } from './MobileQuestionBar';
 import { PhonePage } from '../layout/PhonePage';
 import { MobileNotices } from './MobileNotices';
 import { MobileManualContent } from './UserManual/MobileManualContent';
@@ -504,24 +503,7 @@ function Row({ onClick, label, detail, state, busy = false, current = false, tes
   );
 }
 
-/** A NEEDS YOU row. A waiting decision shows its first words and ANSWER, and
- * opens the questions sheet over that conversation. */
-function NeedsRow({ id, label, why, busy, decision, onOpen }: { id: string; label: string; why: string; busy: boolean; decision: boolean; onOpen: () => void }) {
-  const questions = usePendingQuestions(id, true);
-  const text = decision ? firstQuestionText(questions) : '';
-  return (
-    <button type="button" onClick={onOpen} data-testid="mobile-needs" aria-label={`${label}, ${text || why}: ${stateText('NEEDS YOU', busy).toLowerCase()}${decision ? '. Answer.' : ''}`} style={rowStyle(false, false)}>
-      <StateMark state="NEEDS YOU" />
-      <span style={{ flex: 1, minWidth: 0 }}>
-        <span className="display-font" style={{ display: 'block', fontSize: '12px', fontWeight: 700, letterSpacing: '0.5px', color: 'var(--color-fg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}{busy ? ' \u00B7 WORKING' : ''}</span>
-        <span style={{ display: 'block', fontSize: '16px', fontFamily: 'var(--font-body)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text || why}</span>
-      </span>
-      {decision && <span className="display-font" aria-hidden="true" style={{ flexShrink: 0, minHeight: '44px', display: 'inline-flex', alignItems: 'center', padding: '0 12px', border: '2px solid var(--color-warning)', color: 'var(--color-warning)', fontSize: '13px', fontWeight: 700, letterSpacing: '1px' }}>ANSWER</span>}
-    </button>
-  );
-}
-
-/** The first screen: what needs the operator, then every open tab. */
+/** The first screen: every open tab, each with its own state. */
 export function MobileDirectory() {
   const jobs = useAppStore((s) => s.jobs);
   const clusters = useAppStore((s) => s.clusters);
@@ -543,13 +525,6 @@ export function MobileDirectory() {
   const ordinaryClusters = clusterList.filter(c => !c.research);
   const researchProjects = clusterList.filter(c => c.research && !c.research.quick);
   const quickResearch = clusterList.filter(c => c.research?.quick);
-  const needs = [
-    ...clusterList.flatMap((c) => c.members.filter((m) => memberState(c, m.workflowId, jobs[m.workflowId]) === 'NEEDS YOU').map((m) => ({
-      id: m.workflowId, label: m.displayName, where: clusterDisplayName(c), busy: memberBusy(c, m.workflowId, jobs[m.workflowId]),
-      decision: !!decisionKind(jobs[m.workflowId]), why: decisionKind(jobs[m.workflowId]) ?? 'Idle with unread mail',
-    }))),
-    ...[...agents, ...chats].filter((j) => decisionKind(j)).map((j) => ({ id: j.id, label: j.config.name || j.id.slice(0, 8), where: j.config.kind === 'chat' ? 'Chat' : 'Agent', busy: !!j.busy, decision: true, why: decisionKind(j)! })),
-  ];
   const provider = (j: JobState) => String(j.config.primaryProvider ?? '').toUpperCase();
   // The conversation stays mounted underneath (its draft is kept) but cannot
   // take focus or touch while the directory covers it.
@@ -567,13 +542,6 @@ export function MobileDirectory() {
   return (
     <div ref={dirRef} style={{ position: 'absolute', inset: 0, zIndex: 30 }}>
     <div ref={scrollRef} data-testid="mobile-directory" data-help="mobile.directory" style={{ position: 'absolute', inset: 0, overflowY: 'auto', background: 'var(--color-bg)', paddingBottom: 'calc(76px + env(safe-area-inset-bottom))' }}>
-      {needs.length > 0 && <>
-        <div className="display-font" style={sectionHeading}><span aria-hidden="true" style={{ color: 'var(--color-warning)' }}>{'\u25B2'}</span> NEEDS YOU ({needs.length})</div>
-        {needs.map((n) => (
-          <NeedsRow key={`needs-${n.id}`} id={n.id} label={`${n.label} \u00B7 ${n.where}`} why={n.why} busy={n.busy} decision={n.decision}
-            onOpen={() => { openConversation(() => focusNoticeWorkflow(n.id)); if (n.decision) usePhoneStore.getState().openSheet('questions', n.id); }} />
-        ))}
-      </>}
       {ordinaryClusters.length > 0 && <div className="display-font" style={sectionHeading}>CLUSTERS</div>}
       {ordinaryClusters.map((c) => {
         const states = c.members.map((m) => memberState(c, m.workflowId, jobs[m.workflowId]));

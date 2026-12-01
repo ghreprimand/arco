@@ -40,6 +40,13 @@ function firstSighting(id: string): boolean {
   return true;
 }
 
+/**
+ * A question or gate Arco announced before a restart and shows again now. It is
+ * marked seen so the restored card does not raise a second desktop or phone
+ * alert (the BELL entry and the phone message went out the first time).
+ */
+export function acknowledgeSighting(id: string): void { firstSighting(id); }
+
 export async function loadChannels(): Promise<NotificationChannels> {
   try {
     const parsed = JSON.parse(await readFile(channelsPath, 'utf-8'));

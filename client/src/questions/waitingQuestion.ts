@@ -1,6 +1,7 @@
 import type { JobState } from '../stores/appStore';
 import type { ClusterStatePayload } from '@arco/shared';
 import { useAppStore } from '../stores/appStore';
+import { isReplaying } from '../stores/replayContext';
 
 export function hasWaitingQuestion(job: JobState | undefined): boolean {
   return !!job && ((job.claudeNativePendingQuestionIds?.length ?? 0) > 0 || job.messages.some((m) => m.operatorQuestion?.status === 'pending'));
@@ -29,6 +30,7 @@ export function questionToastText(workflowId: string): string {
 }
 
 export function notifyQuestion(workflowId: string, requestId?: string): void {
+  if (isReplaying()) return;
   if (!requestId) { useAppStore.getState().pushNotification('info', questionToastText(workflowId), workflowId); return; }
   useAppStore.setState((s) => ({ notifications: [...s.notifications.slice(-9), { id: `question-${requestId}`, level: 'info', message: questionToastText(workflowId), workflowId, createdAt: Date.now() }] }));
 }

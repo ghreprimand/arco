@@ -147,7 +147,7 @@ Also: **inline artifact** - fenced `arco-artifact` blocks the primary emits duri
 
 **Persisting / persisted** - Written to `events.jsonl`. Persisted messages survive server restart and are streamed to clients on reconnect. Non-persisted messages (e.g. `quota_status`, `context_usage`, `session_entry`) are derived state, broadcast transiently.
 
-**Phone view** - The layout Arco serves at `/mobile` for a phone: one conversation at a time, a list of tabs with **NEEDS YOU** first, a member strip in clusters, **PANELS** for the side panels and a text size under Settings > **THIS PHONE**. It is the same server and the same tabs as the desktop layout. See [Use Arco from a phone](GETTING_STARTED.md#use-arco-from-a-phone).
+**Phone view** - The layout Arco serves at `/mobile` for a phone: one conversation at a time, a list of tabs with each tab's state, a member strip in clusters, **PANELS** for the side panels and a text size under Settings > **THIS PHONE**. It is the same server and the same tabs as the desktop layout. See [Use Arco from a phone](GETTING_STARTED.md#use-arco-from-a-phone).
 
 **Plan** - A long-form markdown brief stored at `<cwd>/.arco/plans/<planId>.md`. Operators attach a plan to a workflow in the Plan tab; supported turns receive plan context subject to access restrictions. Plans live in the cwd, not the workflow, so the same plan can be attached to multiple workflows.
 

@@ -68,6 +68,21 @@ test('board copies reach open tabs but are not written to the log; changes still
   }
 });
 
+test('tabs asking for a missing board at once share one rebuild', async () => {
+  const id = 'waste-board-0003';
+  const { cwd } = await project(id);
+  try {
+    await handleTaskLedgerCreate(fakeObserver().ws, { type: 'task_ledger_create', workflowId: id, title: 'only' });
+    await rm(path.join(cwd, '.arco', 'project'), { recursive: true, force: true });
+    const loads = await Promise.all([1, 2, 3, 4].map(() => taskLedger.loadKernel(cwd)));
+    assert.deepEqual(loads[0].tasks.map((t) => t.title), ['only']);
+    assert.equal(loads.every((state) => state === loads[0]), true);
+  } finally {
+    workflows.delete(id); workflowCwds.delete(id);
+    await removeProjectDir(cwd);
+  }
+});
+
 test('an old log with board copies still replays them', async () => {
   const id = 'waste-board-0002';
   const { cwd } = await project(id);

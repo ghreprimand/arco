@@ -1836,7 +1836,7 @@ export async function rehydrateOneWorkflow(
         if (t !== 'task_started' && t !== 'task_status') continue;
         if (((ev as { seq?: number }).seq ?? 0) >= firstTailSeq) break;
         if (ws.readyState !== WebSocket.OPEN) break;
-        ws.send(JSON.stringify(ev));
+        ws.send(JSON.stringify({ ...(ev as object), replayed: true }));
       }
     }
   } else if (cwd) {
@@ -1875,7 +1875,7 @@ export async function rehydrateOneWorkflow(
         } else {
           for (const ev of events) {
             if (ws.readyState !== WebSocket.OPEN) break;
-            ws.send(JSON.stringify(ev));
+            ws.send(JSON.stringify({ ...(ev as object), replayed: true }));
           }
         }
       }
@@ -1897,7 +1897,7 @@ export async function rehydrateOneWorkflow(
         const t = (ev as { type?: string }).type;
         if (t !== 'task_started' && t !== 'task_status') continue;
         if (ws.readyState !== WebSocket.OPEN) break;
-        ws.send(JSON.stringify(ev));
+        ws.send(JSON.stringify({ ...(ev as object), replayed: true }));
       }
     }
   }

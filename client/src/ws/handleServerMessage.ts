@@ -12,6 +12,7 @@ import { useComputerStore } from '../stores/computerStore';
 import { useVoiceStore } from '../voice/store';
 import { dispatchVoiceToolCall } from '../voice/toolBridge';
 import { setClaudeQuestionIds, notifyQuestion } from '../questions/waitingQuestion';
+import { isReplayedMessage, whileReplaying } from '../stores/replayContext';
 import { markAskNoticeAnswered, parseAskNotice } from '../components/AskUserQuestionNotice';
 import { handleAttentionEvent, clearQuestionAlert } from '../alerts/desktopAlerts';
 import { applyOperatorQuestion, reconcileOperatorQuestions, questionMessageId } from './operatorQuestions';
@@ -176,6 +177,11 @@ function appendNativeActivity(workflowId: string, label: string, text: string): 
 // reads `deps.wsRef.current`; nothing else changed. The `const store`
 // snapshot semantics (one snapshot per message) are preserved exactly.
 export function handleServerMessage(msg: ServerMessage, deps: WsDeps): void {
+  if (isReplayedMessage(msg)) whileReplaying(() => handleMessage(msg, deps));
+  else handleMessage(msg, deps);
+}
+
+function handleMessage(msg: ServerMessage, deps: WsDeps): void {
       const store = useAppStore.getState();
 
       // Slot 5 — advance lastSeq for any workflow-scoped message carrying a
@@ -1487,7 +1493,7 @@ export function handleServerMessage(msg: ServerMessage, deps: WsDeps): void {
           // the ingest is all-or-nothing (persisted lastSeq can never outrun
           // persisted chat — the blank-workers bug), React batches
           // it into one render, and the debounced persist flushes once.
-          for (const ev of msg.events) {
+          whileReplaying(() => { for (const ev of msg.events) {
             const inner = ev as ServerMessage;
             // Defense-in-depth: the server filters embedded workflow_created
             // lines, but a replayed one here would clobber the freshly-built
@@ -1500,7 +1506,7 @@ export function handleServerMessage(msg: ServerMessage, deps: WsDeps): void {
               // member's history.
               console.error('[arco] replay_batch event failed:', err);
             }
-          }
+          } });
           break;
         }
 
@@ -2103,7 +2109,9 @@ export function handleServerMessage(msg: ServerMessage, deps: WsDeps): void {
         case 'operator_question': {
           const known = store.jobs[msg.workflowId]?.messages.some((m) => m.id === questionMessageId(msg.question.requestId));
           applyOperatorQuestion(msg.workflowId, msg.question, (msg as { seq?: number }).seq);
-          if (msg.question.status === 'pending' && !known && Date.now() - msg.question.createdAt < 10_000) notifyQuestion(msg.workflowId, msg.question.requestId);
+          // Restored history is replayed quietly (notifyQuestion checks), so no clock
+          // comparison is needed: a phone whose clock runs fast no longer misses a live question.
+          if (msg.question.status === 'pending' && !known) notifyQuestion(msg.workflowId, msg.question.requestId);
           break;
         }
         case 'computer_activity_changed':

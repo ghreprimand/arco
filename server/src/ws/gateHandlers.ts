@@ -21,6 +21,7 @@
 import type { WebSocket } from 'ws';
 import type { Session } from '../workflows/types.js';
 import { workflows } from '../server/state.js';
+import { acknowledgeSighting } from '../attention.js';
 import { broadcastWorkflow } from '../server/broadcast.js';
 import { handleUserMessage } from './turnEngine.js';
 import { readGateStore, clearPendingGate, removeStandingApproval, type PendingGateRecord } from '../providers/claude-native/gateStore.js';
@@ -60,6 +61,7 @@ export async function rehydrateGatesOnce(workflowId: string, cwd: string): Promi
   await broadcastStanding(workflowId, cwd);
   if (!store || store.pending.length === 0) return;
   for (const g of store.pending) {
+    acknowledgeSighting(g.gateId);
     console.log(`[arco] [${workflowId.slice(0, 8)}] re-surfacing pending review gate ${g.gateId.slice(0, 8)} after restart`);
     broadcastWorkflow(workflowId, {
       type: 'gate_required',

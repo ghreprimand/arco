@@ -46,7 +46,7 @@ export const miscHelp: Record<string, HelpEntry> = {
   },
   'mobile.directory': {
     title: 'Tabs',
-    body: <p>Everything that needs you comes first: a waiting question shows its first words, and ANSWER opens it. Then clusters, research projects, agents, chats and Home. Quick research appears with Chats. Choose a row to open that conversation; a cluster opens on its Director or the member last shown, and MEMBERS beside it lists its members. + NEW starts a tab. Drafts are kept.</p>,
+    body: <p>Clusters, research projects, agents, chats and Home, in your tab order. Each row shows its state: NEEDS YOU, WORKING or IDLE. Open a row that needs you and answer from the bar above the message box. Quick research appears with Chats. Choose a row to open that conversation; a cluster opens on its Director or the member last shown, and MEMBERS beside it lists its members. + NEW starts a tab. Drafts are kept.</p>,
     manualSection: 'window-layout',
   },
   'mobile.back': {
