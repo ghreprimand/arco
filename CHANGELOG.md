@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- This is the npm release of the checkpoint, Connections, Codex, Quick research and mobile shortcut fixes listed under v0.2.3 below. The v0.2.3 tag did not produce an npm package. Updating from 0.2.2 includes all six changes. See [Undo checkpoints](docs/CHECKPOINTS.md) for the capture limits and guidance on existing temporary packs.
+
 ## v0.2.3 - 2026-12-01
 
 - Undo checkpoints in Git projects no longer leave temporary packs in the repository each time a capture fails or times out, and no longer copy large files. Files over 32 MiB that are new or changed are left out, counted on the changed-files line and left as they are by undo. When new or changed files exceed 1 GiB, the checkpoint is skipped with a notice. A checkpoint that misses the two-second start window is cancelled instead of finishing in the background. Updating does not remove leftovers from earlier versions; read the checkpoint guide before deleting any.
