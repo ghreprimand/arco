@@ -161,16 +161,25 @@ test('a bound tab and the project document list can open Git-confirmed worktree 
     await assert.rejects(listBrowserDirectory(linked, false));
 
     const { collectDocsPage } = await import('./explorerDocs.js');
-    const overview = await collectDocsPage();
+    const { scanBudget } = await import('./projectScan.js');
+    // The routes keep their short production deadlines. This fixture asserts
+    // what a completed scan includes, so it uses a budget a slow hosted runner
+    // cannot exhaust, and a partial page fails with what was actually seen.
+    const generous = () => scanBudget(50_000, 60_000);
+    const seen = (page: { partial: boolean; entries: { rel: string; branch?: string }[] }) =>
+      JSON.stringify({ partial: page.partial, entries: page.entries.map(({ rel, branch }) => ({ rel, branch })) });
+    const overview = await collectDocsPage({ budget: generous() });
+    assert.equal(overview.partial, false, seen(overview));
     // Git for Windows may expand an 8.3 alias that Node kept in the fixture path.
     const projectRoot = realpathSync.native(main);
     assert.ok(overview.projects?.some(project => realpathSync.native(project.cwd) === projectRoot),
       'a project with only a sibling document remains selectable');
     assert.deepEqual(overview.entries, []);
-    const page = await collectDocsPage({ project: main });
+    const page = await collectDocsPage({ project: main, budget: generous() });
+    assert.equal(page.partial, false, seen(page));
     assert.deepEqual(page.entries.map(({ branch, cwd, rel }) => ({ branch, cwd: realpathSync.native(cwd), rel })), [
       { branch: 'review', cwd: projectRoot, rel: 'branch-note.md' },
-    ]);
+    ], seen(page));
     const listed = await resolveBrowserRead(page.entries[0].path, page.entries[0].cwd);
     assert.equal(realpathSync.native(listed), realpathSync.native(selected));
 
@@ -183,7 +192,9 @@ test('a bound tab and the project document list can open Git-confirmed worktree 
     git('worktree', 'remove', '--force', linked);
     file(document, 'Ordinary replacement directory');
     await assert.rejects(resolveBrowserRead(document, main, 'worktree-main'));
-    assert.ok((await collectDocsPage({ project: main })).entries.every(item => !item.branch));
+    const removed = await collectDocsPage({ project: main, budget: generous() });
+    assert.equal(removed.partial, false, seen(removed));
+    assert.ok(removed.entries.every(item => !item.branch), seen(removed));
   } finally {
     workflowCwds.delete('worktree-main');
     workflowCwds.delete('worktree-linked');

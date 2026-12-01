@@ -89,8 +89,7 @@ export async function collectProjectDocs(project: string, limit = 1000): Promise
   return (await collectProjectDocsPage(project, limit)).entries;
 }
 
-async function collectScopedDocs(project: string): Promise<DocsPage> {
-  const budget = scanBudget();
+async function collectScopedDocs(project: string, budget = scanBudget()): Promise<DocsPage> {
   const out: DocEntry[] = [];
   const root = await scanBeforeDeadline(realpathWithinHome(project), budget);
   if (root) await scanDocuments(root, root, budget, out, file => confinedPath(file, [root], 'file'));
@@ -120,9 +119,10 @@ async function collectScopedDocs(project: string): Promise<DocsPage> {
 
 // Global doc scan across known projects, bounded per-project so a home load over
 // dozens of projects stays responsive. `project` scopes to one (full limit).
-export async function collectDocsPage(opts: { project?: string } = {}): Promise<DocsPage> {
-  if (opts.project) return collectScopedDocs(opts.project);
-  const global = scanBudget(50_000, 650);
+// `budget` replaces the default scan budget; routes always use the defaults.
+export async function collectDocsPage(opts: { project?: string; budget?: ScanBudget } = {}): Promise<DocsPage> {
+  if (opts.project) return collectScopedDocs(opts.project, opts.budget);
+  const global = opts.budget ?? scanBudget(50_000, 650);
   const known = await scanBeforeDeadline(readKnownCwds(), global);
   if (!known) return { entries: [], partial: true };
   const cwds = [...new Set(known)];
