@@ -92,6 +92,14 @@ test('an unrelated existing service is never overwritten', async (t) => {
   await assert.rejects(serviceAction('status', { platform: 'linux', paths, env: {}, run: () => { throw new Error('unexpected manager call'); } }), /No packaged service/);
 });
 
+test('a failed Linux stop names the action and unit, not the --user flag', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'arco-service-stop-')); t.after(() => rmSync(home, { recursive: true, force: true }));
+  const paths = { home, config: join(home, 'service/config.json'), unit: join(home, 'unit') };
+  let fail = false; const deps = { platform: 'linux', paths, env: {}, run: () => ({ status: fail ? 1 : 0 }) };
+  await serviceAction('install', deps); fail = true;
+  await assert.rejects(serviceAction('stop', deps), { message: 'systemctl stop arco.service failed (exit 1)' });
+});
+
 test('modified service definitions are never overwritten or acted on', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'arco-service-modified-')); t.after(() => rmSync(home, { recursive: true, force: true }));
   const paths = { home, config: join(home, 'service/config.json'), unit: join(home, 'unit') };

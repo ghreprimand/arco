@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { closeSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { npmCliPath } from './native-repair.mjs';
-import { readWindowsServicePid, runWindowsProbe, serviceAction, servicePaths } from './services.mjs';
+import { linuxServiceState, readWindowsServicePid, runWindowsProbe, serviceAction, servicePaths } from './services.mjs';
 
 export function compareVersions(a, b) {
   const pattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -132,7 +132,15 @@ export async function updatePackage(manifest, packageRoot, deps = {}) {
     const config = deps.config ?? servicePaths(platform, env).config;
     const managed = deps.managed ?? existsSync(config);
     const servicePid = platform === 'win32' && managed ? readWindowsServicePid(home) : null;
-    if (managed) { await service('stop'); stopped = true; }
+    // On Linux, record whether the service ran before the stop. A stop can be
+    // canceled by another start or restart of the service while it waits.
+    const linuxState = platform === 'linux' && managed ? deps.serviceState ?? (deps.service ? null : () => linuxServiceState()) : null;
+    const before = linuxState ? await linuxState() : null;
+    if (managed) {
+      try { await service('stop'); }
+      catch (error) { if (linuxState) throw await afterFailedStop(error, before, linuxState, service, deps); throw error; }
+      stopped = true;
+    }
     if (platform === 'win32') {
       const running = servicePid ? await waitForRecordedPid(servicePid, deps) : await windowsRunning();
       if (running) throw new Error(servicePid ? `The Arco service process ${servicePid} is still running. Stop it before updating on Windows.` : 'Stop all Arco processes before updating on Windows.');
@@ -189,6 +197,33 @@ export async function updatePackage(manifest, packageRoot, deps = {}) {
     try { if (scratch && !preserve) rmSync(scratch, { recursive: true, force: true }); }
     finally { closeSync(lockFd); try { unlinkSync(lock); } catch { /* stale lock fails closed */ } }
   }
+}
+
+const settlingStates = new Set(['activating', 'deactivating', 'reloading', 'refreshing']);
+// A failed stop leaves the package untouched. Wait a bounded time for queued
+// service jobs to finish, then report the settled state. Start the service only
+// when it was confirmed active before the update, is now stopped and no job is
+// pending. An unread or transitional earlier state is reported, not acted on.
+export async function afterFailedStop(error, before, readState, service, deps = {}) {
+  const now = deps.now ?? (() => performance.now());
+  const sleep = deps.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+  const deadline = now() + (deps.settleMs ?? 120_000);
+  let state = await readState();
+  while (state && (state.job || settlingStates.has(state.active)) && now() < deadline) {
+    await sleep(Math.max(0, Math.min(1000, deadline - now())));
+    state = await readState();
+  }
+  const cause = `${String(error.message).replace(/[.\s]+$/, '')}. The installed package was left unchanged`;
+  if (!state) return new Error(`${cause}. The service state could not be read. Run arco service status, and arco service start if Arco is stopped`);
+  if (state.active === 'active' && !state.job) return new Error(`${cause} and Arco is still running. The stop was canceled or did not finish, which happens when Arco is started or restarted during an update. Try the update again and do not start or restart Arco until it finishes`);
+  if ((state.active === 'inactive' || state.active === 'failed') && !state.job) {
+    if (before?.active === 'inactive' || before?.active === 'failed') return new Error(`${cause}. Arco was not running before the update and was left stopped`);
+    if (before?.active !== 'active') return new Error(`${cause}. Arco is stopped, and whether it ran before the update could not be confirmed, so it was not started. Run arco service status, and arco service start if Arco should be running`);
+    try { await service('start'); }
+    catch { return new Error(`${cause}. Arco is stopped and could not be started. Run arco service start`); }
+    return new Error(`${cause}. Arco was started again on the installed version. Try the update again`);
+  }
+  return new Error(`${cause}. The service is still ${state.active}${state.job ? ` with a pending ${state.job} job` : ''}, so it was not started or stopped again. Run arco service status, and arco service start if Arco stays stopped`);
 }
 
 export async function waitForRecordedPid(pid, deps = {}) {

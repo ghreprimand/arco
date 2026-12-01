@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- On Linux, when an update's service stop fails or is canceled, for example because Arco was started or restarted while the update ran, the installed version stays unchanged and the updater waits up to two minutes for queued service jobs. It then reports whether Arco is running. It starts Arco again only when Arco was confirmed running before the update and is now stopped with nothing queued; in any other case it gives the commands to check and start the service. A failed service command now names its action and unit instead of `systemctl --user failed`. See [Operations](docs/OPERATIONS.md).
+
 - Phone view: the list of tabs opens directly on your tabs, without the separate NEEDS YOU list above them. Each row still shows NEEDS YOU, WORKING or IDLE, and a waiting question is answered from the bar above the message box.
 
 - Reconnecting a laptop or phone no longer shows old failures, auto-pickup notices or question alerts again. Restored history is rebuilt quietly; a new event that arrives during the catch-up still alerts once. A pending review gate that Arco shows again after a restart no longer sends a second desktop or phone alert.

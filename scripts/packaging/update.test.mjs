@@ -101,6 +101,41 @@ test('package update snapshots first and restarts the service after install', as
   assert.equal(existsSync(join(f.home, 'package-update.lock')), false);
 });
 
+test('a canceled Linux stop leaves the package installed and only starts a stopped service that ran before', async (t) => {
+  const attempt = async (states) => {
+    const f = fixture(t); const queue = [...states]; let clock = 0;
+    const deps = { ...f.deps, platform: 'linux', sleep: async () => {}, now: () => (clock += 1000), settleMs: 10_000,
+      serviceState: async () => (queue.length > 1 ? queue.shift() : queue[0]),
+      service: async (action) => { f.actions.push(action); if (action === 'stop') throw new Error('systemctl stop arco.service failed (exit 1)'); } };
+    const error = await updatePackage(manifest, f.root, deps).then(() => null, (e) => e);
+    assert.deepEqual(f.calls.map((args) => args[0]), ['view', 'pack']);
+    assert.equal(readFileSync(join(f.root, 'package.json'), 'utf8'), '{}');
+    return { message: error?.message, actions: f.actions };
+  };
+  // Another start replaced the pending stop; the leftover processes end and the queued start runs.
+  const canceled = await attempt([{ active: 'active', job: null }, { active: 'deactivating', job: 'start' }, { active: 'deactivating', job: 'start' }, { active: 'active', job: null }]);
+  assert.deepEqual(canceled.actions, ['stop']);
+  assert.match(canceled.message, /^Update failed: systemctl stop arco\.service failed \(exit 1\)\. The installed package was left unchanged and Arco is still running\./);
+  // The stop failed and nothing else started the service: it is started again once.
+  const stopped = await attempt([{ active: 'active', job: null }, { active: 'failed', job: null }]);
+  assert.deepEqual(stopped.actions, ['stop', 'start']);
+  assert.match(stopped.message, /Arco was started again on the installed version/);
+  // A state that does not settle within the bound is reported and left alone.
+  const stuck = await attempt([{ active: 'active', job: null }, { active: 'deactivating', job: null }]);
+  assert.deepEqual(stuck.actions, ['stop']);
+  assert.match(stuck.message, /still deactivating, so it was not started or stopped again/);
+  // An unread or transitional earlier state is reported as unknown; the service is not started.
+  for (const before of [null, { active: 'activating', job: 'start' }]) {
+    const unknown = await attempt([before, { active: 'inactive', job: null }]);
+    assert.deepEqual(unknown.actions, ['stop']);
+    assert.match(unknown.message, /whether it ran before the update could not be confirmed, so it was not started/);
+  }
+  // A service confirmed stopped before the update stays stopped.
+  const idle = await attempt([{ active: 'inactive', job: null }, { active: 'inactive', job: null }]);
+  assert.deepEqual(idle.actions, ['stop']);
+  assert.match(idle.message, /was not running before the update and was left stopped/);
+});
+
 test('a failed install restores the launcher package path and restarts the service', async (t) => {
   const f = fixture(t);
   const file = join(f.root, 'package.json');

@@ -103,11 +103,30 @@ export function runWindowsProbe(command, args, { timeout = 30_000, env = process
     timer = setTimeout(() => { child.stdout.destroy(); try { child.kill(); } catch { /* already gone */ } child.unref(); finish({ error: Object.assign(new Error('Process inspection timed out.'), { code: 'ETIMEDOUT' }) }); }, timeout);
   });
 }
+// Reads the Linux user service state and any queued job without changing it.
+// Returns null when systemd cannot be asked, so callers treat it as unknown.
+export function linuxServiceState(deps = {}) {
+  const run = deps.run ?? ((cmd, args) => spawnSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 10_000 }));
+  const show = run('systemctl', ['--user', 'show', '--property=ActiveState', 'arco.service']);
+  const active = /^ActiveState=([a-z-]+)\s*$/m.exec(show.stdout || '')?.[1];
+  if (show.error || show.status !== 0 || !active) return null;
+  const jobs = run('systemctl', ['--user', 'list-jobs', '--no-legend', 'arco.service']);
+  if (jobs.error || jobs.status !== 0) return null;
+  const job = String(jobs.stdout || '').split('\n').map((line) => line.trim().split(/\s+/)).find((fields) => fields[1] === 'arco.service')?.[2] ?? null;
+  return { active, job };
+}
 export async function serviceAction(action, deps = {}) {
   const platform = deps.platform ?? process.platform, env = deps.env ?? process.env;
   const paths = deps.paths ?? servicePaths(platform, env);
   const run = deps.run ?? ((cmd, args, options = {}) => spawnSync(cmd, args, { stdio: 'inherit', windowsHide: true, ...options }));
-  const call = (cmd, args) => { const r = run(cmd, args); if (r.error || r.status !== 0) throw new Error(`${cmd} ${args[0]} failed${r.error ? `: ${r.error.message}` : ''}`); };
+  // Name the failed step (command, action, unit) without dashed options,
+  // user ids or paths, so the message is safe to show and to save.
+  const call = (cmd, args) => {
+    const r = run(cmd, args);
+    if (!r.error && r.status === 0) return;
+    const step = [cmd, args.find((arg) => !arg.startsWith('-')), ...(args.includes('arco.service') ? ['arco.service'] : [])].join(' ');
+    throw new Error(`${step} failed${r.error ? `: ${r.error.message}` : Number.isInteger(r.status) ? ` (exit ${r.status})` : ''}`);
+  };
   const uid = deps.uid ?? process.getuid?.();
   const domain = env.USERDOMAIN, username = env.USERNAME;
   const user = domain && username ? `${domain}\\${username}` : username;

@@ -239,6 +239,13 @@ export const maintenance: Section[] = [
   keep the snapshot identified in the result and follow its instructions.
   </p>
   <p>
+  Do not start or restart Arco while an update runs. On Linux this cancels the
+  service stop. The installed package then stays unchanged, and the result says
+  whether Arco is running again. If Arco was confirmed running before and
+  nothing else started it, the updater starts it again. Otherwise the result
+  names the commands to check and start it. Try the update again afterwards.
+  </p>
+  <p>
   On Windows, the service stop targets the matching service command and home
   configuration. The update refuses to proceed if the stop cannot be verified.
   </p>

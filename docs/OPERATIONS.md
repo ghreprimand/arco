@@ -277,6 +277,17 @@ package snapshot it identifies. This snapshot covers the installed program.
 Arco's saved data stays in its existing home. Source and Docker installs
 continue to follow GitHub releases.
 
+Do not start or restart Arco while the update runs. On Linux, a start or
+restart while systemd is still stopping the service cancels the stop. The
+updater then leaves the installed package unchanged and waits up to two minutes
+for queued service jobs to finish. If Arco is running again, the result says
+so; try the update again. If Arco was confirmed running before the update and
+is now stopped with no queued job, the updater starts it again on the installed
+version. If its earlier state could not be read, Arco is not started. Any other
+state is reported with `arco service status` and `arco service start` as the
+next steps. A failed service command names its action and unit, for example
+`systemctl stop arco.service failed (exit 1)`.
+
 The result appears beside the open update control. When that control is closed,
 a separate result notice remains available with **DISMISS**. The same result is
 not shown in both places at once.
