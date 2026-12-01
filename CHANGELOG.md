@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+## v0.2.4 - 2026-12-01
+
 - This is the npm release of the checkpoint, Connections, Codex, Quick research and mobile shortcut fixes listed under v0.2.3 below. The v0.2.3 tag did not produce an npm package. Updating from 0.2.2 includes all six changes. See [Undo checkpoints](docs/CHECKPOINTS.md) for the capture limits and guidance on existing temporary packs.
 
 ## v0.2.3 - 2026-12-01
