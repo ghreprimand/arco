@@ -392,7 +392,12 @@ export const clusterHelp: Record<string, HelpEntry> = {
   },
   'cluster.fresh.count': {
     title: 'How many',
-    body: <p>How many identical workers to create at once, from 1 to 4. Every choice above applies to all of them.</p>,
+    body: <p>How many workers to create at once, from 1 to 4. In + ADD FRESH every choice above applies to all of them. In CREATE WITH FRESH each worker gets its own card with its own choices; the default is 1 worker.</p>,
+    manualSection: 'cluster-tab',
+  },
+  'cluster.fresh.cluster-name': {
+    title: 'Cluster name',
+    body: <p>Optional name for the new cluster. It names the cluster only; each worker's NAME is set on its own card. Empty uses the folder name and a short id.</p>,
     manualSection: 'cluster-tab',
   },
   'cluster.fresh.name': {
@@ -423,7 +428,7 @@ export const clusterHelp: Record<string, HelpEntry> = {
   },
   'cluster.fresh.provider': {
     title: 'Fresh provider',
-    body: <p>Choose an enabled and connected provider for the new workers, including Cursor and Gemini. Changing provider resets the model. Gemini members wait for your NUDGE. CREATE WITH FRESH in the tab menu uses the same choices.</p>,
+    body: <p>Choose an enabled and connected provider for the new workers, including Cursor and Gemini. Changing provider resets the model. Gemini members wait for your NUDGE. CREATE WITH FRESH in the tab menu offers the same choices on each worker's card.</p>,
     manualSection: 'cluster-tab',
   },
   'cluster.fresh.model': {

@@ -608,6 +608,25 @@ export interface ClusterCreateWithFreshWorkersMessage extends ClusterCreationSet
   model?: string;
   effort?: 'low' | 'medium' | 'high' | string;
   providerAccountRef?: string;
+  // docs/PROTOCOL_CLUSTER.md - one entry per fresh worker, each configured on its own
+  // with the + ADD FRESH choices. When present, its length is additionalCount
+  // and the single provider/model/effort/providerAccountRef fields above are
+  // not sent. Absent: every worker uses the fields above (older clients).
+  members?: ClusterFreshMemberSpec[];
+}
+
+// One fresh worker: the choices of + ADD FRESH for a single member. Absent
+// fields keep the template tab's value; name absent gives the default name.
+export interface ClusterFreshMemberSpec extends ClusterMemberTuning {
+  provider?: ClusterMemberProvider;
+  model?: string;
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | string;
+  providerAccountRef?: string;
+  accessMode?: ClusterMemberAccessMode;
+  webAccess?: boolean;
+  claudeTransport?: 'native' | 'cli';
+  name?: string;
+  role?: string;
 }
 
 // operator picked CLUSTER mode in the +NEW WorkflowCreator

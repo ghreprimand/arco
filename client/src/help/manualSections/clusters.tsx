@@ -114,9 +114,10 @@ export const clusters: Section[] = [
   tabs of those providers to gather into a new cluster around the anchor.
   </li>
   <li>
-  <strong>CREATE WITH FRESH</strong> - spawn N (1-4) new workflows
-  using the enabled, connected provider, model, account and effort shown in the picker. Cursor and Gemini can be selected as fresh members. Other settings inherit
-  from the anchor. The new workflows join it under a new cluster.
+  <strong>CREATE WITH FRESH</strong> - the default. Spawn 1 to 4 new
+  workflows, 1 at first. Each has its own card with the ADD FRESH choices,
+  including Cursor and Gemini. Unchanged settings come from the anchor,
+  which keeps its conversation. CLUSTER NAME names only the cluster.
   </li>
   <li>
   <strong>ADD TO EXISTING</strong> - when one or more same-cwd
@@ -173,10 +174,10 @@ export const clusters: Section[] = [
   <h4 className="manual-sub">FRESH spawn - provider / model / effort picker</h4>
   <p>
     Both fresh-worker surfaces (CREATE WITH FRESH in the right-click
-  menu, ADD FRESH in the cluster's MEMBERS sub-tab) expose a
-  PROVIDER / MODEL / EFFORT picker above the COUNT input.{' '}Defaults
-  clone the anchor (or cluster template, for ADD FRESH); the operator
-  can override any of the three at spawn time.
+  menu, ADD FRESH in the cluster's MEMBERS sub-tab) expose the same
+  PROVIDER / MODEL / EFFORT picker.{' '}Defaults clone the anchor (or
+  cluster template, for ADD FRESH). ADD FRESH applies one choice to every
+  worker it adds; CREATE WITH FRESH shows one card per worker.
   </p>
   <h4 className="manual-sub">FRESH spawn - NAME and ROLE</h4>
   <p>

@@ -26,7 +26,7 @@ import { closeSummaryPlan } from '../recall/closeSummary';
 import { TabContextMenu } from './TabContextMenu';
 import { ScratchCloseDialog, type ScratchCloseTarget } from './ScratchCloseDialog';
 import { ResearchCloseDialog } from './research/ResearchCloseDialog';
-import type { ClusterMemberProvider, ClusterStatePayload, ArcoSettings, ProviderName } from '@arco/shared';
+import type { ClusterMemberProvider, ClusterFreshMemberSpec, ClusterStatePayload, ArcoSettings, ProviderName } from '@arco/shared';
 
 interface Props {
   // Server-side lifecycle: tells the server to tear down the WorkflowState +
@@ -51,7 +51,7 @@ interface Props {
   onCreateClusterWithFreshWorkers: (
     sourceWorkflowId: string,
     additionalCount: number,
-    opts?: { name?: string; provider?: ClusterMemberProvider; model?: string; effort?: string },
+    opts?: { name?: string; members?: ClusterFreshMemberSpec[] },
   ) => void;
 }
 

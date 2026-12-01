@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- CLUSTER ACTIONS now opens on CREATE WITH FRESH with 1 fresh worker (2 members including the tab). Each fresh worker has its own card with the + ADD FRESH choices: access, provider, model, account, effort, name, role, work size, focus and member settings. The tab joins as it is and keeps its conversation, and CLUSTER NAME names only the cluster. CREATE WITH EXISTING and ADD TO EXISTING remain one click away. See [Cluster protocol](docs/PROTOCOL_CLUSTER.md).
+
 - Gemini artifacts made by Antigravity CLI appear in Outputs and ARTIFACTS on Linux, macOS and Windows. Chat links, Preview and Download read the original file recorded for the selected workflow and session. Outputs and ARTIFACTS now refresh in place: the list, scroll position and an open preview stay, an edited file keeps its place, and a failed refresh keeps the last list. An open Outputs preview says when its file changed, with RELOAD, or was removed. Gemini's links to its files in the conversation now open them in the viewer instead of reopening the Arco page. See [Workspace Outputs](docs/OUTPUTS.md).
 
 - On Linux, when an update's service stop fails or is canceled, for example because Arco was started or restarted while the update ran, the installed version stays unchanged and the updater waits up to two minutes for queued service jobs. It then reports whether Arco is running. It starts Arco again only when Arco was confirmed running before the update and is now stopped with nothing queued; in any other case it gives the commands to check and start the service. A failed service command now names its action and unit instead of `systemctl --user failed`. See [Operations](docs/OPERATIONS.md).

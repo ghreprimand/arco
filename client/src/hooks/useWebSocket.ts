@@ -2,7 +2,7 @@ import { checkBuild } from '../buildCheck';
 import type { SpawnMemberIdentity } from '@arco/shared';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { useAppStore } from '../stores/appStore';
-import type { ClientMessage, ServerMessage, WorkflowConfig, ModelName, EffortLevel, ChatMessage, ProviderName, ReviewContextRef, MemberTier, ClusterEfficiencyLevel, ClusterProgressMode, ClusterTaskBoardMode, ClusterMemberProvider, LedgerTaskStatus, TaskLink, GenesisSeed, GenesisGithubParams, GenesisAssistField, GenesisAssistIntent, PreviewCaptureKind, PreviewViewport, WorkbenchNoticeCategory, ArcoSkillRef, BakeoffAttemptSpec } from '@arco/shared';
+import type { ClientMessage, ServerMessage, WorkflowConfig, ModelName, EffortLevel, ChatMessage, ProviderName, ReviewContextRef, MemberTier, ClusterEfficiencyLevel, ClusterProgressMode, ClusterTaskBoardMode, ClusterMemberProvider, ClusterFreshMemberSpec, LedgerTaskStatus, TaskLink, GenesisSeed, GenesisGithubParams, GenesisAssistField, GenesisAssistIntent, PreviewCaptureKind, PreviewViewport, WorkbenchNoticeCategory, ArcoSkillRef, BakeoffAttemptSpec } from '@arco/shared';
 // Phase 6 extraction — the per-message dispatch (the former ws.onmessage body)
 // and the streaming-state singletons live under ../ws now. Importing
 // streamState here also loads its module-level useAppStore.subscribe prune
@@ -1051,7 +1051,7 @@ export function useWebSocket() {
   const createClusterWithFreshWorkers = useCallback((
     sourceWorkflowId: string,
     additionalCount: number,
-    opts?: { name?: string; provider?: ClusterMemberProvider; model?: string; effort?: string; providerAccountRef?: string },
+    opts?: { name?: string; provider?: ClusterMemberProvider; model?: string; effort?: string; providerAccountRef?: string; members?: ClusterFreshMemberSpec[] },
   ) => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return;
     const name = opts?.name;
@@ -1060,6 +1060,8 @@ export function useWebSocket() {
       sourceWorkflowId,
       additionalCount,
       ...(name && name.trim().length > 0 ? { name: name.trim() } : {}),
+      // One entry per fresh worker, each with its own choices.
+      ...(opts?.members ? { members: opts.members } : {}),
       // provider/model/effort picker at spawn time. Undefined =
       // server inherits from anchor (legacy behaviour).
       ...(opts?.provider ? { provider: opts.provider } : {}),

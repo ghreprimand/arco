@@ -1533,6 +1533,41 @@ const resolveCodexAccount: CodexAccountResolver = async (ref, cwd) => (await res
 // An operator-picked Codex account must be one of the configured accounts.
 const isKnownCodexAccount: CodexAccountCheck = async (ref, cwd) => (await configuredAccounts('codex', cwd).catch(() => [])).some((a) => a.id === ref);
 
+// One fresh worker of CREATE WITH FRESH WORKERS or ADD WORKERS, checked
+// against the tab it copies. Returns a refusal code, or the resolved
+// provider choice, access mode, trimmed name and normalized role.
+interface FreshMemberCheck { choice: { inherited: ClusterMemberProvider; provider: ClusterMemberProvider; requested: boolean }; accessMode: ClusterMemberAccessMode; name: string; role: string }
+async function freshMemberCheck(template: WorkflowConfig, cwd: string, spec: import('@arco/shared').ClusterFreshMemberSpec): Promise<FreshMemberCheck | { error: string }> {
+  // A provider other than the template's needs a model; the template's model
+  // name does not apply to another provider. The model is checked against
+  // the live catalog when one is loaded.
+  if (spec.provider !== undefined && !isClusterMemberProvider(spec.provider)) return { error: `unknown_provider:${spec.provider}` };
+  const accessMode: ClusterMemberAccessMode = spec.accessMode ?? 'standard';
+  if (!isClusterMemberAccessMode(accessMode) || accessMode === 'researcher') return { error: 'invalid_access_mode' };
+  const templateProvider = template.primaryProvider ?? 'claude';
+  const inherited: ClusterMemberProvider = isClusterMemberProvider(templateProvider) ? templateProvider : 'claude';
+  const providerResolution = resolveClusterOverrideProvider(inherited, spec.provider, spec.model);
+  if (providerResolution.error) return { error: providerResolution.error };
+  const choice = { inherited, provider: providerResolution.provider, requested: spec.provider !== undefined };
+  const problem = await templateModelRefusal(choice, spec.model, isKnownCatalogModel)
+    ?? await memberAccountRefusal(choice.provider, spec.providerAccountRef, cwd, isKnownCodexAccount)
+    ?? memberTuningRefusal(spec);
+  if (problem) return { error: problem };
+  if (spec.effort !== undefined && !allowedWorkflowEfforts(choice.provider, spec.model ?? template.primaryModel).some((level) => level === spec.effort)) return { error: 'invalid_effort' };
+  if (accessMode === 'isolated' && !isolatableProvider(choice.provider)) return { error: 'isolated_provider_unavailable' };
+  if (spec.webAccess !== undefined && (typeof spec.webAccess !== 'boolean' || accessMode !== 'isolated')) return { error: 'invalid_web_access' };
+  if (spec.claudeTransport !== undefined && !['native', 'cli'].includes(spec.claudeTransport)) return { error: 'invalid_claude_transport' };
+  if (accessMode === 'isolated') {
+    const reason = await isolatedProviderRefusal(choice.provider, spec.claudeTransport);
+    if (reason) return { error: reason };
+  }
+  if (spec.name !== undefined && typeof spec.name !== 'string') return { error: 'invalid_name' };
+  if (spec.role !== undefined && typeof spec.role !== 'string') return { error: 'invalid_role' };
+  const name = (spec.name ?? '').trim();
+  if (name.length > 64) return { error: 'name_too_long (max 64 characters)' };
+  return { choice, accessMode, name, role: normalizeClusterRoleText(spec.role ?? '').slice(0, clusterStore.MEMBER_ROLE_MAX) };
+}
+
 export async function handleClusterCreateWithFreshWorkers(
   ws: WebSocket,
   session: Session,
@@ -1559,45 +1594,45 @@ export async function handleClusterCreateWithFreshWorkers(
     send(ws, { type: 'error', message: `cluster_create_with_fresh_workers rejected: ${fence}` });
     return;
   }
-  // operator-picked provider/model/effort override the inherit-
-  // from-anchor default. Provider stays fenced to claude/codex (cluster fence).
-  // Model is validated against the live catalog when present; cold-catalog
-  // falls back to non-empty-string (deeper validation surfaces at spawn).
-  // If provider differs from the anchor's provider, the operator MUST pass
-  // a model — the anchor's model name doesn't make sense on the new provider.
-  if (msg.provider !== undefined && !isClusterMemberProvider(msg.provider)) {
-    send(ws, { type: 'error', message: `cluster_create_with_fresh_workers rejected: unknown_provider:${msg.provider}` });
-    return;
+  // Each fresh worker is one spec. Older clients send one provider/model/
+  // effort/account for every worker; newer ones send `members`, one entry per
+  // worker with the + ADD FRESH choices. Every spec gets the same checks as
+  // ADD WORKERS before any workflow is created.
+  const rejected = (code: string) => send(ws, { type: 'error', message: `cluster_create_with_fresh_workers rejected: ${code}` });
+  let specs: import('@arco/shared').ClusterFreshMemberSpec[];
+  if (msg.members !== undefined) {
+    if (!Array.isArray(msg.members) || msg.members.length < 1 || msg.members.length > 4 || msg.members.length !== msg.additionalCount
+      || msg.members.some((m) => !m || typeof m !== 'object' || Array.isArray(m))) { rejected('invalid_members'); return; }
+    if (msg.provider !== undefined || msg.model !== undefined || msg.effort !== undefined || msg.providerAccountRef !== undefined) { rejected('members_with_shared_choice'); return; }
+    specs = msg.members;
+  } else {
+    const n = Math.max(1, Math.min(4, Math.floor(msg.additionalCount)));
+    specs = Array.from({ length: n }, () => ({ provider: msg.provider, model: msg.model, effort: msg.effort, providerAccountRef: msg.providerAccountRef }));
   }
   const sourceProvider = source.config.primaryProvider ?? 'claude';
   const inheritedSourceProvider: ClusterMemberProvider = isClusterMemberProvider(sourceProvider) ? sourceProvider : 'claude';
-  const providerResolution = resolveClusterOverrideProvider(inheritedSourceProvider, msg.provider, msg.model);
-  if (providerResolution.error) {
-    send(ws, { type: 'error', message: `cluster_create_with_fresh_workers rejected: ${providerResolution.error}` });
-    return;
+  const checked: FreshMemberCheck[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    const result = await freshMemberCheck(source.config, sourceCwd, specs[i]);
+    if ('error' in result) { rejected(msg.members ? `member[${i}] ${result.error}` : result.error); return; }
+    checked.push(result);
   }
-  const choice = { inherited: inheritedSourceProvider, provider: providerResolution.provider, requested: msg.provider !== undefined };
-  const modelProblem = await templateModelRefusal(choice, msg.model, isKnownCatalogModel)
-    ?? await memberAccountRefusal(choice.provider, msg.providerAccountRef, sourceCwd, isKnownCodexAccount);
-  if (modelProblem) { send(ws, { type: 'error', message: `cluster_create_with_fresh_workers rejected: ${modelProblem}` }); return; }
-  if (msg.effort !== undefined && !allowedWorkflowEfforts(choice.provider, msg.model ?? source.config.primaryModel).some((level) => level === msg.effort)) {
-    send(ws, { type: 'error', message: 'cluster_create_with_fresh_workers rejected: invalid_effort' }); return;
-  }
-  const n = Math.max(1, Math.min(4, Math.floor(msg.additionalCount)));
-  const freshAdded = Array.from({ length: n }, () => providerResolution.provider as string);
+  const directorProblem = clusterDirectorProblem(checked.map((c) => c.role));
+  if (directorProblem) { rejected(`multiple_directors: ${directorProblem}`); return; }
+  const n = specs.length;
+  const freshAdded = checked.map((c) => c.choice.provider as string);
   const freshDisabled = await disabledClusterProvider([inheritedSourceProvider, ...freshAdded]);
-  if (freshDisabled) { send(ws, { type: 'error', message: `cluster_create_with_fresh_workers rejected: ${freshDisabled}` }); return; }
+  if (freshDisabled) { rejected(freshDisabled); return; }
   const freshCapacity = await localCapacityRefusal([inheritedSourceProvider, ...freshAdded], freshAdded);
-  if (freshCapacity) {
-    send(ws, { type: 'error', message: `cluster_create_with_fresh_workers rejected: ${freshCapacity}` });
-    return;
-  }
+  if (freshCapacity) { rejected(freshCapacity); return; }
   const newWorkflowIds: string[] = [];
   for (let i = 0; i < n; i++) {
     const baseName = source.config.name || 'Worker';
+    const spec = specs[i], check = checked[i];
     const childConfig = await memberConfigFromTemplate({
-      template: source.config, cwd: sourceCwd, kind: 'fresh', name: `${baseName} #${i + 2}`, choice,
-      model: msg.model, effort: msg.effort, accountRef: msg.providerAccountRef, isolated: false, resolveCodexAccount,
+      template: source.config, cwd: sourceCwd, kind: 'fresh', name: check.name || `${baseName} #${i + 2}`, choice: check.choice,
+      model: spec.model, effort: spec.effort, accountRef: spec.providerAccountRef, isolated: check.accessMode === 'isolated',
+      claudeTransport: spec.claudeTransport, resolveCodexAccount, ...(msg.members ? { tuning: spec } : {}),
     });
     try {
       const newId = await deps.createBlankNativeWorkflow(ws, session, childConfig, MEMBER_PENDING);
@@ -1610,15 +1645,26 @@ export async function handleClusterCreateWithFreshWorkers(
   }
   let cluster: clusterStore.ClusterState;
   try {
+    const { members: _members, ...creation } = msg;
     cluster = await clusterStore.createCluster({
-      ...msg,
+      ...creation,
       cwd: sourceCwd,
       memberWorkflowIds: [msg.sourceWorkflowId, ...newWorkflowIds],
+      memberAccessModes: Object.fromEntries(checked.flatMap((c, i) => c.accessMode !== 'standard' ? [[newWorkflowIds[i], c.accessMode]] : [])),
+      memberWebAccess: Object.fromEntries(checked.flatMap((c, i) => c.accessMode === 'isolated' && specs[i].webAccess === false ? [[newWorkflowIds[i], false]] : [])),
     });
   } catch (err) {
     const code = (err as { code?: string })?.code ?? 'create_failed';
-    send(ws, { type: 'error', message: `cluster_create_with_fresh_workers rejected: ${code}` });
+    rejected(code);
     return;
+  }
+  // Role, work size and focus are cluster metadata, saved once the cluster
+  // exists (best-effort, as CREATE FROM SCRATCH does).
+  for (let i = 0; i < n; i++) {
+    const wfid = newWorkflowIds[i], spec = specs[i];
+    if (checked[i].role) await clusterStore.setMemberRole(cluster.clusterId, wfid, checked[i].role).catch(() => { /* best-effort */ });
+    if (spec.tier) await clusterStore.setMemberTier(cluster.clusterId, wfid, spec.tier).catch(() => { /* best-effort */ });
+    if (spec.focus?.trim()) await clusterStore.setMemberFocus(cluster.clusterId, wfid, spec.focus).catch(() => { /* best-effort */ });
   }
   // Operator-typed name on creation, if any.
   if (msg.name && msg.name.trim().length > 0) {
@@ -1920,45 +1966,12 @@ export async function handleClusterAddFreshWorkers(
     send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: ${fence}` });
     return;
   }
-  // same picker-override semantics as
-  // handleClusterCreateWithFreshWorkers. Validate provider/model up front;
-  // require model when provider differs from template's provider.
-  if (msg.provider !== undefined && !isClusterMemberProvider(msg.provider)) {
-    send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: unknown_provider:${msg.provider}` });
-    return;
-  }
-  const accessMode: ClusterMemberAccessMode = msg.accessMode ?? 'standard';
-  if (!isClusterMemberAccessMode(accessMode)) {
-    send(ws, { type: 'error', message: 'cluster_add_fresh_workers rejected: invalid_access_mode' });
-    return;
-  }
-  const templateProvider = template.config.primaryProvider ?? 'claude';
-  const inheritedTemplateProvider: ClusterMemberProvider = isClusterMemberProvider(templateProvider) ? templateProvider : 'claude';
-  const providerResolution = resolveClusterOverrideProvider(inheritedTemplateProvider, msg.provider, msg.model);
-  if (providerResolution.error) {
-    send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: ${providerResolution.error}` });
-    return;
-  }
-  const choice = { inherited: inheritedTemplateProvider, provider: providerResolution.provider, requested: msg.provider !== undefined };
-  const modelProblem = await templateModelRefusal(choice, msg.model, isKnownCatalogModel)
-    ?? await memberAccountRefusal(choice.provider, msg.providerAccountRef, cluster.cwd, isKnownCodexAccount)
-    ?? memberTuningRefusal(msg);
-  if (modelProblem) { send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: ${modelProblem}` }); return; }
-  if (msg.effort !== undefined && !allowedWorkflowEfforts(choice.provider, msg.model ?? template.config.primaryModel).some((level) => level === msg.effort)) {
-    send(ws, { type: 'error', message: 'cluster_add_fresh_workers rejected: invalid_effort' }); return;
-  }
-  if (accessMode === 'isolated' && !isolatableProvider(providerResolution.provider)) {
-    send(ws, { type: 'error', message: 'cluster_add_fresh_workers rejected: isolated_provider_unavailable' });
-    return;
-  }
-  if (msg.webAccess !== undefined && (typeof msg.webAccess !== 'boolean' || accessMode !== 'isolated')) { send(ws, { type: 'error', message: 'cluster_add_fresh_workers rejected: invalid_web_access' }); return; }
-  if (msg.claudeTransport !== undefined && !['native', 'cli'].includes(msg.claudeTransport)) { send(ws, { type: 'error', message: 'cluster_add_fresh_workers rejected: invalid_claude_transport' }); return; }
-  if (accessMode === 'isolated') {
-    const reason = await isolatedProviderRefusal(providerResolution.provider, msg.claudeTransport);
-    if (reason) { send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: ${reason}` }); return; }
-  }
+  // The same checks as each worker of CREATE WITH FRESH WORKERS.
+  const checkedSpec = await freshMemberCheck(template.config, cluster.cwd, msg);
+  if ('error' in checkedSpec) { send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: ${checkedSpec.error}` }); return; }
+  const { choice, accessMode } = checkedSpec;
   const n = Math.max(1, Math.min(4, Math.floor(msg.count)));
-  const addFreshProviders = Array.from({ length: n }, () => providerResolution.provider as string);
+  const addFreshProviders = Array.from({ length: n }, () => choice.provider as string);
   const addFreshDisabled = await disabledClusterProvider(addFreshProviders);
   if (addFreshDisabled) { send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: ${addFreshDisabled}` }); return; }
   const addFreshCapacity = await localCapacityRefusal([...cluster.members.map(memberProvider), ...addFreshProviders], addFreshProviders);
@@ -1966,21 +1979,12 @@ export async function handleClusterAddFreshWorkers(
     send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: ${addFreshCapacity}` });
     return;
   }
-  // Optional operator-chosen identity. Validated before anything is spawned.
-  if (msg.name !== undefined && typeof msg.name !== 'string') {
-    send(ws, { type: 'error', message: 'cluster_add_fresh_workers rejected: invalid_name' });
+  const typedName = checkedSpec.name;
+  if (n > 1 && typedName.length > 60) {
+    send(ws, { type: 'error', message: 'cluster_add_fresh_workers rejected: name_too_long (max 60 characters)' });
     return;
   }
-  if (msg.role !== undefined && typeof msg.role !== 'string') {
-    send(ws, { type: 'error', message: 'cluster_add_fresh_workers rejected: invalid_role' });
-    return;
-  }
-  const typedName = (msg.name ?? '').trim();
-  if (typedName.length > 64 || (n > 1 && typedName.length > 60)) {
-    send(ws, { type: 'error', message: `cluster_add_fresh_workers rejected: name_too_long (max ${n > 1 ? 60 : 64} characters)` });
-    return;
-  }
-  const newRole = normalizeClusterRoleText(msg.role ?? '').slice(0, clusterStore.MEMBER_ROLE_MAX);
+  const newRole = checkedSpec.role;
   if (isClusterDirector(newRole)) {
     const problem = clusterDirectorProblem([...cluster.members.map((id) => cluster.memberRoles?.[id]), ...Array.from({ length: n }, () => newRole)]);
     if (problem) {

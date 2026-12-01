@@ -9,9 +9,11 @@
 //   ADD TO EXISTING — when at least one cluster shares the anchor's cwd,
 //     pick which cluster to join. Submit dispatches cluster_member_add. Only
 //     available when the anchor isn't already in a cluster.
-//   CREATE WITH FRESH — pick N (1–4) and an optional name. Submit dispatches
-//     cluster_create_with_fresh_workers; server creates N new workflows
-//     sharing the anchor's cwd + primary config, then creates the cluster.
+//   CREATE WITH FRESH — the default. Pick N (1–4) new workers, each with its
+//     own + ADD FRESH choices (FreshMemberForm), and an optional cluster name.
+//     Submit dispatches cluster_create_with_fresh_workers with one `members`
+//     entry per worker; the server creates N new workflows from the anchor's
+//     cwd and settings, applies each entry, then creates the cluster.
 //
 // The Native-only fence (every member must be Native Claude) is enforced
 // server-side in all three paths; the UI scopes candidates so the operator
@@ -20,10 +22,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { clusterDisplayName } from './TabBar';
-import { GEMINI_MEMBER_CHOICE_NOTE, isClusterMemberProvider } from '@arco/shared';
-import type { ClusterMemberProvider } from '@arco/shared';
-import { useFreshMemberPicker } from './ClusterRightPanel/useFreshMemberPicker';
-import { CursorModelSelect } from './CursorModelSelect';
+import { isClusterDirector, isClusterMemberProvider } from '@arco/shared';
+import type { ClusterFreshMemberSpec } from '@arco/shared';
+import { FreshMemberForm, type FreshMemberValue } from './ClusterRightPanel/FreshMemberForm';
 
 type Mode = 'create-existing' | 'add-existing' | 'create-fresh';
 
@@ -44,7 +45,7 @@ interface Props {
   onCreateClusterWithFreshWorkers: (
     sourceWorkflowId: string,
     additionalCount: number,
-    opts?: { name?: string; provider?: ClusterMemberProvider; model?: string; effort?: string; providerAccountRef?: string },
+    opts?: { name?: string; members?: ClusterFreshMemberSpec[] },
   ) => void;
 }
 
@@ -110,17 +111,17 @@ export function TabContextMenu({
     });
   }, [clusters, anchor]);
 
-  // Default mode picks the most actionable surface: if same-cwd clusters
-  // exist, prefer "add to existing"; otherwise create-with-existing.
-  // Operator can switch via the mode pills.
-  const initialMode: Mode = addCandidates.length > 0 ? 'add-existing' : 'create-existing';
-  const [mode, setMode] = useState<Mode>(initialMode);
+  // The menu opens on CREATE WITH FRESH with one fresh worker; the other modes
+  // stay one click away.
+  const [mode, setMode] = useState<Mode>('create-fresh');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pickedClusterId, setPickedClusterId] = useState<string>(addCandidates[0]?.clusterId ?? '');
-  const [freshCount, setFreshCount] = useState<number>(2);
+  const [freshCount, setFreshCount] = useState<number>(1);
   const [freshName, setFreshName] = useState<string>('');
-
-  const { provider: freshProvider, model: freshModel, effort: freshEffort, providerAccountRef: freshAccountRef, setModel: setFreshModel, setEffort: setFreshEffort, setProviderAccountRef: setFreshAccountRef, modelOptions: freshModelOptions, effortOptions: freshEffortOptions, providerOptions, providerUnavailable, codexAccounts, cursorCatalog, onPickProvider: onPickFreshProvider, templateProvider: anchorProvider, templateModel: anchorModel, templateEffort: anchorEffort, templateAccountRef: anchorAccountRef } = useFreshMemberPicker({ provider: anchor?.config.primaryProvider, model: anchor?.config.primaryModel, effort: anchor?.config.primaryEffort, accountRef: anchor?.config.providerAccountRef });
+  // One value per worker card; cards past freshCount are ignored.
+  const [freshValues, setFreshValues] = useState<FreshMemberValue[]>([]);
+  const freshShown = freshValues.slice(0, freshCount);
+  const directorAt = freshShown.findIndex((v) => isClusterDirector(v?.opts.role));
 
   if (!anchor) {
     onClose();
@@ -153,24 +154,18 @@ export function TabContextMenu({
       onClose();
       return;
     }
-    // create-fresh — pass through optional name + picker overrides. The
-    // helper drops undefined fields; the server inherits-from-anchor when
-    // we don't forward a value.
-    const opts: { name?: string; provider?: ClusterMemberProvider; model?: string; effort?: string; providerAccountRef?: string } = {};
-    if (freshName.trim().length > 0) opts.name = freshName.trim();
-    if (freshProvider !== (anchor.config.primaryProvider ?? 'claude')) opts.provider = freshProvider;
-    if (freshModel && freshModel !== anchorModel) opts.model = freshModel;
-    if (freshEffort && freshEffort !== anchorEffort) opts.effort = freshEffort;
-    if (freshProvider === 'codex' && freshAccountRef && freshAccountRef !== anchorAccountRef) opts.providerAccountRef = freshAccountRef;
-    onCreateClusterWithFreshWorkers(anchor.id, freshCount, Object.keys(opts).length > 0 ? opts : undefined);
+    // create-fresh — one entry per worker card. Fields a card leaves at the
+    // anchor's value are not sent, so the server keeps the anchor's.
+    if (freshSubmitBlocked) return;
+    const name = freshName.trim();
+    onCreateClusterWithFreshWorkers(anchor.id, freshCount, { ...(name ? { name } : {}), members: freshShown.map((v) => v.opts) });
     onClose();
   };
 
-  // Mirrors ClusterRightPanel — if operator flipped provider away from
-  // anchor's, model must be non-empty (server enforces; UI hides the
-  // SPAWN action so the rejection path is reserved for protocol bugs).
+  // Every card must be ready (a model, an available provider and sandbox) and
+  // at most one card may be the Director. The server checks the same.
   const freshSubmitBlocked = mode === 'create-fresh'
-    && (providerUnavailable || !freshModel);
+    && (freshShown.length < freshCount || freshShown.some((v) => !v?.ready) || freshShown.filter((v) => isClusterDirector(v?.opts.role)).length > 1);
 
   const submitDisabled =
     !anchorIsNative
@@ -332,97 +327,35 @@ export function TabContextMenu({
         ) : (
           // create-fresh
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {/* provider / model / effort picker. Defaults clone
-                the anchor; the operator can override any of the three for
-                e.g. spawning Codex siblings off a Claude anchor. The 'NAME'
-                + 'COUNT' rows live below, unchanged. */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--color-fg-muted)' }}>
-              <span style={{ minWidth: '90px' }}>PROVIDER</span>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                {providerOptions.map(p => <button key={p} data-help="cluster.fresh.provider" onClick={() => onPickFreshProvider(p)} className="display-font" style={{ padding: '4px 10px', background: freshProvider === p ? 'var(--color-accent-primary-a10)' : 'transparent', border: `1px solid ${freshProvider === p ? 'var(--color-accent-primary)' : 'var(--color-border-hairline)'}`, color: freshProvider === p ? 'var(--color-accent-primary)' : 'var(--color-fg-muted)', cursor: 'pointer', fontSize: '11px' }}>{p === 'llamacpp' ? 'LLAMA' : p === 'antigravity-cli' ? 'GEMINI' : p.toUpperCase()}</button>)}
-              </div>
-            </div>
-            {freshProvider === 'antigravity-cli' && <div role="note">{GEMINI_MEMBER_CHOICE_NOTE}</div>}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--color-fg-muted)' }}>
-              <span style={{ minWidth: '90px' }}>MODEL</span>
-              {freshProvider === 'cursor' && cursorCatalog?.models?.length ? <CursorModelSelect value={freshModel} onChange={setFreshModel} selectStyle={{ background: 'var(--color-bg-sunken)', color: 'var(--color-fg)', minWidth: 120 }} /> : <select
-                data-help="cluster.fresh.model"
-                value={freshModel}
-                onChange={(e) => setFreshModel(e.target.value)}
-                className="display-font"
+            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--color-fg-muted)', flexWrap: 'wrap' }}>
+              <span data-help="cluster.fresh.cluster-name">CLUSTER NAME</span>
+              <input
+                value={freshName}
+                onChange={(e) => setFreshName(e.target.value)}
+                placeholder={`(default: ${anchor.config.workingDirectory.split(/[/\\]/).filter(Boolean).pop() ?? ''} · <id>)`}
+                maxLength={64}
+                aria-label="Cluster name"
+                data-help="cluster.fresh.cluster-name"
                 style={{
                   flex: 1,
+                  minWidth: '140px',
                   background: 'var(--color-bg-sunken)',
                   border: '1px solid var(--color-border-hairline)',
                   color: 'var(--color-fg)',
-                  padding: '5px 8px',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-code)',
+                  padding: '6px 10px',
+                  fontSize: '12px',
                 }}
-              >
-                {freshModelOptions.length === 0 && <option value="">(no models)</option>}
-                {freshModelOptions.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>}
-            </div>
-            {freshProvider === 'codex' && codexAccounts.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--color-fg-muted)' }}>
-                <span style={{ minWidth: '90px' }}>ACCOUNT</span>
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  {codexAccounts.map((acct) => {
-                    const short = (acct.shortLabel || acct.label || acct.id).slice(0, 4).toUpperCase();
-                    return (
-                      <button
-                        key={acct.id}
-                        onClick={() => setFreshAccountRef(acct.id)}
-                        className="display-font"
-                        style={{
-                          padding: '4px 10px',
-                          background: freshAccountRef === acct.id ? 'var(--color-accent-primary-a10)' : 'transparent',
-                          border: `1px solid ${freshAccountRef === acct.id ? 'var(--color-accent-primary)' : 'var(--color-border-hairline)'}`,
-                          color: freshAccountRef === acct.id ? 'var(--color-accent-primary)' : 'var(--color-fg-muted)',
-                          cursor: 'pointer',
-                          fontSize: '11px',
-                        }}
-                      >
-                        {acct.label.toUpperCase()} [{short}]
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--color-fg-muted)' }}>
-              <span style={{ minWidth: '90px' }}>EFFORT</span>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                {freshEffortOptions.length === 0 && <span>{freshProvider === 'cursor' ? 'BAKED INTO MODEL' : 'LOCAL MODEL'}</span>}
-                {freshEffortOptions.map((e) => (
-                  <button
-                    key={e}
-                    data-help="cluster.fresh.effort"
-                    onClick={() => setFreshEffort(e)}
-                    className="display-font"
-                    style={{
-                      padding: '4px 10px',
-                      background: freshEffort === e ? 'var(--color-accent-primary-a10)' : 'transparent',
-                      border: `1px solid ${freshEffort === e ? 'var(--color-accent-primary)' : 'var(--color-border-hairline)'}`,
-                      color: freshEffort === e ? 'var(--color-accent-primary)' : 'var(--color-fg-muted)',
-                      cursor: 'pointer',
-                      fontSize: '11px',
-                    }}
-                  >
-                    {e.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--color-fg-muted)' }}>
-              FRESH WORKERS
-              <div style={{ display: 'flex', gap: '6px' }}>
+              />
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--color-fg-muted)', flexWrap: 'wrap' }}>
+              <span data-help="cluster.fresh.count">FRESH WORKERS</span>
+              <div role="group" aria-label="Fresh workers" style={{ display: 'flex', gap: '6px' }}>
                 {[1, 2, 3, 4].map((n) => (
                   <button
                     key={n}
+                    type="button"
+                    aria-pressed={freshCount === n}
+                    data-help="cluster.fresh.count"
                     onClick={() => setFreshCount(n)}
                     className="display-font"
                     style={{
@@ -441,28 +374,35 @@ export function TabContextMenu({
               <span style={{ marginLeft: 'auto', color: 'var(--color-fg-muted)', fontSize: '10px' }}>
                 {`${freshCount + 1} members total (1 anchor + ${freshCount} fresh)`}
               </span>
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--color-fg-muted)' }}>
-              NAME
-              <input
-                value={freshName}
-                onChange={(e) => setFreshName(e.target.value)}
-                placeholder={`(default: ${anchor.config.workingDirectory.split(/[/\\]/).filter(Boolean).pop() ?? ''} · <id>)`}
-                maxLength={64}
-                style={{
-                  flex: 1,
-                  background: 'var(--color-bg-sunken)',
-                  border: '1px solid var(--color-border-hairline)',
-                  color: 'var(--color-fg)',
-                  padding: '6px 10px',
-                  fontSize: '12px',
-                }}
-              />
-            </label>
+            </div>
+            <div data-testid="create-fresh-anchor" style={{ padding: '6px 8px', border: '1px dashed var(--color-border-hairline)', fontSize: '11px', color: 'var(--color-fg-muted)' }}>
+              ANCHOR <span style={{ color: 'var(--color-fg)' }}>{anchor.config.name.toUpperCase()}</span> joins as it is and keeps its conversation.
+            </div>
+            {Array.from({ length: freshCount }, (_, i) => (
+              <section
+                key={i}
+                aria-label={`Fresh worker ${i + 1}`}
+                data-testid={`create-fresh-worker-${i + 1}`}
+                style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', border: '1px solid var(--color-border-hairline)', fontSize: '11px' }}
+              >
+                <div className="display-font" style={{ fontSize: '10px', letterSpacing: '1px', color: 'var(--color-accent-primary)' }}>
+                  FRESH WORKER {i + 1}
+                </div>
+                <FreshMemberForm
+                  templateConfig={anchor.config}
+                  clusterDefault={null}
+                  testId={`create-fresh-${i + 1}`}
+                  directorBlocked={directorAt >= 0 && directorAt !== i}
+                  nameMaxLength={64}
+                  namePlaceholder={`default: ${(anchor.config.name || 'Worker')} #${i + 2}`}
+                  onChange={(value) => setFreshValues((prev) => { const next = [...prev]; next[i] = value; return next; })}
+                />
+              </section>
+            ))}
             <div style={{ fontSize: '10px', color: 'var(--color-fg-muted)' }}>
-              Each fresh worker inherits the anchor's cwd and advanced flags;
-              provider/model/effort default to the anchor's but can be
-              overridden above (e.g. spawn Codex siblings off a Claude anchor).
+              Each fresh worker starts from the anchor's folder and settings.
+              Change any worker's choices above; the cluster name is separate
+              from the worker names.
             </div>
           </div>
         )}

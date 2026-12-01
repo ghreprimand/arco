@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { clusterDirectorProblem } from '@arco/shared';
 import { installIsolatedTestHome } from '../testSupport/isolatedHome.js';
 
 const home = mkdtempSync(join(tmpdir(), 'arco-member-creation-'));
@@ -63,6 +64,32 @@ test('each creation path builds the new member from its request', async () => {
     { configs: [], errors: ['cluster_create_with_fresh_workers rejected: missing_model'] });
   assert.deepEqual(await run(() => h.handleClusterCreateWithFreshWorkers(ws, session, { sourceWorkflowId: tab(TEMPLATE), additionalCount: 1, provider: 'codex', model: 'gpt-5.5', providerAccountRef: 'gone' } as never)),
     { configs: [], errors: ['cluster_create_with_fresh_workers rejected: unknown_account:gone'] });
+
+  // CREATE WITH FRESH WORKERS with one entry per worker: each worker keeps its
+  // own provider, name, role, work size, focus, access and tuning.
+  assert.deepEqual(await run(() => h.handleClusterCreateWithFreshWorkers(ws, session, { sourceWorkflowId: tab(TEMPLATE), additionalCount: 2, members: [
+    { provider: 'codex', model: 'gpt-5.5', effort: 'low', providerAccountRef: 'acct-2', name: ' Reviewer A ', role: 'Reviewer', tier: 'heavy', focus: 'security', outputStyle: 'terse' },
+    { accessMode: 'isolated', webAccess: false, role: 'Director', fastMode: true },
+  ] } as never)), { configs: [
+    { name: 'Reviewer A', ...KEPT, primaryModel: 'gpt-5.5', primaryEffort: 'low', researchSpawnToken: 'r', templateSpawnToken: 't', providerAccountRef: 'acct-2', primaryProvider: 'codex', outputStyle: 'terse' },
+    { name: 'Lead #3', ...KEPT, researchSpawnToken: 'r', templateSpawnToken: 't', fastMode: true, claudeTransport: 'native', ultracode: false },
+  ], errors: [] });
+  const mixed = (await store.readCluster(createdCluster!))!;
+  assert.deepEqual(mixed.members.slice(1).map((id) => [mixed.memberRoles?.[id] ?? null, store.tierFor(id) ?? null, store.focusFor(id) ?? null, store.getMemberAccessMode(mixed.clusterId, id), mixed.memberWebAccess?.[id] ?? null]),
+    [['Reviewer', 'heavy', 'security', 'standard', null], ['Director', null, null, 'isolated', false]]);
+  assert.deepEqual(await run(() => h.handleClusterCreateWithFreshWorkers(ws, session, { sourceWorkflowId: tab(TEMPLATE), additionalCount: 2, members: [{ role: 'Director' }, { role: 'Director' }] } as never)),
+    { configs: [], errors: [`cluster_create_with_fresh_workers rejected: multiple_directors: ${clusterDirectorProblem(['Director', 'Director'])}`] });
+  assert.deepEqual(await run(() => h.handleClusterCreateWithFreshWorkers(ws, session, { sourceWorkflowId: tab(TEMPLATE), additionalCount: 2, members: [{}, { provider: 'codex' }] } as never)),
+    { configs: [], errors: ['cluster_create_with_fresh_workers rejected: member[1] missing_model'] });
+  assert.deepEqual(await run(() => h.handleClusterCreateWithFreshWorkers(ws, session, { sourceWorkflowId: tab(TEMPLATE), additionalCount: 3, members: [{}, {}] } as never)),
+    { configs: [], errors: ['cluster_create_with_fresh_workers rejected: invalid_members'] });
+  // Bad member metadata is refused before any tab or cluster exists.
+  const clustersBefore = store.listKnownClusterIds().length;
+  for (const [bad, code] of [[{ focus: 5 }, 'invalid_focus'], [{ focus: null }, 'invalid_focus'], [{ tier: 'huge' }, 'invalid_tier:huge']] as const) {
+    assert.deepEqual(await run(() => h.handleClusterCreateWithFreshWorkers(ws, session, { sourceWorkflowId: tab(TEMPLATE), additionalCount: 2, members: [{}, bad] } as never)),
+      { configs: [], errors: [`cluster_create_with_fresh_workers rejected: member[1] ${code}`] });
+  }
+  assert.equal(store.listKnownClusterIds().length, clustersBefore);
 
   // ADD WORKERS: the first member is the template; automatic names follow the role.
   const anchor = tab(TEMPLATE);

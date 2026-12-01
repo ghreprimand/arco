@@ -88,6 +88,9 @@ async def main():
         except Exception:
             print('Fixture errors:',errors,'state:',await page.evaluate('({href:location.href,jobs:Object.keys(window.s?.getState()?.jobs??{}),html:document.body.innerHTML.slice(-1500)})'))
             raise
+        # The menu opens on CREATE WITH FRESH; the layout checks use the tab list.
+        await expect(page.get_by_role('button',name='CREATE + 1 FRESH',exact=True)).to_be_visible()
+        await page.get_by_role('button',name='CREATE WITH EXISTING',exact=True).click()
 
         cases=0
         for mode in ['auto','standard','compact','narrow']:
