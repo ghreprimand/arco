@@ -37,7 +37,7 @@ const INITIAL_LENS: LensId = (() => {
 export function ExplorerApp() {
   const [lens, setLens] = useState<LensId>(INITIAL_LENS);
   const [root, setRoot] = useState<string | null>(null);
-  const [viewerFile, setViewerFile] = useState<{ path: string; project?: string } | null>(null);
+  const [viewerFile, setViewerFile] = useState<{ path: string; project?: string; readUrl?: string } | null>(null);
   // Reveal-in-tree (§4.3): switch to TREE with a target path. `.arco`
   // artifacts are hidden, so only real project files (CHANGED FILES) trigger this.
   const [reveal, setReveal] = useState<{ path: string; nonce: number } | null>(null);
@@ -144,7 +144,7 @@ export function ExplorerApp() {
 
         <main style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
           {activeLens.id === 'artifacts' && (
-            <ArtifactsLens focusTick={focusTick} treeRoot={root} onOpen={(path, project) => setViewerFile({ path, project })} onRevealInTree={revealInTree} />
+            <ArtifactsLens focusTick={focusTick} treeRoot={root} onOpen={(path, project, readUrl) => setViewerFile({ path, project, readUrl })} onRevealInTree={revealInTree} />
           )}
           {activeLens.id === 'recents' && (
             <RecentsLens focusTick={focusTick} treeRoot={root} onOpen={(path) => setViewerFile({ path })} onRevealInTree={revealInTree} />
@@ -164,7 +164,7 @@ export function ExplorerApp() {
       {/* Shared viewer for the ARTIFACTS/CHANGED FILES lenses. The TREE lens
           (FileExplorer) opens its own modal internally. */}
       {viewerFile && <FileViewerModal path={viewerFile.path} onClose={() => setViewerFile(null)}
-        readUrl={viewerFile.project ? '/api/file-content?' + new URLSearchParams({ path: viewerFile.path, cwd: viewerFile.project }) : undefined} />}
+        readUrl={viewerFile.readUrl ?? (viewerFile.project ? '/api/file-content?' + new URLSearchParams({ path: viewerFile.path, cwd: viewerFile.project }) : undefined)} />}
     </div>
   );
 }

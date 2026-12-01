@@ -11,6 +11,7 @@ import { AiEditAffordance } from './editor/AiEditAffordance';
 type FilePayload =
   | { type: 'text'; content: string; size: number; resolvedPath?: string }
   | { type: 'image'; dataUrl: string; size: number; resolvedPath?: string }
+  | { type: 'audio' | 'video'; url: string; size: number; resolvedPath?: string }
   | { type: 'binary'; size: number; resolvedPath?: string }
   | { type: 'too-large'; size: number; kind: 'text' | 'image'; resolvedPath?: string }
   | { type: 'choices'; choices: Array<{ workflowId: string; name: string }> }
@@ -39,6 +40,13 @@ interface Props {
   // keeps it working across the markdown / code / plain render paths. Absent ⇒
   // open at the top, today's behavior.
   startLine?: number;
+  // A note shown above the content, such as a file that changed or was removed
+  // while open. RELOAD appears with it when `onReload` is given and there are
+  // no unsaved edits; raising `reloadToken` reads the file again in place.
+  notice?: string;
+  onReload?: () => void;
+  reloadToken?: number;
+  onSaved?: () => void;
 }
 
 // Map file extensions to the highlight.js language tag we wrap them with
@@ -77,7 +85,7 @@ function classifyFile(path: string, content: string): { kind: RenderKind; lang?:
   return { kind: 'plain' };
 }
 
-export function FileViewerModal({ path, onClose, fallback, editContext, startLine, readUrl, saveRequest, initialEditing = false }: Props) {
+export function FileViewerModal({ path, onClose, fallback, editContext, startLine, readUrl, saveRequest, initialEditing = false, notice, onReload, reloadToken, onSaved }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const [payload, setPayload] = useState<ViewerPayload | null>(null);
   const [rawMode, setRawMode] = useState(false);
@@ -121,7 +129,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
       })
       .catch((e) => { if (!cancelled) setPayload({ type: 'error', error: String(e) }); });
     return () => { cancelled = true; };
-  }, [path, fallback?.cwd, fallback?.workflowId, readUrl, initialEditing, artifactChoice]);
+  }, [path, fallback?.cwd, fallback?.workflowId, readUrl, initialEditing, artifactChoice, reloadToken]);
 
   const dirty = editing && buffer !== loadedText;
 
@@ -204,6 +212,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
       setLoadedText(buffer);
       setPayload((p) => (p && p.type === 'text' ? { ...p, content: buffer, size: new Blob([buffer]).size } : p));
       setEditing(currentBuffer.current !== buffer);
+      onSaved?.();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -455,6 +464,13 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
           </div>
         )}
 
+        {notice && (
+          <div role="status" data-testid="file-viewer-notice" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', padding: '6px 16px', borderBottom: '1px solid var(--color-border-hairline)', fontSize: '11px', color: 'var(--color-warning)', flexShrink: 0 }}>
+            <span style={{ flex: 1, minWidth: 0 }}>{notice}</span>
+            {onReload && !dirty && <button type="button" data-help="rightpanel.outputs.reload" onClick={onReload}>RELOAD</button>}
+          </div>
+        )}
+
         {/* Editing surface: CodeMirror takes over the whole body. No inner
             padding so the gutter sits flush; the editor scrolls itself. */}
         {editing && payload?.type === 'text' ? (
@@ -537,6 +553,8 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
             </div>
           )}
 
+          {payload?.type === 'audio' && <audio controls src={payload.url} />}
+          {payload?.type === 'video' && <video controls src={payload.url} style={{ maxWidth: '100%' }} />}
           {payload?.type === 'binary' && (
             <div style={infoStyle}>
               Binary file ({formatSize(payload.size)}): no preview available.

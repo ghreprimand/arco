@@ -46,6 +46,19 @@ export const maintenance: Section[] = [
   limited to the owner. The result stays visible until the dialog is closed.
   </p>
   <p>
+  OUTPUTS refreshes every few seconds and ARTIFACTS when its window regains
+  focus or on REFRESH. Both update in place: the list, scroll position and an
+  open preview stay, and a failed refresh keeps the last list. When the file in
+  an open OUTPUTS preview changes, RELOAD reads it again; a removed file keeps
+  the copy already loaded.
+  </p>
+  <p>
+  After an Antigravity CLI turn, OUTPUTS and ARTIFACTS show the finished
+  files from that Gemini session. A conversation link or Preview opens the
+  original file. Use Download in OUTPUTS to keep a copy. Removing the
+  original removes it from the list. This works on Linux, macOS and Windows.
+  </p>
+  <p>
   In a save picker, navigate with Go or Enter in the path field before choosing.
   SAVE HERE and Enter in the filename field use the loaded folder. Both wait
   during loading and refuse an edited path or a failed listing.

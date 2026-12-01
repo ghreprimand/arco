@@ -9,6 +9,7 @@ import { SCRATCH_ROOT } from '../media/scratch.js';
 import { artifactsDir } from '../workers/limits.js';
 import { resolveWorktreeFile } from './browserWorktrees.js';
 import * as clusterStore from '../clusterStore.js';
+import { geminiSessionKey } from '../providers/antigravity/artifacts.js';
 
 export async function readRoots(cwd?: string | null, workflowId?: string | null): Promise<string[]> {
   const bound = await resolveBoundCwd(cwd, workflowId);
@@ -18,6 +19,8 @@ export async function readRoots(cwd?: string | null, workflowId?: string | null)
 
 export async function resolveBrowserRead(p: string, cwd?: string | null, workflowId?: string | null, kind: 'file' | 'directory' = 'file'): Promise<string> {
   if (!p || p.includes('\0')) throw new FileAccessError();
+  // Session files are served only by the workflow-bound handle reader.
+  if (geminiSessionKey(p) !== undefined) throw new FileAccessError();
   if (workflowId && cwd && kind === 'file') {
     assertSafePath(path.resolve(cwd, p));
     const tracked = await import('../outputs.js').then(m => m.resolveTrackedOutput(cwd, workflowId, p)).catch(() => null);

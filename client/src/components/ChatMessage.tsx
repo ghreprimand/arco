@@ -23,7 +23,7 @@ import { LongUserMessage } from './LongUserMessage';
 import { AttachmentPill } from './AttachmentPill';
 import { FileViewerModal } from './FileViewerModal';
 import { linkifyText } from '../utils/linkify';
-import { linkTextFiles, looksLikeFilename, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
+import { chatLinkTarget, linkTextFiles, looksLikeFilename, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
 export type { WrittenFilesIndex };
 import { useOperatorLabel } from '../utils/operatorLabel';
 import { useTerminalStore } from '../stores/terminalStore';
@@ -95,9 +95,10 @@ function hasMarkdownFileRef(text: string): boolean {
   return MARKDOWN_FILE_REF_RE.test(text);
 }
 
-// A Windows drive path in a Markdown link is a local viewer target.
+// A Windows drive path or a local `file:` URL in a Markdown link is a local
+// viewer target; the link component resolves it through the authorized viewer.
 function chatMarkdownUrl(url: string, key: string): string {
-  return key === 'href' && /^[A-Za-z]:[\\/]/.test(url) ? url : defaultUrlTransform(url);
+  return key === 'href' && (/^[A-Za-z]:[\\/]/.test(url) || /^file:/i.test(url)) ? url : defaultUrlTransform(url);
 }
 
 // Extract pure text from a ReactMarkdown children prop. Markdown headings /
@@ -508,11 +509,12 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
         <CopyablePre {...props} workflowId={jobId}>{children}</CopyablePre>
       ),
       a: ({ node: _node, href, children, ...props }) => {
-        let target = href;
         // Markdown encodes local URL characters, including spaces in a checkout name.
-        try { if (href) target = decodeURIComponent(href); } catch { /* keep the original spelling */ }
-        const resolved = target ? resolveChatFilePath(target, jobCwd, writtenFiles) : null;
+        const resolved = href ? resolveChatFilePath(chatLinkTarget(href), jobCwd, writtenFiles) : null;
         if (resolved) return <FileLink filePath={resolved}>{children}</FileLink>;
+        // A refused or emptied link stays text: an empty href would open the
+        // Arco page itself, and a local path outside the viewer is never opened.
+        if (!href || /^file:/i.test(href)) return <span title={href ? 'This file link cannot be opened here.' : undefined}>{children}</span>;
         return <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
       },
       p: ({ node: _node, children, ...props }) => (

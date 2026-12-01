@@ -1,7 +1,5 @@
 import { openCheckedFile } from '../checkedFile.js';
-import { open } from 'fs/promises';
-import { constants } from 'fs';
-import { FileAccessError } from '../fileAccessPolicy.js';
+import type { FileHandle } from 'fs/promises';
 import { extname, resolve } from 'path';
 import { MAX_TEXT_SIZE, MAX_IMAGE_SIZE } from '../server/constants.js';
 
@@ -17,29 +15,36 @@ const IMAGE_MIME: Record<string, string> = {
 };
 
 export async function readFileForExplorer(path: string) {
-  const ext = extname(path).toLowerCase();
   const handle = await openCheckedFile(path);
-  try {
-    const stats = await handle.stat();
-    if (!stats.isFile()) throw new FileAccessError();
-    const size = stats.size;
-    if (IMAGE_MIME[ext]) {
-      if (size > MAX_IMAGE_SIZE) return { type: 'too-large' as const, size, kind: 'image' as const };
-      const buf = await handle.readFile();
-      return {
-        type: 'image' as const,
-        dataUrl: `data:${IMAGE_MIME[ext]};base64,${buf.toString('base64')}`,
-        size,
-      };
-    }
-    if (size > MAX_TEXT_SIZE) return { type: 'too-large' as const, size, kind: 'text' as const };
-    const buf = await handle.readFile();
-    const sample = buf.subarray(0, Math.min(8192, buf.length));
-    if (sample.includes(0)) {
-      return { type: 'binary' as const, size };
-    }
-    return { type: 'text' as const, content: buf.toString('utf-8'), size };
-  } finally { await handle.close(); }
+  try { return await readExplorerHandle(path, handle, (await handle.stat()).size); }
+  finally { await handle.close(); }
+}
+
+// Use the handle that passed authorization and stop at the inspected length,
+// even if the producer appends bytes while the preview is loading.
+export async function readExplorerHandle(path: string, handle: FileHandle, size: number) {
+  const mime = IMAGE_MIME[extname(path).toLowerCase()];
+  if (size > (mime ? MAX_IMAGE_SIZE : MAX_TEXT_SIZE)) return { type: 'too-large' as const, size, kind: mime ? 'image' : 'text' };
+  const buffer = Buffer.alloc(size);
+  let offset = 0;
+  while (offset < size) {
+    const { bytesRead } = await handle.read(buffer, offset, size - offset, offset);
+    if (!bytesRead) break;
+    offset += bytesRead;
+  }
+  const bytes = buffer.subarray(0, offset);
+  if (mime) return { type: 'image' as const, dataUrl: `data:${mime};base64,${bytes.toString('base64')}`, size: offset };
+  if (bytes.subarray(0, 8192).includes(0)) return { type: 'binary' as const, size: offset };
+  return { type: 'text' as const, content: bytes.toString('utf8'), size: offset };
+}
+
+// Media playback uses the same exact output id and bounded download handle.
+export function readGeminiPreview(file: string, handle: FileHandle, size: number, ctx: { cwd: string; workflowId: string }, id: string) {
+  const ext = extname(file).toLowerCase();
+  const type = ['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.opus'].includes(ext) ? 'audio'
+    : ['.mp4', '.webm', '.mov'].includes(ext) ? 'video' : null;
+  if (type) return { type, size, url: '/api/outputs/file?' + new URLSearchParams({ cwd: ctx.cwd, workflowId: ctx.workflowId, id }) };
+  return readExplorerHandle(file, handle, size);
 }
 
 // Claude CLI stores historical transcripts at

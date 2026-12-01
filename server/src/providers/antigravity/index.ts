@@ -9,6 +9,7 @@ import { GEMINI_RESEARCH_SIGN_IN_NEEDED, noteGeminiResearchSignInExpired, readGe
 import { historyBinding } from '../handoffHistoryBinding.js';
 import { ensureClusterLoopbackMcp, closeClusterLoopbackMcp } from '../../mcp/clusterMcpLoopback.js';
 import { prepareProviderAttachments } from '../providerFileContent.js';
+import { collectGeminiArtifacts } from './artifacts.js';
 import { noteAntigravityTurnSuccess, noteAntigravitySignInRequired } from './status.js';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, sep } from 'node:path';
@@ -48,6 +49,8 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
   private startedAt = 0;
   private contextSize: number | undefined;
   private contextUsed: number | undefined;
+  private sessionId: string | undefined;
+  private artifactsCollected = false;
   constructor(readonly id: string, private config: WorkerConfig) { super(); }
   get status(): WorkerStatus { return this._status; }
   get output(): string { return this._output; }
@@ -62,12 +65,23 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
       else noteAntigravitySignInRequired();
     }
     cancelAcpPermissions(this.config.workflowId ?? '');
+    void this.collectArtifacts();
     if (this.config.workflowId) closeClusterLoopbackMcp(this.config.workflowId);
     this.rpc?.close('turn finished');
     if (this.proc?.pid) killProcessTree(this.proc.pid, { graceMs: 1000, label: 'Antigravity turn' });
     this.emit('error', message);
   }
   kill(): void { this.fail(new Error('Turn cancelled.')); }
+  // Finished filenames of this session are registered for this workflow once
+  // per turn. A researcher's session lives in its fenced home and is skipped.
+  private async collectArtifacts(): Promise<void> {
+    const workflowId = this.config.workflowId, storeCwd = this.config.persistenceCwd ?? this.config.cwd;
+    if (this.artifactsCollected || !this.sessionId || !workflowId || !storeCwd || this.config.clusterAccessMode === 'researcher') return;
+    this.artifactsCollected = true;
+    try {
+      await collectGeminiArtifacts({ sessionId: this.sessionId, storeCwd, workflowId });
+    } catch { this.emit('system_notice', 'Gemini artifacts from this turn could not be listed in Outputs.'); }
+  }
   // docs/RESEARCH.md "Gemini researchers": a researcher runs only inside the
   // worker fence, with its own copy of the separate research sign-in.
   private async prepareFence(workflowId: string): Promise<Awaited<ReturnType<typeof prepareAntigravityIsolatedLaunch>>> {
@@ -166,12 +180,15 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
     const effort = (configured.configOptions ?? result.configOptions)?.find(x => x.id === 'thought_level');
     if (effort && !effort.options?.some(x => x.value === this.config.effort)) throw new Error('This thinking level is not offered for the selected Antigravity model.');
     if (effort) await rpc.request('session/set_config_option', { sessionId: result.sessionId, configId: 'thought_level', value: this.config.effort });
+    this.sessionId = result.sessionId;
     this._status = 'running'; this.emit('init', { model: this.config.model, sessionId: result.sessionId });
     if (fenced && this.config.clusterId) void setResearcherIsolation(this.config.clusterId, workflowId, 'sandboxed').catch(() => undefined);
     const prepared = await prepareProviderAttachments(this.config.attachments, true, undefined, false, true);
     const content = [{ type: 'text', text: prompt }, ...(prepared.text ? [{ type: 'text', text: prepared.text }] : []), ...prepared.images.map(image => ({ type: 'image', mimeType: image.mediaType, data: image.data }))];
     const answer = await rpc.request<{ usage?: Record<string, number>; stopReason?: string }>('session/prompt', { sessionId: result.sessionId, prompt: content });
     if (answer.stopReason === 'cancelled') throw new Error('Turn cancelled.');
+    if (this.finished) return;
+    await this.collectArtifacts();
     if (this.finished) return;
     this.finished = true; this._status = 'completed'; if (this.config.clusterAccessMode === 'researcher') noteGeminiResearchSignInExpired(false); else noteAntigravityTurnSuccess();
     this.emit('result', { text: this._output, costUsd: 0, durationMs: Date.now() - this.startedAt, usage: answer.usage ? { input_tokens: answer.usage.inputTokens ?? 0, output_tokens: answer.usage.outputTokens ?? 0, cache_read_input_tokens: answer.usage.cachedReadTokens ?? 0, cache_creation_input_tokens: answer.usage.cachedWriteTokens ?? 0, reasoning_output_tokens: answer.usage.thoughtTokens ?? 0, total_tokens: answer.usage.totalTokens ?? 0 } : undefined, modelContextWindow: this.contextSize, lastPromptTokens: this.contextUsed });

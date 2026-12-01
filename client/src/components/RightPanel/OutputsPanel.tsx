@@ -8,9 +8,11 @@ import { ArtifactMoveDialog, artifactRelative } from '../ArtifactMoveDialog';
 import { ArchitectureReviewDialog, isArchitectureReport } from '../ArchitectureReviewDialog';
 import { UnkeepButton } from '../KeepButton';
 import { pickerSurfaceSize, WorkSurfaceControls } from '../workSurface/WorkSurfaceControls';
+import { previewChange, reconcileOutputs } from './outputsReconcile';
 const CATEGORIES = ['all', 'images', 'documents', 'audio', 'video', 'other'] as const;
 const joinFolder = (folder: string, name: string) => folder.replace(/[\\/]+$/, '') + (folder.includes('\\') ? '\\' : '/') + name;
 const paramsFor = (output: WorkflowOutput) => new URLSearchParams({ cwd: output.cwd, workflowId: output.workflowId, id: output.id });
+const isGemini = (output: WorkflowOutput) => output.id.startsWith('gemini-');
 const labelFor = (output: WorkflowOutput) => output.title || output.name;
 const isImageFile = (output: WorkflowOutput) =>
   !!output.path && output.category === 'images' && /\.(png|jpe?g|gif|webp)$/i.test(output.name) && !output.missing;
@@ -80,6 +82,7 @@ export function OutputsPanel({ cwd, workflowId, clusterId }: { cwd: string; work
   const [showAll, setShowAll] = useState(false);
   const [viewerEditing, setViewerEditing] = useState(false);
   const [viewer, setViewer] = useState<WorkflowOutput | null>(null);
+  const [viewerReload, setViewerReload] = useState(0);
   const [transfer, setTransfer] = useState<{ output: WorkflowOutput; action: 'copy' | 'move'; destination?: string } | null>(null);
   const [transferError, setTransferError] = useState(''), [transferResult, setTransferResult] = useState('');
   const [busy, setBusy] = useState(false);
@@ -99,7 +102,7 @@ export function OutputsPanel({ cwd, workflowId, clusterId }: { cwd: string; work
       const res = await fetch(`/api/outputs?${params}`, { cache: 'no-store', signal: ac.signal });
       const body = await res.json();
       if (!res.ok || !Array.isArray(body.outputs)) throw new Error(body.error || 'Outputs could not be loaded.');
-      if (request.current === attempt) { setOutputs(body.outputs); setError(''); if (typeof body.desktopOpen === 'boolean') setDesktopOpen(body.desktopOpen); if (Array.isArray(body.refusedExtensions)) setRefusedExt(body.refusedExtensions); }
+      if (request.current === attempt) { setOutputs(previous => reconcileOutputs(previous, body.outputs)); setError(''); if (typeof body.desktopOpen === 'boolean') setDesktopOpen(body.desktopOpen); if (Array.isArray(body.refusedExtensions)) setRefusedExt(body.refusedExtensions); }
     } catch (err) { if (request.current === attempt) setError(err instanceof Error ? err.message : 'Outputs could not be loaded.'); }
     finally { if (controller.current === ac) controller.current = null; if (request.current === attempt) setLoading(false); }
   }, [cwd, workflowId, clusterId]);
@@ -109,18 +112,19 @@ export function OutputsPanel({ cwd, workflowId, clusterId }: { cwd: string; work
     const focus = () => void load(); window.addEventListener('focus', focus);
     return () => { request.current++; controller.current?.abort(); controller.current = null; window.clearInterval(interval); window.removeEventListener('focus', focus); };
   }, [load]);
+  const viewerChange = viewer ? previewChange(viewer, outputs) : null;
   const shown = outputs.filter(o => (showAll || o.primary !== false) && (category === 'all' || o.category === category) && `${o.title} ${o.name} ${o.producer} ${o.path || ''}`.toLowerCase().includes(query.trim().toLowerCase()));
   const hiddenCount = showAll ? 0 : outputs.filter(o => o.primary === false).length;
   const open = (output: WorkflowOutput, edit = false) => {
     if (output.missing) return;
-    if (output.path && ['images', 'audio', 'video'].includes(output.category)) {
+    if (!isGemini(output) && output.path && ['images', 'audio', 'video'].includes(output.category)) {
       const context = { cwd: output.cwd, workflowId: output.workflowId };
       if (edit && output.category === 'images') openImageForEdit(output.path, context);
       else openMediaFile(output.path, context);
     } else { setViewer(output); setViewerEditing(edit); }
   };
   const refusedType = (o: WorkflowOutput) => { const ext = (o.name.split('.').pop() || '').toLowerCase(); return !o.name.includes('.') || refusedExt.includes(ext); };
-  const canOpen = (o: WorkflowOutput) => !!o.path && !o.inline && desktopOpen && !refusedType(o);
+  const canOpen = (o: WorkflowOutput) => !!o.path && !isGemini(o) && !o.inline && desktopOpen && !refusedType(o);
   async function openInDefaultApp(output: WorkflowOutput) {
     if (output.missing) return;
     setError(''); setNote('');
@@ -132,7 +136,7 @@ export function OutputsPanel({ cwd, workflowId, clusterId }: { cwd: string; work
       setNote(`Opened ${output.name} in the default app.`);
     } catch (err) { setError(err instanceof Error ? err.message : 'The file could not be opened.'); }
   }
-  const activate = (o: WorkflowOutput) => { if (previewable(o)) open(o); else void openInDefaultApp(o); };
+  const activate = (o: WorkflowOutput) => { if (previewable(o)) open(o); else if (canOpen(o)) void openInDefaultApp(o); };
   async function finishTransfer() {
     if (!transfer?.destination || busy) return;
     setBusy(true); setTransferError('');
@@ -189,9 +193,9 @@ export function OutputsPanel({ cwd, workflowId, clusterId }: { cwd: string; work
           {output.missing && <p role="status">File missing. Its original provenance is retained.</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {previewable(output) && <button type="button" disabled={output.missing} onClick={() => open(output)}>Preview</button>}
-            {output.path && previewable(output) && ['images', 'documents', 'audio', 'video'].includes(output.category) && <button type="button" disabled={output.missing} onClick={() => open(output, true)}>Open in editor</button>}
-            <button type="button" data-help="rightpanel.outputs.transfer" disabled={output.missing} onClick={() => { setTransferError(''); setTransferResult(''); setTransfer({ output, action: 'copy' }); }}>Save a copy</button>
-            {output.path && <button type="button" data-help="rightpanel.outputs.transfer" disabled={output.missing} onClick={() => { setTransferError(''); setTransferResult(''); setTransfer({ output, action: 'move' }); }}>Move</button>}
+            {!isGemini(output) && output.path && previewable(output) && ['images', 'documents', 'audio', 'video'].includes(output.category) && <button type="button" disabled={output.missing} onClick={() => open(output, true)}>Open in editor</button>}
+            {!isGemini(output) && <button type="button" data-help="rightpanel.outputs.transfer" disabled={output.missing} onClick={() => { setTransferError(''); setTransferResult(''); setTransfer({ output, action: 'copy' }); }}>Save a copy</button>}
+            {!isGemini(output) && output.path && <button type="button" data-help="rightpanel.outputs.transfer" disabled={output.missing} onClick={() => { setTransferError(''); setTransferResult(''); setTransfer({ output, action: 'move' }); }}>Move</button>}
             {output.path && artifactRelative(output.path, output.workflowId) && isArchitectureReport(output.name) && <button type="button" data-help="architecture-review.candidates" disabled={output.missing} onClick={() => setArchitectureReport(output)}>CANDIDATES</button>}
             {output.path && artifactRelative(output.path, output.workflowId) && <button data-help="storage.move-project" disabled={output.missing} onClick={() => setArtifactMove(output)}>MOVE TO PROJECT</button>}
             {output.keptBy && <><span data-help="storage.unkeep" style={{ color: 'var(--color-accent-primary)', alignSelf: 'center' }}>Kept</span>
@@ -205,7 +209,10 @@ export function OutputsPanel({ cwd, workflowId, clusterId }: { cwd: string; work
       })}</ul>
       <p style={{ color: 'var(--color-fg-muted)', fontSize: 10 }}>For files that do not appear automatically, save them in this workflow's artifacts folder and refresh. Up to 2,000 entries.</p>
     </div>
-    {viewer && <FileViewerModal initialEditing={viewerEditing} path={viewer.path || viewer.name} fallback={{ cwd: viewer.cwd, workflowId: viewer.workflowId }} readUrl={`/api/outputs/content?${paramsFor(viewer)}`} editContext={viewer.path ? { cwd: viewer.cwd, workflowId: viewer.workflowId } : undefined} saveRequest={{ url: '/api/outputs/text', body: { cwd: viewer.cwd, workflowId: viewer.workflowId, id: viewer.id } }} onClose={() => { setViewer(null); void load(true); }} />}
+    {viewer && <FileViewerModal initialEditing={viewerEditing} path={viewer.path || viewer.name} fallback={{ cwd: viewer.cwd, workflowId: viewer.workflowId }} readUrl={`/api/outputs/content?${paramsFor(viewer)}`} editContext={!isGemini(viewer) && viewer.path ? { cwd: viewer.cwd, workflowId: viewer.workflowId } : undefined} saveRequest={{ url: '/api/outputs/text', body: { cwd: viewer.cwd, workflowId: viewer.workflowId, id: viewer.id } }} onClose={() => { setViewer(null); void load(true); }}
+      reloadToken={viewerReload} onSaved={() => setViewer(current => current && { ...current, updatedAt: Date.now() })}
+      notice={viewerChange === 'removed' ? 'This file was removed or moved after it was opened. The preview shows the copy loaded before.' : viewerChange === 'changed' ? 'This file changed after it was opened.' : undefined}
+      onReload={viewerChange === 'changed' ? () => { const now = outputs.find(o => o.workflowId === viewer.workflowId && o.id === viewer.id); if (now) { setViewer(now); setViewerReload(n => n + 1); } } : undefined} />}
     {architectureReport?.path && <ArchitectureReviewDialog cwd={architectureReport.cwd} workflowId={architectureReport.workflowId} report={artifactRelative(architectureReport.path, architectureReport.workflowId)!} onClose={() => setArchitectureReport(null)} />}
     {artifactMove?.path && <ArtifactMoveDialog cwd={artifactMove.cwd} workflowId={artifactMove.workflowId} itemPath={artifactRelative(artifactMove.path, artifactMove.workflowId)!} onClose={() => setArtifactMove(null)} />}
     {transfer && <TransferDialog transfer={transfer} roots={roots} busy={busy} error={transferError} result={transferResult} onDestination={destination => setTransfer({ ...transfer, destination })} onConfirm={() => void finishTransfer()} onClose={() => { if (!busy) setTransfer(null); }} />}

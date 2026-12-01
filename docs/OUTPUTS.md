@@ -16,9 +16,20 @@ show their producing workflow, creation/update time, current location and file
 information. Refresh updates the list without generating content. Missing files
 retain their original provenance.
 
+The list refreshes every five seconds, on window focus and on **Refresh**, in
+place (`reconcileOutputs` in `client/src/components/RightPanel/outputsReconcile.ts`).
+Entries still listed keep their position, so an edited file does not jump to the
+top under the reader; new entries appear first and removed ones drop out. Scroll
+position, focus, expanded titles and open File information stay. Overlapping
+refreshes are dropped or superseded, and a failed refresh keeps the shown list
+with the error beside it. When the file in an open preview changes, the preview
+says so and **RELOAD** reads it again in place; it is hidden while there are
+unsaved edits. When the file is removed or moved, the preview says so and keeps
+the content it loaded.
+
 By default the list shows only what was made for you: generated images, audio
-and video, documents at the top level of the artifacts folder, and reports and
-exports. Code files and anything inside an artifact subfolder are working files,
+and video, documents at the top level of the artifacts folder, Gemini artifacts,
+and reports and exports. Code files and anything inside an artifact subfolder are working files,
 shown when **All files** is ticked; a note under the filters says how many are
 hidden. The server marks each entry with `primary` (`isPrimaryOutput` in
 `server/src/outputs.ts`); the toggle is per view and resets when the panel reopens.
@@ -42,6 +53,28 @@ and artifact files. Listing reconciles at most 32 MiB of new event history per
 refresh; artifact enumeration stops at depth eight and 2,000 entries per workflow.
 Cluster responses show the newest 2,000 entries. Inline content is fetched only
 when opened. The metadata file is bounded to 8 MiB. A damaged index is reported and left intact.
+
+Antigravity CLI keeps finished artifacts in its own session folder,
+`.gemini/antigravity-cli/brain/<session id>/`. On Linux, macOS and Windows,
+Arco records the names present at the end of the turn in private Arco state,
+bound to the project, workflow and ACP session. Outputs and ARTIFACTS list
+the originals. Select Preview to read a document or image, or Download in
+Outputs to keep a separate copy. Edits to the original appear on refresh.
+Removing the original removes it from the list. A preview already open keeps
+the content it loaded.
+
+Only regular files up to 25 MiB are eligible, up to 200 per session and
+three folders deep. Hidden entries, uploads, logs, scratch folders,
+worktrees, metadata sidecars, resolved snapshots and hard or symbolic links
+are excluded. Fenced researchers keep their files private. Arco retains up
+to 2,000 registered names per workflow. It checks the opened file again for
+each preview or download and reads at most its inspected size.
+
+Gemini chat links use local `file://` URLs. The viewer decodes the name once,
+including escaped spaces, `#` and `%`, and looks it up in the workflow's
+registered session files. The session folder is never added to the browser,
+editor or media roots. The workflow's other output files keep their usual
+editing and transfer controls.
 
 Ordinary changed project files are not classified as generated. Unsupported
 provider write-tool forms may require saving the result into the workflow's

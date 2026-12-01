@@ -9,9 +9,10 @@ import { listOutputs, outputContext, readOutput, saveOutputText, transferOutput 
 import { outputDirectory, readOutputIndex } from '../outputStore.js';
 import { keepCovering, readKeep } from '../keepStore.js';
 import path from 'node:path';
-import { readFileForExplorer } from '../http/fileRead.js';
+import { openGeminiArtifact } from '../providers/antigravity/artifacts.js';
+import { readExplorerHandle, readGeminiPreview } from '../http/fileRead.js';
 import { REFUSED_EXTENSIONS, desktopOpenAvailable, isLoopbackAddress, launchOpener, openerCommand, refusalFor } from './outputOpen.js';
-const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', opus: 'audio/ogg', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
 function json(res: ServerResponse, status: number, body: unknown): true { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); return true; }
 async function bodyOf(req: IncomingMessage): Promise<Record<string, unknown>> {
   let text = '';
@@ -52,19 +53,22 @@ export async function tryHandleOutputRoutes(req: IncomingMessage, res: ServerRes
         const inline = (await readOutputIndex(ctx.cwd, ctx.workflowId)).entries.find(entry => entry.id === id)?.inline;
         if (inline) return json(res, 200, { type: 'text', content: inline.content, size: Buffer.byteLength(inline.content) });
       }
-      const { entry, file } = await readOutput(ctx, id);
-      if (url.pathname === '/api/outputs/content') return json(res, 200, await readFileForExplorer(file));
-      const handle = await openCheckedFile(file);
+      const gemini = id.startsWith('gemini-') ? await openGeminiArtifact(ctx.cwd, ctx.workflowId, { id }) : null;
+      const file = gemini?.file ?? (await readOutput(ctx, id)).file;
+      const name = path.basename(file);
+      const handle = gemini?.handle ?? await openCheckedFile(file);
       try {
-        const info = await handle.stat();
+        const info = gemini?.info ?? await handle.stat();
         if (!info.isFile()) throw new Error('Output is not a regular file.');
-        const ext = entry.name.split('.').pop()?.toLowerCase() || '';
+        if (url.pathname === '/api/outputs/content') return json(res, 200, gemini
+          ? await readGeminiPreview(file, handle, info.size, ctx, id) : await readExplorerHandle(file, handle, info.size));
+        const ext = name.split('.').pop()?.toLowerCase() || '';
         // Active formats and unknown binaries are downloads, never executable previews.
         const preview = url.searchParams.get('download') !== '1' && !!MIME[ext];
         const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
         const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
         if (range && (start > end || start >= info.size)) { res.writeHead(416, { 'Content-Range': `bytes */${info.size}` }); res.end(); return true; }
-        res.writeHead(range ? 206 : 200, { 'Content-Type': preview ? MIME[ext] : 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'", 'Content-Disposition': `${preview ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(entry.name)}`, 'Accept-Ranges': 'bytes', 'Content-Length': range ? end - start + 1 : info.size, ...(range ? { 'Content-Range': `bytes ${start}-${end}/${info.size}` } : {}) });
+        res.writeHead(range ? 206 : 200, { 'Content-Type': preview ? MIME[ext] : 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'", 'Content-Disposition': `${preview ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`, 'Accept-Ranges': 'bytes', 'Content-Length': range ? end - start + 1 : info.size, ...(range ? { 'Content-Range': `bytes ${start}-${end}/${info.size}` } : {}) });
         if (info.size) await pipeline(handle.createReadStream({ autoClose: false, emitClose: false, start, end }), res); else res.end();
         return true;
       } finally { await handle.close(); }

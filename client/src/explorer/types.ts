@@ -3,6 +3,7 @@
 // protocol imports beyond what it needs).
 
 export interface ArtifactEntry {
+  id?: string;
   path: string;
   name: string;
   size: number;
@@ -42,6 +43,7 @@ export interface DocEntry {
 // One unified item the ARTIFACTS lens renders — a project document OR a workflow
 // artifact, merged newest-first.
 export interface ProjectItem {
+  readUrl?: string;
   path: string;
   name: string;
   mtime: number;
@@ -117,7 +119,7 @@ export function mergeItems(artifacts: ArtifactEntry[], docs: DocEntry[]): Projec
   const out: ProjectItem[] = [];
   const push = (it: ProjectItem) => { if (!seen.has(it.path)) { seen.add(it.path); out.push(it); } };
   for (const d of docs) push({ path: d.path, name: d.name, mtime: d.mtime, project: d.project, cwd: d.cwd, kind: 'doc', rel: d.rel, branch: d.branch });
-  for (const a of artifacts) push({ path: a.path, name: a.name, mtime: a.mtime, project: a.project, cwd: a.cwd, kind: 'artifact', tabTitle: a.tabTitle, provider: a.provider });
+  for (const a of artifacts) push({ path: a.path, name: a.name, mtime: a.mtime, project: a.project, cwd: a.cwd, kind: 'artifact', readUrl: a.id ? '/api/outputs/content?' + new URLSearchParams({ cwd: a.cwd, workflowId: a.workflowId, id: a.id }) : undefined, tabTitle: a.tabTitle, provider: a.provider });
   out.sort((x, y) => y.mtime - x.mtime);
   return out;
 }

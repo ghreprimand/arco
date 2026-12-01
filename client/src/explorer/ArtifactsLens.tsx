@@ -20,7 +20,7 @@ import { mergeItems, rollupProjects, type ArtifactEntry, type DocEntry, type Pro
 interface Props {
   focusTick: number;
   treeRoot?: string | null;
-  onOpen: (path: string, project?: string) => void;
+  onOpen: (path: string, project?: string, readUrl?: string) => void;
   onRevealInTree: (path: string) => void;
 }
 
@@ -51,6 +51,13 @@ async function loadEntries<T>(url: string, label: string): Promise<LoadedEntries
   }
 }
 
+// A refresh replaces the list only when it succeeds. A failed refresh keeps the
+// rows of the last successful load, through any number of failures in a row,
+// and shows the error beside them; there is no list to keep the first time.
+export function keepOnFailure<T>(previous: LoadedEntries<T> | null, next: LoadedEntries<T>): LoadedEntries<T> {
+  return next.error && previous ? { ...previous, error: next.error } : next;
+}
+
 export function ArtifactsLens({ focusTick, treeRoot, onOpen, onRevealInTree }: Props) {
   const [docs, setDocs] = useState<LoadedEntries<DocEntry> | null>(null);
   const [artifacts, setArtifacts] = useState<LoadedEntries<ArtifactEntry> | null>(null);
@@ -59,20 +66,22 @@ export function ArtifactsLens({ focusTick, treeRoot, onOpen, onRevealInTree }: P
   const [filter, setFilter] = useState('');
 
   useEffect(() => {
+    // Refocus and REFRESH update in place: the current lists stay on screen
+    // until the new ones arrive, so scroll position and the open project stay.
     let cancelled = false;
-    setDocs(null); setArtifacts(null);
     loadEntries<DocEntry>('/api/explorer/docs', 'Project documents')
-      .then(result => { if (!cancelled) setDocs(result); });
+      .then(result => { if (!cancelled) setDocs(previous => keepOnFailure(previous, result)); });
     loadEntries<ArtifactEntry>('/api/explorer/artifacts', 'Workflow artifacts')
-      .then(result => { if (!cancelled) setArtifacts(result); });
+      .then(result => { if (!cancelled) setArtifacts(previous => keepOnFailure(previous, result)); });
     return () => { cancelled = true; };
   }, [focusTick]);
 
+  // Opening another project starts its list afresh; a refresh keeps it.
+  useEffect(() => { setProjectDocs(null); }, [selectedCwd]);
   useEffect(() => {
     let cancelled = false;
-    setProjectDocs(null);
     if (selectedCwd) loadEntries<DocEntry>(`/api/explorer/docs?project=${encodeURIComponent(selectedCwd)}`, 'Project documents')
-      .then(result => { if (!cancelled) setProjectDocs(result); });
+      .then(result => { if (!cancelled) setProjectDocs(previous => keepOnFailure(previous, result)); });
     return () => { cancelled = true; };
   }, [selectedCwd, focusTick]);
   const items = useMemo(() => mergeItems(artifacts?.entries ?? [], docs?.entries ?? []), [artifacts, docs]);
@@ -177,7 +186,7 @@ function ItemRow({ item, treeRoot, onOpen, onRevealInTree, showProject }: { item
   ].filter(Boolean).join(' · ');
   return (
     <div className="archive-row" style={rowStyle} title={item.path}>
-      <button onClick={() => onOpen(item.path, item.branch ? item.cwd : undefined)} style={rowMainBtn}>
+      <button onClick={() => onOpen(item.path, item.branch ? item.cwd : undefined, item.readUrl)} style={rowMainBtn}>
         <span style={{ width: '18px', flexShrink: 0, color: item.kind === 'doc' ? 'var(--color-accent-primary-dim)' : 'var(--color-accent-secondary-dim)', fontSize: '12px' }}>
           {item.kind === 'doc' ? '▤' : '⌸'}
         </span>
@@ -187,7 +196,7 @@ function ItemRow({ item, treeRoot, onOpen, onRevealInTree, showProject }: { item
           {meta}
         </span>
       </button>
-      {!item.branch && canRevealInTree(item.path, treeRoot) && (
+      {!item.readUrl && !item.branch && canRevealInTree(item.path, treeRoot) && (
         <button data-help="header.archive" onClick={() => onRevealInTree(item.path)} className="display-font" title="Reveal in the file tree" style={revealBtn}>⊞</button>
       )}
     </div>

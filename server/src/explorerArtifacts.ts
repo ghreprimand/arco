@@ -18,10 +18,12 @@ import { constants } from 'fs';
 import { lstat, open, readFile, readdir, realpath, stat } from 'fs/promises';
 import { basename, join, resolve, sep } from 'path';
 import { homedir } from 'os';
+import { listGeminiArtifacts } from './providers/antigravity/artifacts.js';
 import { arcoHome } from './arcoHome.js';
 import { assertSafePath, confinedPath } from './fileAccessPolicy.js';
 
 export interface ArtifactEntry {
+  id?: string;         // registered Gemini output, opened by workflow and id
   path: string;        // absolute, realpath-resolved, ⊆ $HOME
   name: string;        // basename
   size: number;        // bytes
@@ -134,8 +136,17 @@ async function collectForCwd(cwd: string): Promise<ArtifactEntry[]> {
     const wfid = wf.name;
     const files: string[] = [];
     await walkArtifactFiles(join(workflowsDir, wfid, 'artifacts'), 0, files);
-    if (files.length === 0) continue; // empty artifact dir → skipped (the ~90%)
+    let gemini = await listGeminiArtifacts(cwd, wfid);
+    if (gemini.length) {
+      const { outputContext } = await import('./outputs.js');
+      const ctx = await outputContext(cwd, wfid).catch(() => null);
+      if (!ctx || await realpath(ctx.cwd) !== cwd) gemini = [];
+    }
+    if (files.length + gemini.length === 0) continue; // empty artifact dir → skipped (the ~90%)
     const meta = await readWorkflowMeta(cwd, wfid);
+    for (const file of gemini) {
+      results.push({ ...file, workflowId: wfid, ...meta, project, cwd });
+    }
     for (const f of files) {
       const rp = await realpathWithinHome(f);
       if (!rp) continue; // escaped $HOME or vanished — drop

@@ -31,16 +31,44 @@ export interface WrittenFilesIndex {
 //      the file somewhere else; the server-side fallback in /api/file-content
 //      then tries the workflow's artifacts dir before giving up).
 // Returns null for things we can't or shouldn't open (URLs, anchors, ~/…).
+// A local `file:` URL as a path: `file:///a/b` -> `/a/b`, `file:///C:/a` ->
+// `C:/a`. A URL naming another host, or one that does not decode, is null.
+export function fileUrlToPath(url: string): string | null {
+  const match = /^file:\/\/(localhost)?(\/[^?#]*)$/i.exec(url.trim());
+  if (!match) return null;
+  let decoded: string;
+  try { decoded = decodeURIComponent(match[2]); } catch { return null; }
+  return /^\/[A-Za-z]:[\\/]/.test(decoded) ? decoded.slice(1) : decoded;
+}
+
+// The text of a Markdown link target to resolve. A `file:` URL is decoded once,
+// by fileUrlToPath, so an escaped `%23` or `%25` in a filename survives; any
+// other target is decoded here because Markdown encodes spaces and the like.
+export function chatLinkTarget(href: string): string {
+  if (/^file:/i.test(href)) return href;
+  try { return decodeURIComponent(href); } catch { return href; }
+}
+
 export function resolveChatFilePath(
   raw: string,
   cwd: string | undefined,
   index?: WrittenFilesIndex,
 ): string | null {
-  const t = raw.trim();
+  let t = raw.trim();
   if (!t) return null;
+  if (/^file:/i.test(t)) {
+    const local = fileUrlToPath(t);
+    if (!local) return null;
+    t = local;
+  }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return null; // http://, file://, etc.
   if (t.startsWith('#') || t.startsWith('mailto:')) return null;
   if (t.startsWith('~/')) return null;
+
+  // A link into an Antigravity session folder names one session's file. The
+  // viewer request reads that session's registered file (docs/OUTPUTS.md); a
+  // same-named file of another session in the index must not stand in for it.
+  if (/[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i.test(t)) return t;
 
   if (index) {
     const stripped = t.startsWith('./') ? t.slice(2) : t;

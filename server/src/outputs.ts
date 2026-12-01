@@ -14,6 +14,7 @@ import { workflows } from './server/state.js';
 import { matchFileEvent } from './recentFilesLedger.js';
 import { outputDirectory, readOutputIndex, writeOutputIndex, mappedOutputPath, type StoredOutput, type OutputIndex } from './outputStore.js';
 import { readLogLines, sealedThroughSeq } from './eventLog.js';
+import { listGeminiArtifacts } from './providers/antigravity/artifacts.js';
 import { addOutputGrant, hasOutputGrant, removeOutputGrant } from './outputGrants.js';
 
 export interface OutputContext { cwd: string; workflowId: string; producer: string; }
@@ -27,6 +28,7 @@ export function outputCategory(file: string): OutputCategory {
   const ext = path.extname(file).slice(1).toLowerCase();
   return (Object.keys(EXTENSIONS) as OutputCategory[]).find(kind => EXTENSIONS[kind].includes(ext)) ?? 'other';
 }
+const GEMINI_ARTIFACT_SOURCE = 'Gemini artifact';
 const CODE_EXTENSIONS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'py', 'rs', 'go', 'java', 'css', 'sh', 'sql', 'diff', 'patch']);
 const EXPORT_SOURCES = new Set(['editor export', 'media export', 'saved copy']);
 
@@ -264,6 +266,12 @@ export async function listOutputs(ctx: OutputContext): Promise<WorkflowOutput[]>
       }
     }
     if (JSON.stringify(index) !== before) await writeOutputIndex(ctx.cwd, ctx.workflowId, index);
+    for (const row of await listGeminiArtifacts(ctx.cwd, ctx.workflowId)) {
+      const category = outputCategory(row.name);
+      out.push({ ...ctx, id: row.id, name: row.name, title: row.name, path: row.path, category,
+        source: GEMINI_ARTIFACT_SOURCE, size: row.size, createdAt: row.mtime, updatedAt: row.mtime,
+        primary: !CODE_EXTENSIONS.has(path.extname(row.name).toLowerCase()) && category !== 'other', missing: false });
+    }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
   });
 }

@@ -133,7 +133,9 @@ import { listAllListeningProcesses } from '../workers/procListeningAll.js';
 import {
 flushAll as flushAllWorkflowEvents
 } from '../workflowStore.js';
-import { readFileForExplorer } from './fileRead.js';
+import { geminiSessionKey, openGeminiArtifact } from '../providers/antigravity/artifacts.js';
+import { outputContext } from '../outputs.js';
+import { readGeminiPreview, readFileForExplorer } from './fileRead.js';
 import { explorerRoot } from './explorerRoot.js';
 import { clusterArtifactMatches, listBrowserDirectory, resolveBrowserRead } from './readConfinement.js';
 import { confinedPath, safeDirectory, createReadAccessContext } from '../fileAccessPolicy.js';
@@ -2142,6 +2144,17 @@ export async function handleHttpRequest(
     const workflowId = url.searchParams.get('workflowId') || '';
     const owner = url.searchParams.get('artifactOwner') || '';
     try {
+      const key = geminiSessionKey(asked);
+      if (key && workflowId && !owner) {
+        const ctx = await outputContext(cwd, workflowId);
+        const { file, handle, info, id } = await openGeminiArtifact(ctx.cwd, workflowId, { key });
+        try {
+          const payload = await readGeminiPreview(file, handle, info.size, ctx, id);
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ...payload, resolvedPath: file }));
+        } finally { await handle.close(); }
+        return;
+      }
       let target: string;
       let artifactOwner: string | undefined;
       try {
