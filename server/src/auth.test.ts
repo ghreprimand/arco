@@ -12,7 +12,7 @@ import { installIsolatedTestHome } from './testSupport/isolatedHome.js';
 // script (server/src/windowsCommand.ts), as for a real npm-installed CLI.
 const binDir = mkdtempSync(join(tmpdir(), 'arco-auth-test-'));
 installIsolatedTestHome(binDir);
-const { getClaudeAuthStatus, triggerAuthLogin } = await import('./auth.js');
+const { getClaudeAuthStatus, triggerAuthLogin, githubStatusFromProbe } = await import('./auth.js');
 const { saveTokens, clearTokens } = await import('./providers/claude-native/auth.js');
 const fixture = `#!/usr/bin/env node
 switch (process.env.FAKE_CLAUDE_MODE) {
@@ -37,6 +37,24 @@ test.after(() => {
   process.env.PATH = origPath;
   delete process.env.FAKE_CLAUDE_MODE;
   rmSync(binDir, { recursive: true, force: true });
+});
+
+test('GitHub status distinguishes a missing CLI, signed-out credentials and an unknown probe', () => {
+  assert.equal(githubStatusFromProbe('', '', { code: 'ENOENT' }).githubState, 'missing');
+  assert.equal(githubStatusFromProbe('', 'You are not logged into any GitHub hosts. To log in, run: gh auth login', { code: 1 }).githubState, 'signed-out');
+  const failed = githubStatusFromProbe('', 'network timed out', { code: 1 });
+  assert.equal(failed.githubState, 'probe-failed');
+  assert.equal(failed.probeFailed, true);
+});
+
+test('GitHub status accepts supported successful output on either stream', () => {
+  const output = "github.com\n  ✓ Logged in to github.com account fixture (keyring)\n  - Token scopes: 'repo'\n";
+  for (const [stdout, stderr] of [[output, ''], ['', output]]) {
+    const status = githubStatusFromProbe(stdout, stderr);
+    assert.equal(status.loggedIn, true);
+    assert.equal(status.email, 'fixture');
+  }
+  assert.equal(githubStatusFromProbe('', 'Logged in to github.com as fixture (GH_TOKEN)').loggedIn, true);
 });
 
 // Order matters: the probe keeps a last-known answer across calls.

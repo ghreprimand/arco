@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- GitHub connection status distinguishes a missing GitHub CLI, a signed-out CLI and a failed status check, with recovery guidance.
+
 - Cluster creation accepts Claude family aliases such as Sonnet when their model is available in the catalog.
 
 - Clicking a blocked filename in Workspace Outputs explains the refusal and points to Download.

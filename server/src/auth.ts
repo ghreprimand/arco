@@ -32,6 +32,7 @@ export interface AuthStatus {
   native?: ClaudeNativeAuthStatus;
   cli?: ClaudeCliAuthStatus;
   probeFailed?: boolean;
+  githubState?: 'missing' | 'signed-out' | 'probe-failed';
   email?: string;
   subscriptionType?: string;
   orgName?: string;
@@ -147,29 +148,34 @@ export async function getClaudeAuthStatus(): Promise<AuthStatus> {
   };
 }
 
-// `gh auth status` exits non-zero when not logged in and prints to stderr.
-// We shell out, then parse the active account / scopes. The `--active` flag
-// restricts to the currently-active host/account so multi-host users don't
-// produce ambiguous status.
+// Human-readable gh status has appeared on either stream in supported versions.
+// Never turn an unrecognized error or output into a signed-out verdict.
+export function githubStatusFromProbe(stdout: string, stderr: string, failure?: { code?: unknown }): AuthStatus {
+  if (failure?.code === 'ENOENT') return { loggedIn: false, githubState: 'missing', error: 'GitHub CLI was not found. Install gh in the Arco server environment, then check again.' };
+  const output = `${stdout}\n${stderr}`;
+  if (!failure) {
+    const account = output.match(/Logged in to \S+ (?:account|as) (\S+)/)?.[1];
+    if (account) {
+      const scopes = output.match(/Token scopes: (.+)/)?.[1];
+      return { loggedIn: true, email: account, apiProvider: 'github-cli', subscriptionType: scopes ? `gh (${scopes.replace(/'/g, '')})` : 'gh' };
+    }
+  }
+  if (/You are not logged into any (?:GitHub hosts|accounts)/i.test(output) || /Failed to log in to \S+ (?:account|using token)/i.test(output) && /token .* invalid/i.test(output)) {
+    return { loggedIn: false, githubState: 'signed-out', error: 'GitHub CLI is not signed in. Sign in, then check again.' };
+  }
+  return { loggedIn: false, githubState: 'probe-failed', probeFailed: true, error: 'GitHub CLI status could not be checked. Run gh auth status in the Arco server environment, then check again.' };
+}
+
 async function getGithubAuthStatus(): Promise<AuthStatus> {
   try {
-    const { stdout } = await execFileAsync('gh', ['auth', 'status', '--active'], {
+    const { stdout, stderr } = await execFileAsync('gh', ['auth', 'status', '--active'], {
       maxBuffer: 256 * 1024,
       timeout: 10_000,
     });
-    const account = stdout.match(/Logged in to \S+ account (\S+)/)?.[1];
-    const scopes = stdout.match(/Token scopes: (.+)/)?.[1];
-    return {
-      loggedIn: Boolean(account),
-      email: account,
-      apiProvider: 'github-cli',
-      subscriptionType: scopes ? `gh (${scopes.replace(/'/g, '')})` : 'gh',
-    };
+    return githubStatusFromProbe(stdout, stderr);
   } catch (err) {
-    return {
-      loggedIn: false,
-      error: err instanceof Error && 'stderr' in err ? String((err as { stderr: string }).stderr).slice(0, 200) : 'gh auth status failed',
-    };
+    const failure = err as { code?: unknown; stdout?: string; stderr?: string };
+    return githubStatusFromProbe(failure.stdout ?? '', failure.stderr ?? '', failure);
   }
 }
 

@@ -1,5 +1,11 @@
 # Git workbench
 
+The GitHub browser needs GitHub CLI (`gh`) in the Arco server environment;
+Git alone is not sufficient. A missing CLI, a signed-out CLI and a failed
+status check have distinct messages. Install or repair the CLI as indicated,
+then use CHECK CONNECTION. If the check fails, run `gh auth status` in the
+server environment for details.
+
 The Git/GitHub workbench brings the daily local-and-remote git loop into Arco
 so the operator doesn't have to leave the workbench to see what changed, what
 will push/pull, or what a PR contains. Every surface reuses the A3

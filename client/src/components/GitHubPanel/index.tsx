@@ -9,6 +9,7 @@ import { PullView } from './PullView';
 import { IssueView } from './IssueView';
 import { RunView } from './RunView';
 import { CommitView } from './CommitView';
+import { checkProviderStatus } from '../../utils/providerStatusCheck';
 
 // Comprehensive GitHub view. Mounts as a full-screen takeover of the main
 // content area when `showGithub` is true. Internally a tiny state machine
@@ -89,7 +90,7 @@ export function GitHubPanel({ initialCwd }: GitHubPanelProps = {}) {
       {/* Body */}
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         {!loggedIn ? (
-          <NotLoggedIn />
+          <NotLoggedIn status={authStatus?.github} />
         ) : userError ? (
           <ErrorBox message={`Couldn't fetch user: ${userError}`} />
         ) : view.kind === 'repos' ? (
@@ -112,13 +113,15 @@ export function GitHubPanel({ initialCwd }: GitHubPanelProps = {}) {
 
 // ── Shared bits ─────────────────────────────────────────────────────────
 
-function NotLoggedIn() {
+function NotLoggedIn({ status }: { status?: import('@arco/shared').AuthStatus }) {
   const setShowSettings = useAppStore((s) => s.setShowSettings);
   const setShowGithub = useAppStore((s) => s.setShowGithub);
   return (
     <div data-help="header.github" style={{ padding: '40px 60px', textAlign: 'center', color: 'var(--color-accent-primary-dim)', fontFamily: 'var(--font-body)' }}>
-      <div style={{ fontSize: '14px', marginBottom: '14px' }}>GitHub CLI is not authenticated.</div>
-      <button onClick={() => { setShowGithub(false); setShowSettings(true); }} style={mergeBtnStyle}>OPEN SETTINGS TO LOG IN</button>
+      <div style={{ fontSize: '14px', marginBottom: '14px' }}>{status?.error ?? (status ? 'GitHub CLI is not authenticated.' : 'Checking GitHub CLI status...')}</div>
+      {status?.githubState === 'missing' && <p><a href="https://cli.github.com/" target="_blank" rel="noreferrer">Install GitHub CLI</a></p>}
+      {status && <button onClick={() => void checkProviderStatus('github')} style={mergeBtnStyle}>CHECK CONNECTION</button>}{' '}
+      {status && !status.githubState?.match(/^(missing|probe-failed)$/) && <button onClick={() => { setShowGithub(false); setShowSettings(true); }} style={mergeBtnStyle}>OPEN SETTINGS TO LOG IN</button>}
     </div>
   );
 }

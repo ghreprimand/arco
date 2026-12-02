@@ -366,7 +366,9 @@ export const headerHelp: Record<string, HelpEntry> = {
         local <C>gh auth</C>. The breadcrumb trail (<C>REPOS</C> and the path
         below it) returns to an earlier level, and <C>CLOSE</C> leaves the
         browser. When the GitHub CLI is not signed in, <C>OPEN SETTINGS TO LOG IN</C>{' '}
-        opens Settings, where the GitHub sign-in lives.
+        opens Settings, where the GitHub sign-in lives. If the CLI is missing,
+        install it in the Arco server environment. Use <C>CHECK CONNECTION</C>{' '}
+        after installing or resolving a status-check failure.
       </p>
     ),
     manualSection: 'github',

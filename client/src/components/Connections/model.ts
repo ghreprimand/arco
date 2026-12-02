@@ -52,6 +52,7 @@ export function parseConnectionStatus(ok: boolean, body: unknown): AuthStatusByP
 export function connectionState(p: ConnectionDefinition, status: AuthStatus | undefined, enabled: boolean, docker: boolean, claudeTransport: 'native' | 'cli' = 'native'): string {
   if (docker && p.kind === 'desktop') return 'Unavailable here';
   if (!enabled) return 'Disabled';
+  if (p.id === 'github' && status?.githubState === 'missing') return 'CLI not found';
   if (p.id === 'claude' && status?.native) {
     const view = claudeConnection(status, claudeTransport);
     if (view.text !== 'Status unknown') return view.text;
@@ -70,6 +71,7 @@ export function safeEndpoint(raw: string | undefined): string {
   } catch { return ''; }
 }
 export function credentialSource(p: ConnectionDefinition, status: AuthStatus | undefined, catalog: ConnectionCatalog): string {
+  if (p.id === 'github' && status?.error) return status.error;
   if (p.id === 'claude' && status?.native) {
     const view = claudeAuthPresentation(status, 'native');
     return `Native: ${view.nativeText}. CLI: ${view.cliText}. Native uses one credential store per Arco home, independently of CLI sign-in.`;

@@ -749,9 +749,9 @@ export interface AuthStatus {
   // available. Transport-specific status and recovery use these fields.
   native?: ClaudeNativeAuthStatus;
   cli?: ClaudeCliAuthStatus;
-  // Claude-only: a required status read failed. Transport-specific freshness
-  // stays in native/cli; a failed probe must never read as a new logout.
+  // A required status read failed; it must not read as a new logout.
   probeFailed?: boolean;
+  githubState?: 'missing' | 'signed-out' | 'probe-failed';
   email?: string;
   subscriptionType?: string;
   orgName?: string;
