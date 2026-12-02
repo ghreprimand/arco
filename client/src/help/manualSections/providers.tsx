@@ -41,7 +41,7 @@ export const providers: Section[] = [
   retired provider history.
   </Note>
   <p>Antigravity CLI uses the official <Code>agy acp</Code> program and its own account-wide Google sign-in. Settings, Providers and models offers LOG IN, and Connections offers Sign in to Antigravity CLI; both have a terminal fallback. A successful in-app login updates the sign-in status. Only Gemini models are offered. Agent tabs, saved Chats and cluster members can use provider tools.</p>
-  <p>Mail to or from a Gemini cluster member waits for your NUDGE. Gemini can be a Research Director, and on Linux a researcher with the separate GEMINI FOR RESEARCH sign-in. Incognito, reviewers and automatic turns are unavailable.</p>
+  <p>AUTO-PICKUP can wake a Gemini member for eligible incoming mail. Mail from Gemini waits for NUDGE. Gemini can be a Research Director, and on Linux a researcher with the separate GEMINI FOR RESEARCH sign-in. Incognito and reviewers are unavailable.</p>
   <p>Arco sends the submitted text and attachments, a visible attached-plan reminder, and the available Arco skill list on the first turn. Expand the skill line in the conversation to read the list. Each Gemini sub-agent start appears as a compact line with its role and prompt.</p>
   <p>The reminder names edits since the last successful turn. TUNE MD defaults to <Code>AGENTS.md</Code>. The CLI reads the project's <Code>AGENTS.md</Code> and <Code>GEMINI.md</Code> and its installed skills itself. Arco file and plan tools, and cluster tools for members, are available through MCP. Install native skills through the CLI.</p>
   <p>Arco skill picks, tab pins and cluster pins are not sent to Gemini.</p>

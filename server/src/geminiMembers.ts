@@ -1,15 +1,5 @@
-// docs/PROTOCOL_CLUSTER.md "Gemini members". A Gemini (Antigravity) cluster
-// member takes a turn only from the operator's own action: NUDGE, or a message
-// typed in its composer. Mail to it waits in its mailbox, where the operator
-// may read, edit or cancel it before pressing NUDGE; the member then reads it
-// with peer_read like any other member. Each operator action gets a
-// single-use ticket bound to the member and the exact text, and
-// handleUserMessage (ws/turnEngine.ts) starts a Gemini member turn only with
-// a valid ticket, checked again when a queued message is taken. Automatic
-// turns (AUTO-PICKUP, Smart pickup, busy reminders, task dispatch,
-// broadcasts, CONTINUE DIRECTOR, timers, retries) carry no ticket and never
-// start one.
-
+// Gemini member turns require a single-use ticket for the exact input.
+// Operator input and an admitted AUTO-PICKUP wake can obtain one.
 import { createHash, randomUUID } from 'node:crypto';
 import { buildMessageGuardPolicy } from '@arco/shared';
 import * as clusterStore from './clusterStore.js';
@@ -25,11 +15,20 @@ import { listSkills, buildSkillsManifest } from './skills.js';
 import { gateProjectResources } from './projectTrust.js';
 
 export const GEMINI_PROVIDER = 'antigravity-cli';
-export const GEMINI_OPERATOR_ONLY_REFUSAL = 'A Gemini member turn starts only from your NUDGE or a message you type in its composer.';
+export const GEMINI_OPERATOR_ONLY_REFUSAL = "Use NUDGE or the member's composer to start a Gemini turn, or enable AUTO-PICKUP for eligible cluster mail.";
 
 export function isGeminiMember(workflowId: string): boolean {
   return workflows.get(workflowId)?.config.primaryProvider === GEMINI_PROVIDER
     && clusterStore.getClusterIdForWorkflow(workflowId) !== undefined;
+}
+
+// Research has a separate mailbox and wake policy. Ordinary pickup cannot
+// cross into it or into a member with an isolated access mode.
+export function geminiPickupAllowed(workflowId: string): boolean {
+  const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
+  if (!clusterId || !isGeminiMember(workflowId)) return false;
+  const cluster = clusterStore.getClusterCached(clusterId);
+  return !!cluster && !cluster.research && clusterStore.getMemberAccessMode(clusterId, workflowId) === 'standard';
 }
 
 // A queued message may wait behind a long turn; six hours bounds memory
@@ -45,8 +44,7 @@ function prune(now: number): void {
   for (const [id, t] of tickets) if (t.expiresAt <= now) tickets.delete(id);
 }
 
-// Called only from the operator's WebSocket user_message (NUDGE or typed
-// message) for a Gemini member.
+// Issued by the server for Gemini operator input or an eligible AUTO-PICKUP wake.
 export function issueGeminiSend(workflowId: string, content: string, now = Date.now()): string {
   prune(now);
   const id = randomUUID();
@@ -113,4 +111,17 @@ export async function geminiNudgeText(workflowId: string, nudge: string): Promis
     if (catalog) skills = buildSkillsManifest(catalog);
   }
   return [instructions, skills, reminder, nudge].filter(part => part.trim()).join('\n\n---\n\n');
+}
+
+export async function prepareGeminiPickup(workflowId: string, prompt: string, mode: 'rule' | 'smart-auto') {
+  const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
+  if (!clusterId) return undefined;
+  const isCurrent = () => geminiPickupAllowed(workflowId)
+    && clusterStore.getClusterIdForWorkflow(workflowId) === clusterId
+    && clusterStore.getAutoPickupMode(clusterId) === mode
+    && !clusterStore.isAutoPickupPaused(clusterId);
+  if (!isCurrent()) return undefined;
+  const content = await geminiNudgeText(workflowId, prompt);
+  if (!isCurrent()) return undefined;
+  return { content, ticket: issueGeminiSend(workflowId, content), isCurrent };
 }

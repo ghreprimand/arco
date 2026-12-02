@@ -25,7 +25,7 @@ import { withFileLock } from './atomicFile.js';
 import { buildClusterAutoPickup } from '@arco/shared';
 import { evaluatorAdapter, isStartupFailure } from './smartPickupAdapters.js';
 import { recentSentTo } from './smartPickupThread.js';
-import { isGeminiMember } from './geminiMembers.js';
+import { geminiPickupAllowed, isGeminiMember } from './geminiMembers.js';
 
 export interface ObservedDecision {
   clusterId: string;
@@ -203,9 +203,7 @@ export async function evaluateOnce(clusterId: string, workflowId: string): Promi
     const deferLapsed = prior.action === 'defer' && prior.deferUntil !== undefined && deps.now() >= prior.deferUntil;
     if (!deferLapsed && !prior.retryEvaluation) return null;
   }
-  // docs/PROTOCOL_CLUSTER.md "Gemini members": its mail waits for the operator's
-  // NUDGE; Smart pickup neither evaluates nor wakes it.
-  if (isGeminiMember(workflowId)) {
+  if (isGeminiMember(workflowId) && !geminiPickupAllowed(workflowId)) {
     const d = { ...base, action: null, reason: 'operator_send_only', outcome: 'skipped' };
     await record(d);
     return d;

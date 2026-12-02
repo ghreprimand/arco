@@ -36,7 +36,7 @@ ClientMessage,
 ServerMessage,
 WorkflowConfig
 } from '@arco/shared';
-import { GEMINI_OPERATOR_ONLY_REFUSAL, geminiNudgeText, isGeminiMember, issueGeminiSend } from './geminiMembers.js';
+import { GEMINI_OPERATOR_ONLY_REFUSAL, geminiNudgeText, isGeminiMember, issueGeminiSend, prepareGeminiPickup } from './geminiMembers.js';
 import { hasGuardrails, isClusterMemberProvider, resolveOutputStyle } from '@arco/shared';
 import { getEffectivePublicProjectChoice } from './publicProjectChoice.js';
 import { spawnSync } from 'child_process';
@@ -2616,19 +2616,21 @@ function onListening() {
         clusterIds: new Set(),
         clusterObserved: new Map(),
       };
-      handleUserMessage(
-        fakeWs,
-        fakeSession,
-        wfid,
-        content,
-        undefined,   // no clientMessageId — this is server-originated
-        undefined,   // no attachments
-        false,       // not an interjection — auto-turn only fires on idle
-        undefined,   // kind: default ('follow-up' path is for busy recipients)
-        undefined,   // no DOCS/GIT primitive
-        undefined,   // no picked skills
-        { automaticKind: 'auto-pickup' },
-      ).catch((err) => {
+      const dispatch = async () => {
+        const gemini = isGeminiMember(wfid);
+        const pickup = gemini ? await prepareGeminiPickup(wfid, content, 'rule') : undefined;
+        if (gemini && !pickup) return;
+        return handleUserMessage(
+          fakeWs, fakeSession, wfid, pickup?.content ?? content,
+          undefined, undefined, false, undefined, undefined, undefined,
+          {
+            automaticKind: 'auto-pickup',
+            geminiSend: pickup?.ticket,
+            ...(pickup && { claimGuard: async (claim) => pickup.isCurrent() && claim() }),
+          },
+        );
+      };
+      void dispatch().catch((err) => {
         console.error(`[arco] auto-turn handleUserMessage failed for ${wfid.slice(0, 8)}:`, err);
       });
     },
@@ -2692,11 +2694,12 @@ function onListening() {
     void pending.then(()=>{resolve(false);settled();},()=>{resolve(false);settled('Computer activity turn failed or was interrupted.');});
   }));
 
-  const conditionalTurn = (wfid: string, content: string, guard: (claim: () => boolean) => Promise<boolean>, automaticKind?: 'auto-pickup') => new Promise<boolean>((resolve) => {
+  const conditionalTurn = (wfid: string, content: string, guard: (claim: () => boolean) => Promise<boolean>, automaticKind?: 'auto-pickup', geminiSend?: string) => new Promise<boolean>((resolve) => {
     const fakeWs = { readyState: WebSocket.CLOSED, send: () => undefined } as unknown as WebSocket;
     const fakeSession: Session = { id: 'computer-mail-rule', workflowIds: new Set([wfid]), clusterIds: new Set(), clusterObserved: new Map() };
     void handleUserMessage(fakeWs, fakeSession, wfid, content, undefined, undefined, false, undefined, undefined, undefined, {
       automaticKind,
+      geminiSend,
       claimGuard: async (claim) => {
         const accepted = await guard(claim); resolve(accepted); return accepted;
       },
@@ -2713,7 +2716,12 @@ function onListening() {
   // Smart: Automatic wakes use the same conditional admission; an ask
   // proposal raises one operator notice.
   configureSmartPickupObserver({
-    dispatchGuarded: (wfid, content, guard) => conditionalTurn(wfid, content, guard, 'auto-pickup'),
+    dispatchGuarded: async (wfid, content, guard) => {
+      if (!isGeminiMember(wfid)) return conditionalTurn(wfid, content, guard, 'auto-pickup');
+      const pickup = await prepareGeminiPickup(wfid, content, 'smart-auto');
+      if (!pickup) return false;
+      return conditionalTurn(wfid, pickup.content, (claim) => guard(() => pickup.isCurrent() && claim()), 'auto-pickup', pickup.ticket);
+    },
     notifyAsk: (d) => emitNotice({
       category: 'cluster-nudge',
       severity: 'warning',

@@ -36,7 +36,7 @@ import { createCheckpoint } from '../gitSnapshots.js';
 import { summarizeTurnChanges, timelyCheckpoint, shouldCaptureTurn } from '../turnChanges.js';
 import { isManagedBakeoffWorktree } from '../gitBakeoff.js';
 import * as clusterMailbox from '../clusterMailbox.js';
-import { consumeGeminiSend, geminiSendValid, GEMINI_OPERATOR_ONLY_REFUSAL, isGeminiMember } from '../geminiMembers.js';
+import { consumeGeminiSend, geminiPickupAllowed, geminiSendValid, GEMINI_OPERATOR_ONLY_REFUSAL, isGeminiMember } from '../geminiMembers.js';
 import { setTurnOrigin } from '../clusterTurnOrigin.js';
 import * as clusterPlanBridge from '../clusterPlanBridge.js';
 import { clusterToolsPending, CLUSTER_TOOLS_PENDING_NOTICE, CLUSTER_TOOLS_PENDING_AGENT } from '../clusterTurnTools.js';
@@ -1457,14 +1457,16 @@ export async function handleUserMessage(
     return;
   }
   // docs/PROTOCOL_CLUSTER.md "Gemini members": a Gemini member turn needs the
-  // single-use ticket of the operator's NUDGE or typed message for this
-  // member and this exact text, checked here and again when a queued message
-  // is taken. Other Antigravity turns accept only operator messages.
+  // single-use ticket for this member and this exact text, checked here and
+  // again when queued input is taken. Other Antigravity turns accept only
+  // operator messages.
   const geminiMember = wf.primary.provider === 'antigravity-cli' && isGeminiMember(workflowId);
   const antigravityInputOk = (item: { operatorInitiated?: boolean; automaticKind?: string; geminiSend?: string; content: string }, check: typeof geminiSendValid): boolean =>
-    item.operatorInitiated === true && (geminiMember
-      ? (!item.automaticKind || item.automaticKind === 'nudge') && check(item.geminiSend, workflowId, item.content)
-      : !item.automaticKind);
+    geminiMember
+      ? ((item.operatorInitiated === true && (!item.automaticKind || item.automaticKind === 'nudge'))
+        || (item.automaticKind === 'auto-pickup' && geminiPickupAllowed(workflowId)))
+        && check(item.geminiSend, workflowId, item.content)
+      : item.operatorInitiated === true && !item.automaticKind;
   const queuedOperatorInput = fromQueue && [...wf.queue.steering, ...wf.queue.followUp].length > 0
     && [...wf.queue.steering, ...wf.queue.followUp].every(item => antigravityInputOk(item, geminiSendValid));
   const directOperatorInput = !fromQueue && antigravityInputOk({ operatorInitiated: opts?.operatorInitiated, automaticKind: opts?.automaticKind, geminiSend: opts?.geminiSend, content }, geminiSendValid);
@@ -2797,7 +2799,7 @@ export async function handleUserMessage(
         }
       });
       const dispatchCurrent = () => workflows.get(workflowId) === wf && ownsBusy(wf, busyToken) && (dispatchedWorkerId === undefined || primaryTurn.workerId === dispatchedWorkerId);
-      const geminiSkills = wf.primary.provider === 'antigravity-cli' && (!memberClusterId || opts?.automaticKind !== 'nudge') && !wf.primarySessionId ? primarySkillsManifest : '';
+      const geminiSkills = wf.primary.provider === 'antigravity-cli' && (!memberClusterId || (opts?.automaticKind !== 'nudge' && opts?.automaticKind !== 'auto-pickup')) && !wf.primarySessionId ? primarySkillsManifest : '';
       const geminiAdditions = [visibleGeminiPlan, geminiSkills].filter(Boolean).join('\n\n');
       if (geminiAdditions && dispatchCurrent()) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content: geminiAdditions });
       const turn = runPrimaryTurn(

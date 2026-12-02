@@ -11,9 +11,8 @@ export interface ClusterSkillPin extends ArcoSkillRef { role?: string }
 // MCP over http/sse only, not stdio). Local providers (ollama/llamacpp) use
 // Arco's in-process tool runtime and are serialized per provider to avoid
 // local model fights.
-// Gemini (antigravity-cli) members take a turn only from the operator's
-// NUDGE or a message typed in their composer; AUTO-PICKUP skips them, and
-// mail they send waits for the operator's NUDGE on the recipient
+// Gemini members can receive ordinary AUTO-PICKUP wakes. Mail from Gemini
+// waits for the operator's NUDGE on the recipient
 // (docs/PROTOCOL_CLUSTER.md "Gemini members").
 export type ClusterMemberProvider = 'claude' | 'codex' | 'ollama' | 'llamacpp' | 'cursor' | 'antigravity-cli';
 
@@ -23,7 +22,7 @@ export const CLUSTER_MEMBER_PROVIDERS = ['claude', 'codex', 'ollama', 'llamacpp'
 export function isOperatorSendOnlyProvider(v: unknown): boolean {
   return v === 'antigravity-cli';
 }
-export const GEMINI_MEMBER_NOTE = 'Mail to or from Gemini waits for your NUDGE; review or edit it in MAILBOX first. AUTO-PICKUP skips it.';
+export const GEMINI_MEMBER_NOTE = 'AUTO-PICKUP can wake Gemini for eligible incoming mail. Mail from Gemini waits for your NUDGE on the recipient.';
 // Shown where a Gemini member is chosen: it runs in the project folder.
 export const GEMINI_MEMBER_CHOICE_NOTE = `${GEMINI_MEMBER_NOTE} Gemini members are not isolated.`;
 // Shown where a Gemini Research Director is chosen.

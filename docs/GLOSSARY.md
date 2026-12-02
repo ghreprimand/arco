@@ -229,7 +229,7 @@ Also: **inline artifact** - fenced `arco-artifact` blocks the primary emits duri
 
 **Scratch folder** - `scratch/` inside a conversation folder, for large intermediate files. Arco empties it only at the operator's request (**EMPTY SCRATCH**, or the offer when a tab is closed); items under a KEEP mark are skipped. See [Persistence](PERSISTENCE.md).
 
-**Gemini member** - A cluster member on Antigravity CLI (Gemini). Mail to or from it waits for the operator's **NUDGE** and AUTO-PICKUP skips it. See [Gemini members](PROTOCOL_CLUSTER.md#gemini-members).
+**Gemini member** - A cluster member on Antigravity CLI (Gemini). AUTO-PICKUP can wake it for eligible incoming mail in an ordinary cluster. Mail from it waits for NUDGE. See [Gemini members](PROTOCOL_CLUSTER.md#gemini-members).
 
 **Seed** - The first user message in a fresh CLI session, used by Handoff and Spawn to inject context. See **handoff seed** / **spawn seed**.
 

@@ -840,7 +840,7 @@ export function ClusterTab({
           background: 'var(--color-bg-panel)', color: 'var(--color-fg)', fontSize: 12, lineHeight: 1.45,
         }}>
           <div><strong>Gemini members</strong> &middot; {geminiNames}</div>
-          <div>Use NUDGE or send from the member&apos;s own composer to start a turn. Incoming mail waits until then.</div>
+          <div>{cluster.research ? 'Use NUDGE or send from the member\'s own composer to start a turn.' : 'AUTO-PICKUP can wake Gemini for eligible incoming mail. Use NUDGE to pick up waiting mail manually.'}</div>
         </aside>
       )}
       <div ref={outerContainerRef} style={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}>

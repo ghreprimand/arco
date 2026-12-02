@@ -45,7 +45,7 @@ import { join } from 'node:path';
 import * as clusterStore from './clusterStore.js';
 import * as clusterMailbox from './clusterMailbox.js';
 import type { ServerMessage } from '@arco/shared';
-import { isGeminiMember } from './geminiMembers.js';
+import { geminiPickupAllowed, isGeminiMember } from './geminiMembers.js';
 
 export const GEMINI_AUTO_PICKUP_SKIP = 'Skipped a Gemini member: its mail waits for your NUDGE.';
 export const GEMINI_MAIL_SKIP = 'Mail from a Gemini member waits for your NUDGE.';
@@ -211,7 +211,7 @@ export async function pickupWaitingMail(clusterId: string, liveMembers = resolve
   if (!isBusyFn || !clusterStore.isAutoPickupWaking(clusterId) || clusterStore.isAutoPickupPaused(clusterId) || !liveMembers) return;
   for (const m of liveMembers) {
     if (m.busy) {
-      if (dispatchBusyReminderFn) await remindBusyMember(clusterId,m.workflowId,{isBusy:isBusyFn,hasClusterTools:hasClusterToolsFn,dispatch:dispatchBusyReminderFn});
+      if (!isGeminiMember(m.workflowId) && dispatchBusyReminderFn) await remindBusyMember(clusterId,m.workflowId,{isBusy:isBusyFn,hasClusterTools:hasClusterToolsFn,dispatch:dispatchBusyReminderFn});
       continue;
     }
     if (!clusterStore.isAutoTurnOnMailboxEnabled(clusterId)) continue;
@@ -351,17 +351,15 @@ export function onPeerMessageSent(opts: {
   recipientWfid: string;
   incomingChainDepth: number;
 }): void {
-  // docs/PROTOCOL_CLUSTER.md "Gemini members": mail to or from a Gemini
-  // member waits for the operator's NUDGE on the recipient; no automatic
-  // wake or busy reminder.
   const geminiRecipient = isGeminiMember(opts.recipientWfid);
-  if (geminiRecipient || isGeminiMember(opts.senderWfid)) {
+  const recipientHeld = geminiRecipient && !geminiPickupAllowed(opts.recipientWfid);
+  if (recipientHeld || isGeminiMember(opts.senderWfid)) {
     if (clusterStore.isAutoTurnOnMailboxEnabled(opts.clusterId) && !clusterStore.isAutoPickupPaused(opts.clusterId)) {
-      emitSkip(opts.clusterId, opts.recipientWfid, opts.senderWfid, opts.incomingChainDepth, geminiRecipient ? 'operator_send_only' : 'gemini_mail', Date.now(), geminiRecipient ? GEMINI_AUTO_PICKUP_SKIP : GEMINI_MAIL_SKIP);
+      emitSkip(opts.clusterId, opts.recipientWfid, opts.senderWfid, opts.incomingChainDepth, recipientHeld ? 'operator_send_only' : 'gemini_mail', Date.now(), recipientHeld ? GEMINI_AUTO_PICKUP_SKIP : GEMINI_MAIL_SKIP);
     }
     return;
   }
-  if (isBusyFn && dispatchBusyReminderFn) void remindBusyMember(opts.clusterId,opts.recipientWfid,{isBusy:isBusyFn,hasClusterTools:hasClusterToolsFn,dispatch:dispatchBusyReminderFn});
+  if (!geminiRecipient && isBusyFn && dispatchBusyReminderFn) void remindBusyMember(opts.clusterId,opts.recipientWfid,{isBusy:isBusyFn,hasClusterTools:hasClusterToolsFn,dispatch:dispatchBusyReminderFn});
   if (!clusterStore.isAutoTurnOnMailboxEnabled(opts.clusterId)) return;
   if (opts.incomingChainDepth > pendingChainDepth(opts.recipientWfid)) pendingDepth.set(opts.recipientWfid, opts.incomingChainDepth);
   if (clusterStore.isAutoPickupPaused(opts.clusterId)) return;
@@ -387,7 +385,7 @@ function fireRulePickup(opts: { clusterId: string; senderWfid: string; recipient
   const { clusterId, senderWfid, recipientWfid, incomingChainDepth } = opts;
   const now = Date.now();
 
-  if (isGeminiMember(recipientWfid)) {
+  if (isGeminiMember(recipientWfid) && !geminiPickupAllowed(recipientWfid)) {
     emitSkip(clusterId, recipientWfid, senderWfid, incomingChainDepth, 'operator_send_only', now, GEMINI_AUTO_PICKUP_SKIP);
     return;
   }

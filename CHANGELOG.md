@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Rule-based and Smart AUTO-PICKUP can wake ordinary Gemini cluster members for eligible incoming mail. Research continues to use NUDGE.
+
 - Gemini workers can use the worker or cluster AUTO-COMPACTION threshold after a finished turn reports its context size. COMPACT in the member's conversation sends the provider's native command to the same session and reports its result.
 
 - CLUSTER ACTIONS now opens on CREATE WITH FRESH with 1 fresh worker (2 members including the tab). Each fresh worker has its own card with the + ADD FRESH choices: access, provider, model, account, effort, name, role, work size, focus and member settings. The tab joins as it is and keeps its conversation, and CLUSTER NAME names only the cluster. CREATE WITH EXISTING and ADD TO EXISTING remain one click away. See [Cluster protocol](docs/PROTOCOL_CLUSTER.md).

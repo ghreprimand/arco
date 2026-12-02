@@ -276,7 +276,7 @@ test('Antigravity omits unrelated Arco prompt expansions', async()=>{
  }finally{if(f.wf.busy)engine.revokeBusy(f.wf);for(const pending of f.pending)pending.finish('cleanup');await run;await f.close();}
 });
 
-test('a Gemini cluster member starts a turn only from the operator NUDGE or typed-message ticket for that exact text', async()=>{
+test('Gemini NUDGE requires a single-use ticket for the exact text', async()=>{
  const f=await fixture('antigravity-cli');let run:Promise<void>|undefined;
  const store=await import('../clusterStore.js');const gemini=await import('../geminiMembers.js');
  try{
@@ -304,6 +304,40 @@ test('a Gemini cluster member starts a turn only from the operator NUDGE or type
  }finally{if(f.wf.busy)engine.revokeBusy(f.wf);for(const pending of f.pending)pending.finish('cleanup');await run;await f.close();}
 });
 
+
+test('ordinary Gemini pickup respects Pause and sends an admitted wake without operator input', async () => {
+  const f = await fixture('antigravity-cli');
+  const store = await import('../clusterStore.js');
+  const { prepareGeminiPickup } = await import('../geminiMembers.js');
+  let run: Promise<void> | undefined;
+  try {
+    const cluster = await store.createCluster({ cwd: f.cwd, memberWorkflowIds: [f.id, randomUUID()] });
+    assert.equal(await prepareGeminiPickup(f.id, 'Queued assignment', 'rule'), undefined);
+    await store.setAutoPickup(cluster.clusterId, { mode: 'rule' });
+    const pickup = await prepareGeminiPickup(f.id, 'Queued assignment', 'rule');
+    assert.ok(pickup);
+    await store.setAutoPickup(cluster.clusterId, { mode: 'rule', paused: true });
+    assert.equal(pickup.isCurrent(), false);
+    assert.equal(await prepareGeminiPickup(f.id, 'Queued assignment', 'rule'), undefined);
+    await store.setAutoPickup(cluster.clusterId, { mode: 'rule', paused: false });
+    run = engine.handleUserMessage(f.ws, f.session, f.id, pickup.content, undefined, undefined, false, undefined, undefined, undefined, {
+      automaticKind: 'auto-pickup',
+      geminiSend: pickup.ticket,
+      claimGuard: async (claim) => pickup.isCurrent() && claim(),
+    });
+    await f.wait(1);
+    assert.match(f.pending[0].spec.task, /peer_read/);
+    assert.match(f.pending[0].spec.task, /Queued assignment/);
+    assert.equal(f.pending[0].options.antigravityInteractive, true);
+    f.pending[0].finish('done');
+    await run;
+  } finally {
+    if (f.wf.busy) engine.revokeBusy(f.wf);
+    for (const pending of f.pending) pending.finish('cleanup');
+    await run;
+    await f.close();
+  }
+});
 
 test('Antigravity sends the visible attached plan on each turn and the skill list once', async () => {
  const f=await fixture('antigravity-cli');let run:Promise<void>|undefined;

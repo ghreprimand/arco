@@ -1,3 +1,4 @@
+import type { WorkflowState } from './workflows/types.js';
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
@@ -119,6 +120,23 @@ test('a wake proposal starts one admitted turn with the auto-pickup prompt and l
   assert.equal(await mailbox.depthFor(m), 1, 'Smart never drains mail');
   assert.equal((await counters(c.clusterId)).wakesThisSession, 1);
   assert.equal((await counters(c.clusterId)).inFlight, 0);
+});
+
+test('Smart Automatic admits a wake for an ordinary Gemini member', async () => {
+  const { workflows } = await import('./server/state.js');
+  const cluster = await automatic();
+  const [director, gemini] = cluster.members;
+  workflows.set(gemini, { config: { primaryProvider: 'antigravity-cli' } } as WorkflowState);
+  try {
+    await send(gemini, director, 'Check the pending assignment.');
+    const decision = await observer.evaluateOnce(cluster.clusterId, gemini);
+    assert.equal(decision?.outcome, 'woke');
+    assert.equal(woke.length, 1);
+    assert.equal(woke[0].wfid, gemini);
+    assert.equal(await mailbox.depthFor(gemini), 1);
+  } finally {
+    workflows.delete(gemini);
+  }
 });
 
 test('a thinking-only capped evaluator reply falls back once without re-evaluating unchanged mail', async () => {

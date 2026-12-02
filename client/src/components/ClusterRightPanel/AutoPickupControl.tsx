@@ -50,7 +50,7 @@ function describeDecision(state: ClusterAutoPickupState, cluster: ClusterStatePa
     const member = cluster.members.find((m) => m.workflowId === d.recipientWorkflowId)?.displayName ?? d.recipientWorkflowId?.slice(0, 8) ?? 'Member';
     return `${when}: ${member} was held because the chain reached its limit. Mail remains waiting.`;
   }
-  // docs/PROTOCOL_CLUSTER.md "Gemini members": AUTO-PICKUP never wakes them.
+  // docs/PROTOCOL_CLUSTER.md "Gemini members": Research and isolated Gemini members wait for NUDGE.
   if (d.reason === 'operator_send_only') return `${when}: Skipped a Gemini member. Its mail waits for your NUDGE.`;
   if (d.reason === 'gemini_mail') return `${when}: Mail from a Gemini member waits for your NUDGE on the recipient.`;
   if (d.reason === 'session_expired') return `${when}: Smart session expired. Mail waits until Smart is armed again, Rule-based is chosen, or NUDGE is used. Change Armed session length in AUTO-PICKUP > LIMITS before arming.`;

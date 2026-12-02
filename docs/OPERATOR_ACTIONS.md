@@ -103,8 +103,8 @@ differently per provider:
   loop
 - Cursor via an in-process loopback StreamableHTTP MCP server (ACP honors MCP
   over http/sse only, not stdio; fresh-only membership)
-- Antigravity CLI through ACP and scoped MCP tools; mail to or from a Gemini
-  member waits for the operator's NUDGE
+- Antigravity CLI through ACP and scoped MCP tools; AUTO-PICKUP can wake Gemini in ordinary
+  clusters for eligible incoming mail
 
 LM Studio / Strata / DeepSeek stay outside the cluster fence. How many members
 may use each local runtime is `localClusterCapacity` in Connections (default 1
