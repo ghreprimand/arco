@@ -370,7 +370,7 @@ Pull requests are welcome. Include a concise change summary, verification result
 
 ## DEVLOG
 
-Significant changes get an entry in [`DEVLOG.md`](DEVLOG.md), a newest-first index of monthly archives under `devlog/YYYY-MM.md`. Add the entry to the current month's archive in the same commit as the change; a commit that changes several behaviors adds several entries. Each entry names the user-visible behavior, the controls, commands, scripts, settings or files it touches, what was checked and how, what failed, and what remains, in roughly 150 to 300 words. An entry that could describe any project is rejected.
+Significant changes get an entry in [`DEVLOG.md`](DEVLOG.md), a newest-first index of monthly archives under `devlog/YYYY-MM.md`, labelled with the full English month and year. Add the entry to the current month's archive in the same commit as the change; a commit that changes several behaviors adds several entries. Each entry names the user-visible behavior, the controls, commands, scripts, settings or files it touches, what was checked and how, what failed, and what remains, in roughly 150 to 300 words. An entry that could describe any project is rejected.
 
 ## Local gate and hooks
 

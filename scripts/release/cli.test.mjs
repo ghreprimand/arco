@@ -170,7 +170,11 @@ test('a release in a new month creates the archive and prepends its index entry'
     f.git('add', '.'); f.git('commit', '-m', 'Earlier archive'); f.git('push', 'origin', 'main');
     const result = f.run('minor');
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(readFileSync(join(f.root, 'DEVLOG.md'), 'utf8').indexOf(f.archive) < readFileSync(join(f.root, 'DEVLOG.md'), 'utf8').indexOf('devlog/2000-01.md'));
+    const index = readFileSync(join(f.root, 'DEVLOG.md'), 'utf8');
+    const [, year, month] = f.archive.match(/devlog\/(\d{4})-(\d{2})\.md/);
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    assert.ok(index.includes(`- [${monthNames[Number(month) - 1]} ${year}](${f.archive})`));
+    assert.ok(index.indexOf(f.archive) < index.indexOf('devlog/2000-01.md'));
     assert.match(readFileSync(join(f.root, f.archive), 'utf8'), /Release v0.2.0/);
     assert.equal(f.git('status', '--porcelain'), '');
   } finally { f.close(); }

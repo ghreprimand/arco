@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Development log archive links display the full month and year.
+
 - The GitHub connection recovery message and controls are easier to read in light themes.
 
 - Automatic desktop Layout uses Standard on a maximized 1920-by-1080 display at 100% and 125% OS scaling with 100% or 110% Arco text size.

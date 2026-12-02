@@ -4,6 +4,6 @@ Development history before v0.1.3 is kept in a private development repository. T
 
 Monthly archives, newest first:
 
-- [2026-12](devlog/2026-12.md)
+- [December 2026](devlog/2026-12.md)
 - [November 2026](devlog/2026-11.md)
 - [October 2026](devlog/2026-10.md)

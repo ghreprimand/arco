@@ -88,7 +88,8 @@ try {
   edits.set(archive, stub + (existsSync(join(root, archive)) ? read(archive) : ''));
   const index = read('DEVLOG.md');
   if (!index.includes(`devlog/${date.slice(0, 7)}.md`)) {
-    const line = `- [${date.slice(0, 7)}](${archive})\n`;
+    const label = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));
+    const line = `- [${label}](${archive})\n`;
     const firstArchive = index.search(/^- .*devlog\//m);
     if (firstArchive < 0) throw new Error('DEVLOG.md has no archive index to extend.');
     edits.set('DEVLOG.md', index.slice(0, firstArchive) + line + index.slice(firstArchive));
