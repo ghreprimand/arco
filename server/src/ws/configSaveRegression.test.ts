@@ -7,12 +7,19 @@ import { installIsolatedTestHome } from '../testSupport/isolatedHome.js';
 const root=mkdtempSync(join(tmpdir(),'arco-config-save-'));installIsolatedTestHome(root);
 const {workflows}=await import('../server/state.js');
 const {handleUpdatePrimaryConfig}=await import('./updatePrimaryConfig.js');
-after(()=>rmSync(root,{recursive:true,force:true}));
+const {settleProjectWrites}=await import('../testSupport/projectWrites.js');
+const {trackRecallFixture}=await import('../testSupport/recallFixture.test-support.js');
+const closeRecall=trackRecallFixture();
+after(async () => {
+  await settleProjectWrites();
+  await closeRecall();
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
 function fixture(cwd?:string) {
   const sent:any[]=[];const ws={readyState:1,send:(payload:string)=>sent.push(JSON.parse(payload))} as any;
   const wf={config:{name:'fixture',workingDirectory:cwd},primary:{provider:'claude',model:'sonnet',effort:'low'},observers:new Set([ws]),bootMaterialized:true} as any;
   const id=crypto.randomUUID();workflows.set(id,wf);
-  return {wf,sent,update:(patch:any)=>handleUpdatePrimaryConfig(ws,{} as any,{type:'update_primary_config',workflowId:id,...patch}),close:()=>workflows.delete(id)};
+  return {id,wf,sent,update:(patch:any)=>handleUpdatePrimaryConfig(ws,{} as any,{type:'update_primary_config',workflowId:id,...patch}),close:()=>workflows.delete(id)};
 }
 test('B124 validates the proposed north star before changing any settings',async()=>{
   const f=fixture();try {
@@ -76,4 +83,64 @@ test('invalid saved effort is repaired on recovery and rejected on a later updat
     assert.equal(f.wf.primary.model, 'sonnet');
     assert.ok(f.sent.some((m) => m.type === 'error'));
   } finally { f.close(); }
+});
+
+test('a combined Native config save validates the selected account before exposing or persisting it', async (t) => {
+  const { getCatalog } = await import('../providers/claude-native/catalog.js');
+  const { saveTokens } = await import('../providers/claude-native/auth.js');
+  const { DEFAULT_CLAUDE_NATIVE_ACCOUNT } = await import('@arco/shared');
+  const { saveClaudeNativeProfile } = await import('../settings.js');
+  const { readMeta, writeMeta, workflowConfigFromMeta } = await import('../workflowMeta.js');
+  const { derivePrimaryConfig } = await import('./turnEngine.js');
+  const settings = await saveClaudeNativeProfile('Second');
+  const second = settings.providerAccounts!.claudeNative![0].id;
+  const model = 'claude-sonnet-fixture';
+  const tokens = { refreshToken: 'fixture-refresh', expiresAt: Date.now() + 3_600_000, obtainedAt: 1, tokenType: 'Bearer', scope: 'fixture' };
+  await saveTokens({ ...tokens, accessToken: 'fixture-default' });
+  await saveTokens({ ...tokens, accessToken: 'fixture-second' }, second);
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    const authorization = new Headers(options.headers).get('Authorization');
+    assert.ok(authorization === 'Bearer fixture-default' || authorization === 'Bearer fixture-second');
+    const effort = authorization === 'Bearer fixture-default' ? 'max' : 'low';
+    return Response.json({ data: [{ id: model, display_name: 'Sonnet fixture', created_at: '2026-01-01',
+      capabilities: { effort: { [effort]: { supported: true } } } }] });
+  });
+  assert.equal((await getCatalog(true)).fresh, true);
+  assert.equal((await getCatalog(true, second)).fresh, true);
+
+  const cwd = join(root, 'native-account-save');
+  const f = fixture(cwd);
+  try {
+    Object.assign(f.wf.config, { providerAccountRef: DEFAULT_CLAUDE_NATIVE_ACCOUNT, claudeTransport: 'native' });
+    f.wf.primary.effort = 'max';
+    f.wf.queue = { steering: [], followUp: [] };
+    await writeMeta(cwd, { workflowId: f.id, name: 'fixture', cwd, createdAt: 1, lastActiveAt: 1, primaryProvider: 'claude', primaryModel: 'sonnet',
+      primaryEffort: 'max', claudeTransport: 'native', providerAccountRef: DEFAULT_CLAUDE_NATIVE_ACCOUNT, cliSessions: [] } as never);
+
+    const before = await readMeta(cwd, f.id);
+    const patch = { providerAccountRef: second, model, autoCompaction: { enabled: true, thresholdPercent: 80 } };
+    await f.update({ ...patch, effort: 'max' });
+    assert.match(f.sent.find(message => message.type === 'error')?.message ?? '', /Claude effort must be low/);
+    assert.equal(f.wf.config.providerAccountRef, DEFAULT_CLAUDE_NATIVE_ACCOUNT);
+    assert.equal(f.wf.primary.model, 'sonnet');
+    assert.equal(f.wf.config.autoCompaction, undefined);
+    assert.deepEqual(await readMeta(cwd, f.id), before);
+
+    await f.update({ ...patch, effort: 'low' });
+    assert.equal(f.wf.config.providerAccountRef, second);
+    assert.equal(f.wf.primary.model, model);
+    assert.equal(f.wf.primary.effort, 'low');
+    assert.equal(f.wf.busy, false);
+    assert.deepEqual(f.wf.config.autoCompaction, patch.autoCompaction);
+    const saved = await readMeta(cwd, f.id);
+    assert.ok(saved);
+    assert.equal(saved.providerAccountRef, second);
+    assert.equal(saved.primaryModel, model);
+    assert.equal(saved.primaryEffort, 'low');
+    assert.deepEqual(saved.autoCompaction, patch.autoCompaction);
+    assert.equal(derivePrimaryConfig(workflowConfigFromMeta(saved, cwd)).effort, 'low');
+  } finally {
+    f.close();
+    await settleProjectWrites();
+  }
 });

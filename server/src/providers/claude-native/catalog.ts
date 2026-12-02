@@ -12,9 +12,12 @@
 // Refresh cadence: 1 hour. New models surface within that window
 // without an Arco restart.
 
+import { loadTokens, nativeCredentialBinding, type ClaudeNativeTokens } from './auth.js';
+import { requireClaudeNativeAccount } from '../../providerAccounts.js';
 import { ensureLiveTokens } from './oauth.js';
 import { CLAUDE_CLI_USER_AGENT } from './wireFingerprint.js';
 import {
+  DEFAULT_CLAUDE_NATIVE_ACCOUNT,
   claudeAliasFamily,
   CLAUDE_ALIAS_FALLBACK,
   distillCatalogModel,
@@ -63,8 +66,17 @@ export interface AnthropicModel {
   };
 }
 
-let cache: ClaudeCatalogSnapshot | null = null;
-let inFlight: Promise<ClaudeCatalogSnapshot> | null = null;
+interface CatalogEntry {
+  revision?: string;
+  snapshot?: ClaudeCatalogSnapshot;
+  inFlight?: Promise<ClaudeCatalogSnapshot>;
+}
+const catalogs = new Map<string, CatalogEntry>();
+const cached = (accountRef = DEFAULT_CLAUDE_NATIVE_ACCOUNT) => catalogs.get(accountRef)?.snapshot;
+
+export function forgetCatalog(accountRef: string): void {
+  catalogs.delete(accountRef);
+}
 
 // Phase 7c-followup — synchronous catalog-capability lookup for the Native
 // worker's per-request beta-header construction. Returns `null` when the
@@ -73,13 +85,12 @@ let inFlight: Promise<ClaudeCatalogSnapshot> | null = null;
 // Worker treats `null` conservatively: skip context-management betas
 // rather than risk a 400. The catalog refresh is async and hourly; the
 // worker reads the in-memory cache only.
-export function getCachedModelCapabilities(modelId: string): {
+export function getCachedModelCapabilities(modelId: string, accountRef?: string): {
   supportsClearThinking: boolean;
   supportsClearToolUses: boolean;
   supportsCompact: boolean;
 } | null {
-  if (!cache) return null;
-  const m = cache.models.find((x) => x.id === modelId);
+  const m = cached(accountRef)?.models.find((x) => x.id === modelId);
   if (!m) return null;
   return {
     supportsClearThinking: m.supportsClearThinking,
@@ -89,14 +100,14 @@ export function getCachedModelCapabilities(modelId: string): {
 }
 
 // The picker uses the same cached model efforts when a catalog is available.
-export function getCachedClaudeModelEfforts(modelId: string): ClaudeCatalogModel['supportedEfforts'] | undefined {
-  return cache?.models.find((model) => model.id === modelId)?.supportedEfforts;
+export function getCachedClaudeModelEfforts(modelId: string, accountRef?: string): ClaudeCatalogModel['supportedEfforts'] | undefined {
+  return cached(accountRef)?.models.find((model) => model.id === modelId)?.supportedEfforts;
 }
 
 // True once a non-empty catalog has been fetched in this process. Callers use
 // it to decide whether an alias resolution is catalog-backed or a static guess.
-export function hasCatalogCache(): boolean {
-  return !!cache && cache.models.length > 0;
+export function hasCatalogCache(accountRef?: string): boolean {
+  return (cached(accountRef)?.models.length ?? 0) > 0;
 }
 
 // resolve a family alias ('opus' / 'opus[1m]' / 'sonnet' /
@@ -107,10 +118,10 @@ export function hasCatalogCache(): boolean {
 //
 // Concrete ids pass through untouched. Falls back to CLAUDE_ALIAS_FALLBACK
 // when the catalog is cold — a stale-but-real id beats a guaranteed 404.
-export function resolveClaudeAliasFromCatalog(modelId: string): string {
+export function resolveClaudeAliasFromCatalog(modelId: string, accountRef?: string): string {
   const family = claudeAliasFamily(modelId);
   if (!family) return modelId;
-  const inFamily = (cache?.models ?? []).filter((m) => m.id.includes(family));
+  const inFamily = (cached(accountRef)?.models ?? []).filter((m) => m.id.includes(family));
   if (inFamily.length === 0) return CLAUDE_ALIAS_FALLBACK[family];
   // Newest by created_at, not catalog order — /v1/models happens to sort
   // newest-first today, but nothing in the contract promises it.
@@ -122,31 +133,40 @@ export function resolveClaudeAliasFromCatalog(modelId: string): string {
 // Public accessor. Returns the cached snapshot; refreshes if older than
 // REFRESH_INTERVAL_MS, in-flight request, or never fetched. Failures
 // degrade to the last good cache rather than throwing.
-export async function getCatalog(force = false): Promise<ClaudeCatalogSnapshot> {
-  const now = Date.now();
-  if (!force && cache && now - cache.fetchedAt < REFRESH_INTERVAL_MS) return cache;
-  if (inFlight) return inFlight;
-  inFlight = (async () => {
+export async function getCatalog(force = false, requestedAccount?: string): Promise<ClaudeCatalogSnapshot> {
+  const accountRef = await requireClaudeNativeAccount(requestedAccount);
+  const empty = { fetchedAt: Date.now(), models: [], fresh: false };
+  const tokens = await loadTokens(accountRef);
+  if (!tokens) {
+    forgetCatalog(accountRef);
+    return empty;
+  }
+  const revision = nativeCredentialBinding(tokens, accountRef).revision;
+  let entry = catalogs.get(accountRef);
+  if (!entry || entry.revision !== revision) {
+    entry = { revision };
+    catalogs.set(accountRef, entry);
+  }
+  if (!force && entry.snapshot && Date.now() - entry.snapshot.fetchedAt < REFRESH_INTERVAL_MS) return entry.snapshot;
+  if (entry.inFlight) return entry.inFlight;
+  const current = entry;
+  current.inFlight = (async () => {
     try {
-      const fresh = await fetchCatalog();
-      cache = fresh;
+      const live = await ensureLiveTokens(accountRef);
+      const fresh = await fetchCatalog(live);
+      const after = await loadTokens(accountRef);
+      if (catalogs.get(accountRef) !== current || nativeCredentialBinding(live, accountRef).revision !== nativeCredentialBinding(after, accountRef).revision) return empty;
+      current.revision = nativeCredentialBinding(live, accountRef).revision;
+      current.snapshot = fresh;
       return fresh;
-    } catch (err) {
-      if (cache) {
-        console.warn('[claude-native:catalog] refresh failed; serving stale cache:', err instanceof Error ? err.message : err);
-        return { ...cache, fresh: false };
-      }
-      // No cache to fall back on. Return an empty snapshot; the UI uses
-      // the compile-time CLAUDE_MODELS list as a baseline.
-      console.warn('[claude-native:catalog] no auth and no cache:', err instanceof Error ? err.message : err);
-      return { fetchedAt: now, models: [], fresh: false };
+    } catch {
+      return catalogs.get(accountRef) === current && current.snapshot ? { ...current.snapshot, fresh: false } : empty;
     }
-  })().finally(() => { inFlight = null; });
-  return inFlight;
+  })().finally(() => { current.inFlight = undefined; });
+  return current.inFlight;
 }
 
-async function fetchCatalog(): Promise<ClaudeCatalogSnapshot> {
-  const tokens = await ensureLiveTokens();
+async function fetchCatalog(tokens: ClaudeNativeTokens): Promise<ClaudeCatalogSnapshot> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -162,10 +182,7 @@ async function fetchCatalog(): Promise<ClaudeCatalogSnapshot> {
       },
       signal: controller.signal,
     });
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      throw new Error(`/v1/models ${resp.status}: ${text.slice(0, 200)}`);
-    }
+    if (!resp.ok) throw new Error(`/v1/models ${resp.status}`);
     const body = await resp.json() as { data?: AnthropicModel[] };
     const raw = Array.isArray(body.data) ? body.data : [];
     // Distil into the picker shape (camelCase displayName, supportedEfforts

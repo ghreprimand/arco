@@ -1,3 +1,6 @@
+import { ClaudeNativeAccountPicker } from './ClaudeNativeAccountPicker';
+import { useClaudeNativeCatalogFor } from '../hooks/useClaudeNativeCatalog';
+import { selectedClaudeTransport } from '../utils/claudeAuth';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { PRIMARY_PROVIDERS, TERMINAL_CODEX_ACCOUNT, type EffortLevel, type ProviderName, type TranscriptWorkerPreview } from '@arco/shared';
 import { useAppStore } from '../stores/appStore';
@@ -29,7 +32,7 @@ export function TranscriptWorkerDialog({ workflowId, onCancel, onMembers }: { wo
   const [provider, setProvider] = useState<ProviderName>(sourceProvider);
   const [model, setModel] = useState(String(job?.config.primaryModel ?? ''));
   const [effort, setEffort] = useState<EffortLevel>(capDefaultEffort(job?.config.primaryEffort ?? 'medium'));
-  const [account, setAccount] = useState(sourceProvider === 'codex' ? job?.config.providerAccountRef ?? '' : '');
+  const [account, setAccount] = useState(sourceProvider === 'codex' || sourceProvider === 'claude' ? job?.config.providerAccountRef ?? '' : '');
   const [skipPermissions, setSkipPermissions] = useState(false);
   const [preview, setPreview] = useState<TranscriptWorkerPreview | null>(null);
   const [previewInput, setPreviewInput] = useState('');
@@ -38,7 +41,13 @@ export function TranscriptWorkerDialog({ workflowId, onCancel, onMembers }: { wo
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const codexCatalog = useCodexCatalogFor(account || undefined);
-  const catalogs = useModelCatalogs({ codex: codexCatalog });
+  const native = provider === 'claude' && selectedClaudeTransport(
+    sourceProvider === 'claude' ? job?.config.claudeTransport : undefined,
+    settings?.claude?.transport,
+    sourceProvider === 'claude' && job?.config.ultracode,
+  ) === 'native';
+  const claude = useClaudeNativeCatalogFor(native ? account || undefined : undefined);
+  const catalogs = useModelCatalogs({ codex: codexCatalog, claude });
   const models = modelsForProvider(provider, catalogs).map(String);
   if (provider === sourceProvider && job?.config.primaryModel && !models.includes(String(job.config.primaryModel))) models.unshift(String(job.config.primaryModel));
   const effortOptions = effortsForModel(provider, model, catalogs.claude, codexCatalog);
@@ -68,7 +77,7 @@ export function TranscriptWorkerDialog({ workflowId, onCancel, onMembers }: { wo
     setPhase('create'); setError('');
     try {
       const result = await requestTranscriptWorker({ type: 'transcript_worker_create', token: preview.token,
-        destination: { workingDirectory: directory, name, provider, model, effort, ...(provider === 'codex' && account ? { providerAccountRef: account } : {}), skipPermissions } });
+        destination: { workingDirectory: directory, name, provider, model, effort, ...((provider === 'codex' || native) && account ? { providerAccountRef: account } : {}), skipPermissions } });
       if (alive.current) {
         if (!result.newWorkflowId) throw new Error('The worker could not be created. Refresh the preview.');
         useAppStore.getState().setActiveJob(result.newWorkflowId);
@@ -99,13 +108,14 @@ export function TranscriptWorkerDialog({ workflowId, onCancel, onMembers }: { wo
     {browse && <DirectoryBrowser inline withFilename={false} initialPath={directory} roots={settings?.projectRoots} title="New worker folder" confirmLabel="Use this folder" onDone={result => { if (result) setDirectory(result.dir); setBrowse(false); }} />}
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
       <label style={{ flex: '1 1 150px', minWidth: 0 }}>Provider<select className="arco-field" data-help="composer.transcript-worker-target" aria-label="New worker provider" value={provider} disabled={!!phase} onChange={event => {
-        const next = event.target.value as ProviderName; setProvider(next); setModel(defaultModelForProvider(next, catalogs)); setAccount('');
+        const next = event.target.value as ProviderName; setProvider(next); setModel(defaultModelForProvider(next, catalogs)); setAccount(next === sourceProvider ? job?.config.providerAccountRef ?? '' : '');
       }} style={field}>{!providers.includes(provider) && <option value={provider} disabled>{labels[provider] ?? provider} (not ready)</option>}{providers.map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label>
       <label style={{ flex: '2 1 200px', minWidth: 0 }}>Model<select className="arco-field" data-help="composer.transcript-worker-target" aria-label="New worker model" value={model} disabled={!!phase} onChange={event => setModel(event.target.value)} style={field}>{models.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label>Effort<select className="arco-field" data-help="composer.transcript-worker-target" aria-label="New worker effort" value={effort} disabled={!!phase} onChange={event => setEffort(event.target.value as EffortLevel)} style={field}>{offeredEfforts.map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}</select></label>
     </div>
     {!providers.includes(provider) && <p role="status">{providers.length ? `${labels[provider] ?? provider} is not ready. Choose a connected provider.` : 'No connected provider is enabled. Connect or enable one in Settings before sending.'}</p>}
     {!models.length && <p role="status">No models are available for this provider. Choose another provider or configure it in Settings.</p>}
+    {native && <ClaudeNativeAccountPicker value={account || undefined} onChange={setAccount} disabled={!!phase} style={field} />}
     {provider === 'codex' && <label>Account<select className="arco-field" data-help="composer.transcript-worker-target" aria-label="New worker account" value={account} disabled={!!phase} onChange={event => setAccount(event.target.value)} style={field}>
       <option value="">Default account</option><option value={TERMINAL_CODEX_ACCOUNT}>Terminal Codex account</option>{(settings?.providerAccounts?.codex ?? []).map(value => <option key={value.id} value={value.id}>{value.label}</option>)}
     </select></label>}

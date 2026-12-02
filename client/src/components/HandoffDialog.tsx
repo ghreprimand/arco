@@ -1,3 +1,4 @@
+import { useClaudeNativeCatalogFor } from '../hooks/useClaudeNativeCatalog';
 import { useEffect, useState, type CSSProperties } from 'react';
 import type { WorkflowConfig, ProviderName, ModelName, EffortLevel } from '@arco/shared';
 import { useAppStore } from '../stores/appStore';
@@ -37,7 +38,8 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
   const authStatus = useAppStore((s) => s.authStatus);
   const isProviderEnabled = useAppStore((s) => s.isProviderEnabled);
   const settings = useAppStore((s) => s.settings);
-  const catalogs = useModelCatalogs();
+  const claude = useClaudeNativeCatalogFor((currentConfig.primaryProvider ?? 'claude') === 'claude' ? currentConfig.providerAccountRef : undefined);
+  const catalogs = useModelCatalogs({ claude });
   const { claude: claudeNativeCatalog, codex: codexCatalog, cursor: cursorCatalog, ollamaModels, llamacppModels, lmstudioModels, strataModels, deepseekModels = [] } = catalogs;
 
   const [mode, setMode] = useState<Mode>('quick');

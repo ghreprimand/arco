@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
-import { TERMINAL_CODEX_ACCOUNT, type ProviderName, type ProviderAccountProfile } from '@arco/shared';
+import { DEFAULT_CLAUDE_NATIVE_ACCOUNT, isClaudeNativeProfileId, TERMINAL_CODEX_ACCOUNT, type ProviderName, type ProviderAccountProfile } from '@arco/shared';
 import { readSettings } from './settings.js';
 import { arcoHome } from './arcoHome.js';
 
@@ -29,6 +29,25 @@ export function accountShortLabel(profile: ProviderAccountProfile): string {
 export async function configuredAccounts(provider: 'codex' | 'claude', cwd?: string): Promise<ProviderAccountProfile[]> {
   const settings = await readSettings(cwd).catch(() => null);
   return settings?.providerAccounts?.[provider] ?? [];
+}
+
+export class ClaudeNativeAccountUnavailableError extends Error {
+  constructor() {
+    super('The saved Claude Native account is unavailable. Choose an account in CONFIG before sending again.');
+    this.name = 'ClaudeNativeAccountUnavailableError';
+  }
+}
+
+// Native keeps the original store for unbound workflows. Legacy Claude labels
+// were never credential bindings and cannot opt an old tab into a new sign-in.
+export async function requireClaudeNativeAccount(accountRef?: string): Promise<string> {
+  if (accountRef === undefined || accountRef === DEFAULT_CLAUDE_NATIVE_ACCOUNT) return DEFAULT_CLAUDE_NATIVE_ACCOUNT;
+  if (isClaudeNativeProfileId(accountRef)) {
+    const settings = await readSettings();
+    if (settings.providerAccounts?.claudeNative?.some(profile => profile.id === accountRef)
+      && !settings.providerAccounts.claude?.some(profile => profile.id === accountRef)) return accountRef;
+  }
+  throw new ClaudeNativeAccountUnavailableError();
 }
 
 export async function resolveProviderAccount(

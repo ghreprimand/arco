@@ -5,7 +5,7 @@ import { LoginFlow } from './LoginFlow';
 import { checkProviderStatus } from '../utils/providerStatusCheck';
 import { NativeLoginControls } from './NativeLoginControls';
 import { sameRecoveryBinding, useClaudeNativeLogin } from '../hooks/useClaudeNativeLogin';
-import { selectedClaudeTransport } from '../utils/claudeAuth';
+import { nativeAccountStatus, selectedClaudeTransport } from '../utils/claudeAuth';
 import { useAppStore } from '../stores/appStore';
 
 // Recognize `[AUTH:<provider>] <body>` sentinel lines produced by:
@@ -44,11 +44,12 @@ export function AuthReloginNotice({ provider, body, workflowId, messageId, authR
   const [origin] = useState(() => {
     const store = useAppStore.getState(), job = workflowId ? store.jobs[workflowId] : undefined;
     const transport = authRecovery?.transport ?? selectedClaudeTransport(job?.config.claudeTransport, store.settings?.claude?.transport, !!job?.config.ultracode);
-    return { transport, accountRef: job?.config.providerAccountRef, binding: authRecovery?.binding ?? (transport === 'native' ? store.authStatus?.claude?.native?.binding : store.authStatus?.claude?.cli?.binding) };
+    const accountRef = authRecovery?.accountRef ?? job?.config.providerAccountRef;
+    return { transport, accountRef, binding: authRecovery?.binding ?? (transport === 'native' ? nativeAccountStatus(store.authStatus?.claude, accountRef)?.binding : store.authStatus?.claude?.cli?.binding) };
   });
   const job = useAppStore(s => workflowId ? s.jobs[workflowId] : undefined);
-  const currentNative = useAppStore(s => s.authStatus?.claude?.native);
-  const nativeLogin = useClaudeNativeLogin(`notice:${workflowId ?? 'unknown'}:${messageId ?? body}`, workflowId, origin.binding);
+  const currentNative = useAppStore(s => nativeAccountStatus(s.authStatus?.claude, origin.accountRef));
+  const nativeLogin = useClaudeNativeLogin(`notice:${workflowId ?? 'unknown'}:${messageId ?? body}`, workflowId, origin.binding, origin.accountRef);
   const claudeNative = provider === 'claude' && origin.transport === 'native';
   const complete = claudeNative && nativeLogin.session?.flow?.status === 'complete'
     && nativeLogin.session.flow.workflowId === workflowId
@@ -150,7 +151,7 @@ export function AuthReloginNotice({ provider, body, workflowId, messageId, authR
         >
           {complete ? 'Native sign-in completed for this recovery. Review the original workflow before continuing; earlier actions may already have run.' : body}
         </span>
-        <button
+        {!authRecovery?.accountUnavailable && <button
           onClick={complete ? () => { if (workflowId && useAppStore.getState().jobs[workflowId]) useAppStore.getState().setActiveJob(workflowId); } : startLogin}
           disabled={state === 'pending' || nativeLogin.session?.busy || (complete && !job)}
           className="display-font glow-border"
@@ -168,7 +169,7 @@ export function AuthReloginNotice({ provider, body, workflowId, messageId, authR
           }}
         >
           {complete ? 'REVIEW ORIGINAL WORKFLOW' : state === 'pending' ? 'STARTING...' : state === 'sent' ? `RE-LOGIN ${label}` : `RE-LOGIN ${label}`}
-        </button>
+        </button>}
       </div>
       {hint && (
         <div

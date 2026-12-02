@@ -16,8 +16,9 @@
 // step is one more bounded leg the operator explicitly asks for. Never wired
 // into the primary turn loop. Clears the four-question test.
 
-import { WorkerManager } from '../workers/WorkerManager.js';
-import type { WorkerResult } from '../workers/WorkerManager.js';
+import { randomUUID } from 'node:crypto';
+import type { WorkerManager, WorkerManagerEvent, WorkerResult } from '../workers/WorkerManager.js';
+import { disposeClaudeNativeWorker } from '../providers/claude-native/index.js';
 import type {
   ServerMessage,
   CompareLegConfig,
@@ -84,6 +85,52 @@ export function buildReplyDraftTask(question: string, context: string, fileAcces
   return lines.join('\n');
 }
 
+// A resolved Claude account is a Native leg. Use the existing tool-free
+// Chat surface and a fresh session, including when the leg synthesizes.
+export async function spawnCompareLeg(
+  ctx: Pick<CompareContext, 'workflowId' | 'cwd' | 'manager'>,
+  leg: CompareLegConfig,
+  request: { id: string; task: string; fileAccess?: boolean; codexHome?: string },
+  onEvent: (event: WorkerManagerEvent) => void,
+): Promise<WorkerResult> {
+  const sessionScopeId = leg.provider === 'claude' && leg.providerAccountRef ? randomUUID() : undefined;
+  try {
+    return await ctx.manager.spawn(
+      {
+        id: request.id,
+        task: request.task,
+        model: leg.model,
+        effort: leg.effort,
+        provider: leg.provider,
+        tools: request.fileAccess ? readOnlyFileTools(leg.provider) : NO_TOOLS,
+      },
+      onEvent,
+      {
+        cwd: ctx.cwd,
+        workflowId: ctx.workflowId,
+        // Read-only, no-tools. Claude gates via the empty `tools` allowlist;
+        // Codex gates via `-s read-only`; Ollama gates via the empty allowlist
+        // (its SAFE mode also refuses tools). skipPermissions=true for Ollama so
+        // SAFE mode doesn't emit denial strings for a prompt that needs none.
+        skipPermissions: leg.provider === 'ollama',
+        sandbox: 'read-only',
+        // docs/PROVIDERS.md - compared answers are read carefully by the
+        // operator; never plain/terse. Forced regardless of source-tab style.
+        outputStyle: 'normal',
+        ...(leg.provider === 'codex' && request.codexHome
+          ? { providerAccountRef: leg.providerAccountRef, codexHome: request.codexHome }
+          : {}),
+        ...(sessionScopeId ? {
+          sessionScopeId, claudeTransport: 'native', providerAccountRef: leg.providerAccountRef,
+          interactionMode: 'chat', chatWebAccess: false, incognito: true,
+        } : {}),
+      },
+    );
+  } finally {
+    if (sessionScopeId) disposeClaudeNativeWorker(sessionScopeId);
+  }
+}
+
 // Per-compare synthesizer framing builder lives in the WS handler (it needs the
 // collected answers); runCompare itself just spawns whatever task it's handed.
 
@@ -130,50 +177,30 @@ export function runCompare(
     let collected = '';
     const legStartedAt = Date.now();
 
-    const spawnP: Promise<WorkerResult> = ctx.manager.spawn(
-      {
-        id: legId,
-        task: args.task ?? args.prompt,
-        model: leg.model,
-        effort: leg.effort,
-        provider: leg.provider,
-        tools: args.fileAccess ? readOnlyFileTools(leg.provider) : NO_TOOLS,
-      },
-      (ev) => {
-        if (ev.type === 'worker_text') {
-          collected += ev.text;
-          ctx.broadcast({
-            type: 'compare_leg_delta',
-            workflowId: ctx.workflowId,
-            compareId,
-            legIndex,
-            text: ev.text,
-          });
-        } else if (ev.type === 'worker_system_notice') {
-          ctx.broadcast({
-            type: 'system_notice',
-            workflowId: ctx.workflowId,
-            content: ev.notice,
-          });
-        }
-      },
-      {
-        cwd: ctx.cwd,
-        workflowId: ctx.workflowId,
-        // Read-only, no-tools. Claude gates via the empty `tools` allowlist;
-        // Codex gates via `-s read-only`; Ollama gates via the empty allowlist
-        // (its SAFE mode also refuses tools). skipPermissions=true for Ollama so
-        // SAFE mode doesn't emit denial strings for a prompt that needs none.
-        skipPermissions: leg.provider === 'ollama',
-        sandbox: 'read-only',
-        // docs/PROVIDERS.md - compared answers are read carefully by the
-        // operator; never plain/terse. Forced regardless of source-tab style.
-        outputStyle: 'normal',
-        ...(leg.provider === 'codex' && args.codexHomes?.[legIndex]
-          ? { providerAccountRef: leg.providerAccountRef, codexHome: args.codexHomes[legIndex] }
-          : {}),
-      },
-    );
+    const spawnP = spawnCompareLeg(ctx, leg, {
+      id: legId,
+      task: args.task ?? args.prompt,
+      fileAccess: args.fileAccess,
+      codexHome: args.codexHomes?.[legIndex],
+    }, (ev) => {
+      if (ev.type === 'worker_text') {
+        collected += ev.text;
+        ctx.broadcast({
+          type: 'compare_leg_delta',
+          workflowId: ctx.workflowId,
+          compareId,
+          legIndex,
+          text: ev.text,
+        });
+      } else if (ev.type === 'worker_system_notice') {
+        ctx.broadcast({
+          type: 'system_notice',
+          workflowId: ctx.workflowId,
+          content: ev.notice,
+          authRecovery: ev.authRecovery,
+        });
+      }
+    });
 
     return spawnP.then((r) => {
       const completedAt = Date.now();

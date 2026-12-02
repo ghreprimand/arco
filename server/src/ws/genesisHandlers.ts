@@ -39,6 +39,7 @@ import { initWorkflowStore, flushWorkflowBuffer, forgetWorkflowBuffer } from '..
 import { rememberCwd } from '../crashRecovery.js';
 import { createPlan, recordAttachment } from '../planStore.js';
 import { resolveProviderAccount } from '../providerAccounts.js';
+import { effectiveClaudeTransport } from '../claudeTransport.js';
 import { readSettings } from '../settings.js';
 import { assessGenesisReadiness } from '../genesis/stages.js';
 import { nextFieldPrompt } from '../genesis/prompts.js';
@@ -409,10 +410,7 @@ export async function handleGenesisAssistRequest(ws: WebSocket, msg: GenesisAssi
     ? await resolveProviderAccount('codex', wf.config.providerAccountRef, cwd).catch(() => null)
     : null;
   const cascade = await readSettings(cwd).catch(() => null);
-  const claudeTransport: 'cli' | 'native' =
-    wf.config.claudeTransport === 'native' || wf.config.claudeTransport === 'cli'
-      ? wf.config.claudeTransport
-      : cascade?.claude?.transport === 'native' ? 'native' : 'cli';
+  const claudeTransport = effectiveClaudeTransport(wf.config, cascade);
   const codexTransport: 'exec' | 'appserver' =
     wf.config.codexTransport === 'appserver' || wf.config.codexTransport === 'exec'
       ? wf.config.codexTransport
@@ -443,6 +441,9 @@ export async function handleGenesisAssistRequest(ws: WebSocket, msg: GenesisAssi
       skipPermissions: wf.primary.provider === 'ollama',
       outputStyle: 'normal',
       ...(wf.primary.provider === 'claude' ? { claudeTransport } : {}),
+      ...(wf.primary.provider === 'claude' && claudeTransport === 'native'
+        ? { providerAccountRef: wf.config.providerAccountRef }
+        : {}),
       ...(wf.primary.provider === 'codex' ? { codexTransport, codexContextPolicy: wf.config.codexContextPolicy } : {}),
       ...(wf.primary.provider === 'codex' && account
         ? { providerAccountRef: account.profile.id, codexHome: account.codexHome }

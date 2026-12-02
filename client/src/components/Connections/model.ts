@@ -74,7 +74,7 @@ export function credentialSource(p: ConnectionDefinition, status: AuthStatus | u
   if (p.id === 'github' && status?.error) return status.error;
   if (p.id === 'claude' && status?.native) {
     const view = claudeAuthPresentation(status, 'native');
-    return `Native: ${view.nativeText}. CLI: ${view.cliText}. Native uses one credential store per Arco home, independently of CLI sign-in.`;
+    return `Native: ${view.nativeText}. CLI: ${view.cliText}. Default and each additional Native account have separate sign-ins. Claude CLI has its own sign-in.`;
   }
   if (status?.accountStatuses?.length) return 'Configured account profiles; individual status is listed below.';
   if (p.kind === 'local') return 'Service availability; no account identity is reported.';

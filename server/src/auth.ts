@@ -1,3 +1,4 @@
+import { readSettings } from './settings.js';
 import { antigravityStatus } from './providers/antigravity/status.js';
 import { authLoginInstructions } from './authLoginInstructions.js';
 import { execFile } from 'child_process';
@@ -30,6 +31,7 @@ const CURSOR_KEYRING_UNREACHABLE = 'Cursor keeps its sign-in in the desktop keyr
 export interface AuthStatus {
   loggedIn: boolean;
   native?: ClaudeNativeAuthStatus;
+  nativeAccounts?: Record<string, ClaudeNativeAuthStatus>;
   cli?: ClaudeCliAuthStatus;
   probeFailed?: boolean;
   githubState?: 'missing' | 'signed-out' | 'probe-failed';
@@ -126,10 +128,15 @@ async function probeClaudeAuthStatus(): Promise<AuthStatus | null> {
 }
 
 export async function getClaudeAuthStatus(): Promise<AuthStatus> {
-  const [status, native] = await Promise.all([
+  const [status, native, settings] = await Promise.all([
     probeClaudeAuthStatus().then(async result => result ?? await probeClaudeAuthStatus()),
     getClaudeNativeAuthStatus(),
+    readSettings(),
   ]);
+  const legacyIds = new Set(settings.providerAccounts?.claude?.map(profile => profile.id));
+  const nativeAccounts = Object.fromEntries(await Promise.all((settings.providerAccounts?.claudeNative ?? [])
+    .filter(profile => !legacyIds.has(profile.id))
+    .map(async profile => [profile.id, await getClaudeNativeAuthStatus(profile.id)] as const)));
   const binding = await getCliUsageBinding();
   const cli: ClaudeCliAuthStatus = status
     ? { ...status, binding, checkedAt: Date.now() }
@@ -137,10 +144,10 @@ export async function getClaudeAuthStatus(): Promise<AuthStatus> {
   cli.binding = binding;
   cli.bindingCheckedAt = Date.now();
   if (status) lastClaudeStatus = cli;
-  const nativeAvailable = native.credentialsPresent && native.state !== 'needs-attention';
+  const nativeAvailable = [native, ...Object.values(nativeAccounts)].some(account => account.credentialsPresent && account.state !== 'needs-attention');
   const probeFailed = (cli.probeFailed && !nativeAvailable) || (native.probeFailed && !cli.loggedIn);
   return {
-    native, cli,
+    native, cli, ...(Object.keys(nativeAccounts).length ? { nativeAccounts } : {}),
     email: cli.email, subscriptionType: cli.subscriptionType, orgName: cli.orgName, apiProvider: cli.apiProvider,
     loggedIn: cli.loggedIn || nativeAvailable,
     probeFailed: probeFailed || undefined,

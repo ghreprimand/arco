@@ -1465,14 +1465,14 @@ export async function handleClusterMemberAdd(ws: WebSocket, clusterId: string, w
 // reject. Deeper validation surfaces at spawn time (e.g. an unknown
 // claude-foo string fails when the worker tries to start). Mirrors the
 // "leave to spawn path" pattern noted in `update_primary_config`.
-export async function isKnownCatalogModel(provider: ClusterMemberProvider, modelId: string): Promise<boolean> {
+export async function isKnownCatalogModel(provider: ClusterMemberProvider, modelId: string, nativeAccount?: string): Promise<boolean> {
   if (typeof modelId !== 'string' || modelId.trim().length === 0) return false;
   if (deps?.catalogModelKnown) return deps.catalogModelKnown(provider, modelId);
   try {
     if (provider === 'claude') {
-      const snap = await getClaudeNativeCatalog(false);
+      const snap = await getClaudeNativeCatalog(false, nativeAccount);
       if (snap.models.length > 0) {
-        const resolvedModel = resolveClaudeAliasFromCatalog(modelId);
+        const resolvedModel = resolveClaudeAliasFromCatalog(modelId, nativeAccount);
         return snap.models.some((m) => m.id === modelId || m.id === resolvedModel);
       }
     } else if (provider === 'codex') {
@@ -1550,11 +1550,11 @@ async function freshMemberCheck(template: WorkflowConfig, cwd: string, spec: imp
   const providerResolution = resolveClusterOverrideProvider(inherited, spec.provider, spec.model);
   if (providerResolution.error) return { error: providerResolution.error };
   const choice = { inherited, provider: providerResolution.provider, requested: spec.provider !== undefined };
-  const problem = await templateModelRefusal(choice, spec.model, isKnownCatalogModel)
-    ?? await memberAccountRefusal(choice.provider, spec.providerAccountRef, cwd, isKnownCodexAccount)
+  const problem = await memberAccountRefusal(choice.provider, spec.providerAccountRef, cwd, isKnownCodexAccount, spec.claudeTransport)
+    ?? await templateModelRefusal(choice, spec.model, (p, model) => isKnownCatalogModel(p, model, spec.providerAccountRef))
     ?? memberTuningRefusal(spec);
   if (problem) return { error: problem };
-  if (spec.effort !== undefined && !allowedWorkflowEfforts(choice.provider, spec.model ?? template.primaryModel).some((level) => level === spec.effort)) return { error: 'invalid_effort' };
+  if (spec.effort !== undefined && !allowedWorkflowEfforts(choice.provider, spec.model ?? template.primaryModel, spec.providerAccountRef).some((level) => level === spec.effort)) return { error: 'invalid_effort' };
   if (accessMode === 'isolated' && !isolatableProvider(choice.provider)) return { error: 'isolated_provider_unavailable' };
   if (spec.webAccess !== undefined && (typeof spec.webAccess !== 'boolean' || accessMode !== 'isolated')) return { error: 'invalid_web_access' };
   if (spec.claudeTransport !== undefined && !['native', 'cli'].includes(spec.claudeTransport)) return { error: 'invalid_claude_transport' };
@@ -1797,13 +1797,13 @@ async function createClusterFromScratch(
     }
     // A resumed Research Director keeps its saved settings, as any reopened tab does.
     const resumed = i === 0 && !!research?.reopen?.resumeDirectorId;
-    const modelProblem = resumed ? undefined : await memberModelRefusal(m.provider, m.model, isKnownCatalogModel)
-      ?? await memberAccountRefusal(m.provider, m.providerAccountRef, msg.cwd, isKnownCodexAccount);
+    const modelProblem = resumed ? undefined : await memberAccountRefusal(m.provider, m.providerAccountRef, msg.cwd, isKnownCodexAccount, m.researchClaudeTransport ?? m.claudeTransport)
+      ?? await memberModelRefusal(m.provider, m.model, (p, model) => isKnownCatalogModel(p, model, m.providerAccountRef));
     if (modelProblem) {
       send(ws, { type: 'error', message: `cluster_create_from_scratch rejected: member[${i}] ${modelProblem}` });
       return;
     }
-    if (!resumed && m.effort !== undefined && !allowedWorkflowEfforts(m.provider, m.model).some((level) => level === m.effort)) {
+    if (!resumed && m.effort !== undefined && !allowedWorkflowEfforts(m.provider, m.model, m.providerAccountRef).some((level) => level === m.effort)) {
       send(ws, { type: 'error', message: `cluster_create_from_scratch rejected: member[${i}] invalid_effort` }); return;
     }
     if (m.tier !== undefined && !clusterStore.isMemberTier(m.tier)) {
@@ -2107,10 +2107,10 @@ export async function handleResearchResearcherAdd(
   const rowProblem = researchCreate.researcherSpecRefusal(row);
   if (rowProblem) return refuse(rowProblem);
   if (!isClusterMemberProvider(row.provider)) return refuse(`unknown_provider:${String(row.provider)}`);
-  const modelProblem = await memberModelRefusal(row.provider, row.model, isKnownCatalogModel)
-    ?? await memberAccountRefusal(row.provider, row.providerAccountRef, state.membersCwd, isKnownCodexAccount);
+  const modelProblem = await memberAccountRefusal(row.provider, row.providerAccountRef, state.membersCwd, isKnownCodexAccount, row.researchClaudeTransport)
+    ?? await memberModelRefusal(row.provider, row.model, (p, model) => isKnownCatalogModel(p, model, row.providerAccountRef));
   if (modelProblem) return refuse(modelProblem);
-  if (row.effort !== undefined && !allowedWorkflowEfforts(row.provider, row.model).some((level) => level === row.effort)) return refuse('invalid_effort');
+  if (row.effort !== undefined && !allowedWorkflowEfforts(row.provider, row.model, row.providerAccountRef).some((level) => level === row.effort)) return refuse('invalid_effort');
   const disabled = await disabledClusterProvider([row.provider]);
   if (disabled) return refuse(disabled);
   const capacity = await localCapacityRefusal([...cluster.members.map(memberProvider), row.provider], [row.provider]);
@@ -2236,12 +2236,12 @@ export async function handleClusterMemberReplace(
     if (reason) { send(ws, { type: 'error', message: `cluster_member_replace rejected: ${reason}` }); return; }
   }
   const choice = { inherited: inheritedClusterProvider, provider: providerResolution.provider, requested: msg.provider !== undefined };
-  const modelProblem = await templateModelRefusal(choice, msg.model, isKnownCatalogModel)
-    ?? await memberAccountRefusal(choice.provider, msg.providerAccountRef, cluster.cwd, isKnownCodexAccount)
+  const modelProblem = await memberAccountRefusal(choice.provider, msg.providerAccountRef, cluster.cwd, isKnownCodexAccount, msg.claudeTransport)
+    ?? await templateModelRefusal(choice, msg.model, (p, model) => isKnownCatalogModel(p, model, msg.providerAccountRef ?? (choice.inherited === p ? source.config.providerAccountRef : undefined)))
     ?? memberTuningRefusal(msg)
     ?? replaceIdentityRefusal(cluster, msg);
   if (modelProblem) { send(ws, { type: 'error', message: `cluster_member_replace rejected: ${modelProblem}` }); return; }
-  if (msg.effort !== undefined && !allowedWorkflowEfforts(choice.provider, msg.model ?? source.config.primaryModel).some((level) => level === msg.effort)) {
+  if (msg.effort !== undefined && !allowedWorkflowEfforts(choice.provider, msg.model ?? source.config.primaryModel, msg.providerAccountRef ?? source.config.providerAccountRef).some((level) => level === msg.effort)) {
     send(ws, { type: 'error', message: 'cluster_member_replace rejected: invalid_effort' }); return;
   }
   if (providerResolution.provider !== inheritedProvider) {

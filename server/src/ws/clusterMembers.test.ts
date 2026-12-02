@@ -1,10 +1,18 @@
 import { transformSync } from 'esbuild';
 import ts from 'typescript';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import type { WorkflowConfig } from '@arco/shared';
-import { memberAccountRefusal, memberConfigFromSpec, memberConfigFromTemplate, memberModelRefusal, memberTuningRefusal, templateModelRefusal, type ProviderChoice } from './clusterMembers.js';
+import type { ProviderChoice } from './clusterMembers.js';
+import { installIsolatedTestHome } from '../testSupport/isolatedHome.js';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const home = mkdtempSync(join(tmpdir(), 'arco-member-settings-'));
+installIsolatedTestHome(home);
+const { memberAccountRefusal, memberConfigFromSpec, memberConfigFromTemplate, memberModelRefusal, memberTuningRefusal, templateModelRefusal } = await import('./clusterMembers.js');
+after(() => rmSync(home, { recursive: true, force: true }));
 
 // The member settings functions, with a stand-in Codex account lookup.
 
@@ -110,14 +118,14 @@ test('one model check for every path: missing, other provider, unknown', async (
   assert.equal(await templateModelRefusal(toCodex, 'nope', known), 'unknown_model:nope');
 });
 
-test('a picked Codex account must exist; other providers ignore it', async () => {
+test('picked Codex and Claude Native accounts must exist', async () => {
   const exists = async (ref: string) => ref === 'acct-1';
   assert.equal(await memberAccountRefusal('codex', undefined, '/p', exists), null);
   assert.equal(await memberAccountRefusal('codex', 'acct-1', '/p', exists), null);
   assert.equal(await memberAccountRefusal('codex', '@terminal', '/p', exists), null);
   assert.equal(await memberAccountRefusal('codex', 'gone', '/p', exists), 'unknown_account:gone');
   assert.equal(await memberAccountRefusal('codex', '', '/p', exists), 'unknown_account:');
-  assert.equal(await memberAccountRefusal('claude', 'gone', '/p', exists), null);
+  assert.equal(await memberAccountRefusal('claude', 'gone', '/p', exists), 'unknown_native_account');
 });
 
 test('member tuning shape check', () => {
@@ -165,4 +173,20 @@ test('B136 Native Task child does not reuse its parent run budget',()=>{
     assert.equal(child.goalRun,undefined,'a child never receives the parent run budget');
     assert.deepEqual(parent,before,'creating a child preserves the parent budget');
   }
+});
+
+test('Native member creation and replacement keep the exact selected profile', async () => {
+  const { saveClaudeNativeProfile } = await import('../settings.js');
+  const saved = await saveClaudeNativeProfile('Member account');
+  const id = saved.providerAccounts!.claudeNative![0].id;
+  const scratch = await memberConfigFromSpec({ provider: 'claude', model: 'sonnet', providerAccountRef: id }, 1, '/p', accounts);
+  assert.equal(scratch.providerAccountRef, id);
+  assert.equal(scratch.claudeTransport, 'native');
+  const replacement = await memberConfigFromTemplate({ template: scratch, cwd: '/p', kind: 'replacement', choice: claude, isolated: false, resolveCodexAccount: accounts });
+  assert.equal(replacement.providerAccountRef, id);
+  const fresh = await memberConfigFromTemplate({ template: TEMPLATE, cwd: '/p', kind: 'fresh', choice: claude, isolated: false, accountRef: id, resolveCodexAccount: accounts });
+  assert.equal(fresh.providerAccountRef, id);
+  assert.equal(fresh.claudeTransport, 'native');
+  assert.equal(fresh.ultracode, false);
+  assert.equal(await memberAccountRefusal('claude', id, '/p', async () => false, 'cli'), 'native_account_requires_native_transport');
 });

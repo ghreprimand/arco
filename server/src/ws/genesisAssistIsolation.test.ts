@@ -35,3 +35,48 @@ for(const provider of ['claude','codex'] as const)test(`${provider} Genesis assi
  assert.equal(messages.some(m=>m.type==='primary_complete'||m.type==='primary_text'),false);
  }finally{t.mock.restoreAll();disposeProviderResources(id);if(scope)disposeProviderResources(scope);workflows.delete(id);workflowCwds.delete(id);await settleProjectWrites();}
 });
+
+
+test('Genesis assist on a signed-out Native profile refuses before spending Default allowance', { timeout: 5_000 }, async (t) => {
+  const { WorkerManager } = await import('../workers/WorkerManager.js');
+  const { saveClaudeNativeProfile } = await import('../settings.js');
+  const { saveTokens } = await import('../providers/claude-native/auth.js');
+  const settings = await saveClaudeNativeProfile('Second');
+  const second = settings.providerAccounts!.claudeNative![0].id;
+  await saveTokens({ accessToken: 'fixture-default', refreshToken: 'fixture-refresh',
+    expiresAt: Date.now() + 3_600_000, obtainedAt: 1, tokenType: 'Bearer', scope: 'fixture' });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Genesis assist called the provider');
+  });
+  const id = randomUUID();
+  const cwd = join(root, id);
+  mkdirSync(cwd, { recursive: true });
+  const messages: Array<{ type: string; error?: string; authRecovery?: { accountRef?: string } }> = [];
+  let complete!: () => void;
+  const proposed = new Promise<void>(resolve => { complete = resolve; });
+  const ws = { readyState: 1, bufferedAmount: 0, send(raw: string) {
+    const message = JSON.parse(raw);
+    messages.push(message);
+    if (message.type === 'genesis_assist_proposed') complete();
+  } } as any;
+  const manager = new WorkerManager();
+  workflows.set(id, { config: { workingDirectory: cwd, claudeTransport: 'native', providerAccountRef: second },
+    primary: { provider: 'claude', model: 'haiku', effort: 'low' }, busy: false, manager, observers: new Set([ws]),
+    queue: { steering: [], followUp: [] } } as any);
+  workflowCwds.set(id, cwd);
+  await initWorkflowStore(cwd, id);
+  try {
+    await handleGenesisAssistRequest(ws, { type: 'genesis_assist_request', workflowId: id, requestId: 'fixture-named',
+      field: 'theCase', intent: 'improve', seed: { title: 'Fixture', spark: 'Fixture spark', concept: 'Fixture concept',
+        theCase: 'Fixture case', buildDirection: 'Fixture direction', stack: '', scope: '' } });
+    await proposed;
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal(messages.find(message => message.type === 'system_notice')?.authRecovery?.accountRef, second);
+    assert.equal(messages.find(message => message.type === 'genesis_assist_proposed')?.error, 'claude auth required');
+  } finally {
+    manager.killAll();
+    workflows.delete(id);
+    workflowCwds.delete(id);
+    await settleProjectWrites();
+  }
+});

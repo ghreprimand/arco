@@ -170,3 +170,25 @@ test('lockfile artifacts do not leak into the auth dir', () => {
   assert.ok(entries.length > 0);
   assert.throws(() => readFileSync(join(sandbox, 'test-state', 'auth.json.lock')));
 });
+
+test('refreshing a named profile uses only that profile and cannot revive it after logout', async () => {
+  const { saveTokens, loadTokens } = await import('./auth.js');
+  const { logout } = await import('./oauth.js');
+  const profile = 'native-123456789012345678901234';
+  const primary = makeSeed();
+  const named = { ...primary, accessToken: 'fixture-profile-access', refreshToken: 'fixture-profile-refresh', expiresAt: 1 };
+  await saveTokens(primary);
+  await saveTokens(named, profile);
+  const fetchMock = mockFetch(() => ({ status: 200, body: { access_token: 'fixture-profile-rotated', expires_in: 3600 } }));
+  try {
+    const [first, second] = await Promise.all([refreshTokens(named, profile), refreshTokens(named, profile)]);
+    assert.equal(first.accessToken, 'fixture-profile-rotated');
+    assert.deepEqual(first, second);
+    assert.equal(fetchMock.calls.length, 1);
+    assert.equal((await loadTokens())?.accessToken, primary.accessToken);
+    await logout(profile);
+    await assert.rejects(refreshTokens(named, profile), { code: 'NO_AUTH' });
+    assert.equal(fetchMock.calls.length, 1);
+    assert.equal(await loadTokens(profile), null);
+  } finally { fetchMock.restore(); }
+});

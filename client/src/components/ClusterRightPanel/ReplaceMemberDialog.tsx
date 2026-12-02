@@ -1,3 +1,6 @@
+import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
+import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
+import { selectedClaudeTransport } from '../../utils/claudeAuth';
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
@@ -114,7 +117,13 @@ export function ReplaceMemberDialog({
   const [scratchOpen, setScratchOpen] = useState(false);
   const codexAccounts = settings?.providerAccounts?.codex ?? [];
   const codexCatalog = useCodexCatalogFor(account);
-  const catalogs = useModelCatalogs({ codex: codexCatalog });
+  const native = provider === 'claude' && selectedClaudeTransport(
+    accessMode === 'isolated' ? isolatedClaudeTransport : originalProvider === 'claude' ? job?.config.claudeTransport : undefined,
+    settings?.claude?.transport,
+    accessMode !== 'isolated' && originalProvider === 'claude' && job?.config.ultracode === true,
+  ) === 'native';
+  const claude = useClaudeNativeCatalogFor(native ? account : undefined);
+  const catalogs = useModelCatalogs({ codex: codexCatalog, claude });
   const { claude: claudeCatalog, cursor: cursorCatalog } = catalogs;
 
   const modelOptions = useMemo(
@@ -138,7 +147,7 @@ export function ReplaceMemberDialog({
     if (next === originalProvider) {
       setModel(originalModel);
       setEffort(capDefaultEffort(originalEffort as EffortLevel));
-      setAccount(next === 'codex' ? originalAccount : undefined);
+      setAccount(next === 'codex' || next === 'claude' ? originalAccount : undefined);
       return;
     }
     const first = next === 'claude'
@@ -179,7 +188,7 @@ export function ReplaceMemberDialog({
       ...(provider !== originalProvider ? { provider } : {}),
       ...(model !== originalModel ? { model } : {}),
       ...(effort !== originalEffort ? { effort } : {}),
-      ...(provider === 'codex' && account !== originalAccount ? { providerAccountRef: account } : {}),
+      ...((provider === 'codex' || native) && account !== originalAccount ? { providerAccountRef: account } : {}),
       accessMode,
       ...(accessMode === 'isolated' && provider === 'claude' ? { claudeTransport: isolatedClaudeTransport } : {}),
       ...(name.trim() && name.trim() !== originalName ? { name: name.trim() } : {}),
@@ -258,6 +267,8 @@ export function ReplaceMemberDialog({
           </select>
         </label>
       )}
+      {native && <ClaudeNativeAccountPicker value={account}
+        onChange={next => { setAccount(next); setModel('sonnet'); }} />}
       {provider === 'codex' && codexAccounts.length > 0 && (
         <label
           className="display-font"

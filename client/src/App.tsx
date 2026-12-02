@@ -836,7 +836,7 @@ ${scopeBody}
               onUpdatePrimary={(update) => {
                 // Same optimistic-then-persist shape the workbench CONFIG tab
                 // uses; the chat header is just a smaller surface onto it.
-                updateJobPrimary(activeJob.id, update);
+                if ((activeJob.config.primaryProvider ?? 'claude') !== 'claude' || !('providerAccountRef' in update)) updateJobPrimary(activeJob.id, update);
                 updatePrimaryConfig(activeJob.id, update);
               }}
             />
@@ -912,7 +912,7 @@ ${scopeBody}
               }}
               onUpdatePrimary={(update) => {
                 // Optimistic local update, then WS notifies server to persist.
-                updateJobPrimary(activeJob.id, update);
+                if ((activeJob.config.primaryProvider ?? 'claude') !== 'claude' || !('providerAccountRef' in update)) updateJobPrimary(activeJob.id, update);
                 updatePrimaryConfig(activeJob.id, update);
               }}
               onLoadEarlier={() => loadEarlierMessages(activeJob.id)}

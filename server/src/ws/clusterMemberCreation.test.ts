@@ -283,7 +283,7 @@ test('scratch creation accepts a Claude family alias backed by the current catal
   const { saveTokens, clearTokens } = await import('../providers/claude-native/auth.js');
   const { workflows } = await import('../server/state.js');
   await saveTokens({ accessToken: 'fixture-catalog', refreshToken: 'fixture-refresh', expiresAt: Date.now() + 3_600_000, obtainedAt: 1, tokenType: 'Bearer', scope: 'fixture' });
-  t.after(clearTokens);
+  t.after(() => clearTokens());
   t.mock.method(globalThis, 'fetch', async (input: URL | string | Request) => {
     assert.equal(String(input), 'https://api.anthropic.com/v1/models?limit=1000');
     return Response.json({ data: [

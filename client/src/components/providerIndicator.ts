@@ -1,5 +1,5 @@
 import type { ArcoSettings, AuthStatus, AuthStatusByProvider, Capabilities, ProviderName } from '@arco/shared';
-import { claudeAuthPresentation } from '../utils/claudeAuth';
+import { claudeAuthPresentation, nativeAccountStatus } from '../utils/claudeAuth';
 
 // One rule for which providers the top bar and the Versions list show: an
 // enabled provider stays, a disabled one disappears. `null` settings (still
@@ -42,6 +42,7 @@ export interface IndicatorInput {
   claudeTransport: 'native' | 'cli';
   // The active tab's Codex profile, when it uses one.
   codexAccount?: string;
+  claudeAccount?: string;
   now?: number;
 }
 
@@ -58,9 +59,12 @@ export function providerIndicator(provider: 'claude' | 'codex' | 'cursor' | 'ant
   if (runtime === 'broken') return { ...base, state: 'runtime', attention: true, text: 'CLI installed but does not run. Open Connections to repair it.' };
   if (!input.auth) return { ...base, state: 'checking', attention: false, text: 'Checking status' };
   if (provider === 'claude') {
-    const view = claudeAuthPresentation(input.auth.claude, input.claudeTransport, input.now);
+    const status = input.auth.claude;
+    const native = nativeAccountStatus(status, input.claudeAccount);
+    if (input.claudeAccount && !native && status?.native) return { ...base, state: 'sign-in', attention: true, text: 'Saved Native account unavailable. Choose an account in CONFIG.' };
+    const view = claudeAuthPresentation(input.claudeAccount && status ? { ...status, native } : status, input.claudeTransport, input.now);
     if (view.attention === 'native') {
-      const rejected = input.auth.claude?.native?.state === 'needs-attention';
+      const rejected = native?.state === 'needs-attention';
       return { ...base, state: rejected ? 'rejected' : 'sign-in', attention: true, text: `Native ${rejected ? 'sign-in needs attention' : 'sign-in needed'}. Open Connections to sign in.` };
     }
     if (view.attention === 'cli') return { ...base, state: 'sign-in', attention: true, text: 'CLI signed out. Open Connections to sign in.' };

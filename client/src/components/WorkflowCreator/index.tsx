@@ -1,9 +1,12 @@
+import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
+import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
+import { selectedClaudeTransport } from '../../utils/claudeAuth';
 import { submitClusterCreation } from '../../utils/clusterCreation';
 import { ResearchStartForm, isResearchPanel } from './ResearchStartForm';
 import { readSavedSettings } from '../../utils/settingsRequests';
 import { TerminalSessions } from '../TerminalSessions';
 import { MessageGuardControl } from '../ClusterRightPanel/MessageGuardControl';
-import { TERMINAL_CODEX_ACCOUNT, DEFAULT_OUTPUT_STYLE, OUTPUT_STYLES, resolveOutputStyle, CLUSTER_EFFICIENCY_CREATE_DEFAULT, CLUSTER_MESSAGE_GUARD_CREATE_DEFAULT, newFolderNameError, type ClusterMessageGuard, type ClusterTaskBoardMode, type ClusterProgressMode } from '@arco/shared';
+import { TERMINAL_CODEX_ACCOUNT, DEFAULT_CLAUDE_NATIVE_ACCOUNT, isClaudeNativeProfileId, DEFAULT_OUTPUT_STYLE, OUTPUT_STYLES, resolveOutputStyle, CLUSTER_EFFICIENCY_CREATE_DEFAULT, CLUSTER_MESSAGE_GUARD_CREATE_DEFAULT, newFolderNameError, type ClusterMessageGuard, type ClusterTaskBoardMode, type ClusterProgressMode } from '@arco/shared';
 import { useState, useEffect, useRef } from 'react';
 import { useAppStore } from '../../stores/appStore';
 import { useCodexCatalogFor } from '../../hooks/useCodexCatalog';
@@ -64,11 +67,11 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
   const isProviderEnabled = useAppStore((s) => s.isProviderEnabled);
   const settings = useAppStore((s) => s.settings);
   const setSettings = useAppStore((s) => s.setSettings);
-  const claudeNativeCatalog = useAppStore((s) => s.claudeNativeCatalog);
   // Hoisted above the Codex picker list (built at render-top) so that list is
   // scoped to the selected account profile's entitlements (HOME vs WORK).
   const wd = settings?.workflowDefaults;
   const [providerAccountRef, setProviderAccountRef] = useState<string | undefined>(wd?.providerAccountRef);
+  const claudeNativeCatalog = useClaudeNativeCatalogFor(isClaudeNativeProfileId(providerAccountRef) ? providerAccountRef : undefined);
   const [codexLoginCommand, setCodexLoginCommand] = useState<string | null>(null);
   const codexCatalog = useCodexCatalogFor(providerAccountRef);
   const cursorCatalog = useAppStore((s) => s.cursorCatalog);
@@ -203,10 +206,12 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
     });
   }, [primaryProvider, model, claudeNativeCatalog]);
 
-  const providerAccounts = settings?.providerAccounts?.[primaryProvider === 'codex' ? 'codex' : primaryProvider === 'claude' ? 'claude' : 'codex'] ?? [];
-  const visibleProviderAccounts = primaryProvider === 'codex' ? providerAccounts : [];
+  const claudeNative = primaryProvider === 'claude' && selectedClaudeTransport(undefined, settings?.claude?.transport, ultracode) === 'native';
+  const chosenAccount = primaryProvider === 'codex' || claudeNative ? providerAccountRef : undefined;
   const codexAccounts = settings?.providerAccounts?.codex ?? [];
+  const visibleProviderAccounts = primaryProvider === 'codex' ? codexAccounts : [];
   useEffect(() => {
+    if (primaryProvider === 'claude') return;
     if (primaryProvider !== 'codex') {
       setProviderAccountRef(undefined);
       return;
@@ -294,7 +299,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
         primaryProvider,
         primaryModel: model,
         primaryEffort: savedEffort,
-        ...(primaryProvider === 'codex' && providerAccountRef ? { providerAccountRef } : {}),
+        ...(chosenAccount ? { providerAccountRef: chosenAccount } : {}),
         skipPermissions,
         fastMode,
         efficiencyToolFilter,
@@ -583,7 +588,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       provider,
       model: m,
       effort: effortClamped,
-      providerAccountRef: provider === 'codex' ? providerAccountRef : undefined,
+      providerAccountRef: provider === primaryProvider ? chosenAccount : undefined,
       displayName: '',
       role: '',
       tier: '',
@@ -615,7 +620,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       provider: c.provider,
       model: c.model,
       effort: c.effort,
-      providerAccountRef: c.provider === 'codex' ? (providerAccountRef ?? codexAccounts[0]?.id) : undefined,
+      providerAccountRef: c.provider === 'codex' ? (primaryProvider === 'codex' ? providerAccountRef : codexAccounts[0]?.id) : c.provider === 'claude' && claudeNative ? chosenAccount : undefined,
       displayName: '',
       role: c.role,
       tier: c.tier ?? '',
@@ -653,6 +658,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
 
   // Switch the primary provider and reset model and effort to what it offers.
   function selectPrimaryProvider(p: ProviderName) {
+    if (p !== primaryProvider) setProviderAccountRef(undefined);
     setPrimaryProvider(p);
     // Newest catalog model, not the `opus` family alias: the alias
     // isn't in the picker's option list, so hard-coding it here
@@ -730,7 +736,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       provider: m.provider,
       model: m.model as ModelName,
       effort: capDefaultEffort((m.effort as EffortLevel | undefined) ?? 'medium', m.provider, m.model as ModelName, claudeNativeCatalog, codexCatalog),
-      providerAccountRef: m.provider === 'codex' ? m.providerAccountRef : undefined,
+      providerAccountRef: m.provider === 'codex' || m.provider === 'claude' ? m.providerAccountRef : undefined,
       ...memberAccessOptions(m),
       displayName: m.displayName ?? '',
       role: m.role ?? '',
@@ -778,7 +784,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       provider: m.provider,
       model: String(m.model),
       ...(m.effort ? { effort: m.effort } : {}),
-      ...(m.provider === 'codex' && m.providerAccountRef ? { providerAccountRef: m.providerAccountRef } : {}),
+      ...((m.provider === 'codex' || m.provider === 'claude') && m.providerAccountRef ? { providerAccountRef: m.providerAccountRef } : {}),
       ...memberAccessOptions(m),
       displayName: derived[i]!,
       ...(m.role.trim().length > 0 ? { role: m.role.trim() } : {}),
@@ -820,7 +826,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
     setModel(c.primaryModel);
     effortExplicitRef.current = false;
     setEffort(capDefaultEffort(c.primaryEffort, provider, c.primaryModel, claudeNativeCatalog, codexCatalog));
-    setProviderAccountRef(provider === 'codex' ? c.providerAccountRef : undefined);
+    setProviderAccountRef(provider === 'codex' || provider === 'claude' ? c.providerAccountRef : undefined);
     setSkipPermissions(c.skipPermissions);
     setFastMode(c.fastMode ?? false);
     setEfficiencyToolFilter(c.efficiencyToolFilter ?? 'off');
@@ -861,7 +867,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       primaryEffort: effort,
       skipPermissions,
       ...(workDir ? { workingDirectory: workDir } : {}),
-      ...(primaryProvider === 'codex' && providerAccountRef ? { providerAccountRef } : {}),
+      ...(chosenAccount ? { providerAccountRef: chosenAccount } : {}),
       ...(fastMode ? { fastMode: true } : {}),
       ...(efficiencyToolFilter !== 'off' ? { efficiencyToolFilter } : {}),
       ...(outputStyle !== DEFAULT_OUTPUT_STYLE ? { outputStyle } : {}),
@@ -922,7 +928,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
             provider: m.provider,
             model: String(m.model),
             ...(m.effort ? { effort: m.effort } : {}),
-            ...(m.provider === 'codex' && m.providerAccountRef ? { providerAccountRef: m.providerAccountRef } : {}),
+            ...((m.provider === 'codex' || m.provider === 'claude') && m.providerAccountRef ? { providerAccountRef: m.providerAccountRef } : {}),
             ...memberAccessOptions(m),
             displayName: derived[i]!,
             ...(m.role.trim().length > 0 ? { role: m.role.trim() } : {}),
@@ -950,7 +956,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
         workingDirectory: '',
         genesisSeed: { title: name.trim(), spark: spark.trim(), concept: '', theCase: '', buildDirection: '' },
         ...(fastMode && { fastMode: true }),
-        ...(providerAccountRef ? { providerAccountRef } : {}),
+        ...(chosenAccount ? { providerAccountRef: chosenAccount } : {}),
         ...(efficiencyToolFilter !== 'off' && { efficiencyToolFilter }),
         ...(outputStyle !== DEFAULT_OUTPUT_STYLE && { outputStyle }),
       });
@@ -970,7 +976,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
         skipPermissions: primaryProvider === 'antigravity-cli' ? skipPermissions : false,
         workingDirectory: '',
         ...(incognito ? { incognito: true } : {}),
-        ...(providerAccountRef ? { providerAccountRef } : {}),
+        ...(chosenAccount ? { providerAccountRef: chosenAccount } : {}),
         ...(outputStyle !== DEFAULT_OUTPUT_STYLE && { outputStyle }),
       });
       return;
@@ -1017,7 +1023,9 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       resumeSessionId: selectedSession && !selectedSession.arcoInternal ? selectedSession.sessionId : undefined,
       resumeWorkflowId: selectedSession?.arcoInternal ? selectedSession.arcoWorkflowId : undefined,
       ...(fastMode && { fastMode: true }),
-      ...(providerAccountRef ? { providerAccountRef } : {}),
+      ...(selectedSession && !selectedSession.arcoInternal && primaryProvider === 'claude'
+        ? { claudeTransport: 'cli' as const }
+        : chosenAccount ? { providerAccountRef: chosenAccount } : {}),
       // Efficiency/style knobs — only stamp on the new workflow when
       // non-default (so a default output style / `off` pick stays absent
       // from meta.json and the server's defaults apply). Stored regardless of
@@ -1566,6 +1574,12 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
               })}
             </select>
 
+            {claudeNative && (mode !== 'single' || conversationMode !== 'resume') && (
+              <div style={{ marginTop: 12 }}>
+                <ClaudeNativeAccountPicker value={providerAccountRef} labelStyle={labelStyle} style={inputStyle}
+                  onChange={ref => { setProviderAccountRef(ref); if (ref !== (providerAccountRef ?? DEFAULT_CLAUDE_NATIVE_ACCOUNT)) setModel('sonnet'); }} />
+              </div>
+            )}
             {visibleProviderAccounts.length > 0 && (
               <div style={{ marginTop: '12px' }}>
                 <label className="display-font" style={labelStyle}>ACCOUNT PROFILE</label>

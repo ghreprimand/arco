@@ -35,6 +35,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { WorkerConfig, ServerMessage, SteerItem } from '@arco/shared';
 import { supportsClaudeAdaptiveThinking, isClaudeModelAlias, enforcesPreservedThinking, supportsMidConversationSystemMessages, supportsMidConversationToolChanges } from '@arco/shared';
 import { loadTokens, nativeCredentialBinding } from './auth.js';
+import { ClaudeNativeAccountUnavailableError } from '../../providerAccounts.js';
 import type { AuthRecoveryContext } from '@arco/shared';
 import { ensureLiveTokens, forceRefreshTokens, markClaudeAuthProblem, ClaudeNativeNoAuthError } from './oauth.js';
 import { resolveTrustStatus } from '../../projectTrust.js';
@@ -45,7 +46,7 @@ import { checkPartialReadFullWrite } from './pretoolGuards.js';
 import { firstBlockingGuard, postToolSteps, runPostToolSteps } from './toolChecks.js';
 import { evaluateGate, gateOutcome, gateSignature, type GateProposal } from './gateReview.js';
 import { recordPendingGate, clearPendingGate, readGateStore, hasStandingApproval, addStandingApproval } from './gateStore.js';
-import { getCachedModelCapabilities, getCatalog, hasCatalogCache, resolveClaudeAliasFromCatalog } from './catalog.js';
+import { getCachedModelCapabilities, getCatalog, resolveClaudeAliasFromCatalog } from './catalog.js';
 import { filterToolResult } from './filterToolResult.js';
 import { planTurnSpill, toolEvictEnabled, turnToolTokenBudget, type EvictableResult } from './toolResultEviction.js';
 import { outputHash } from '../outputSignature.js';
@@ -387,6 +388,7 @@ export class ClaudeNativeWorker extends EventEmitter {
   // against on-disk tokens and rebuild the client transparently.
   private authRecovery: AuthRecoveryContext = { transport: 'native', binding: nativeCredentialBinding() };
   private clientTokenObtainedAt: number | null = null;
+  private clientBinding: AuthRecoveryContext['binding'];
   private messages: MessageParam[] = [];
   private heldSteerNotices = new WeakSet<object>();
   private hooks: HookConfig = { byEvent: {} };
@@ -844,6 +846,10 @@ export class ClaudeNativeWorker extends EventEmitter {
     // shouldn't change without a worker tear-down, but
     // appendSystemPrompt rotates per turn (skills manifest, transcript)
     // and effort/model can be live-edited.
+    if (this.config.providerAccountRef !== next.providerAccountRef) {
+      this.catalogWarmAttempted = false;
+      this.authFailureCount = 0;
+    }
     this.config = next;
     this.taskDisabled = this.taskDisabled || next.claudeNativeTaskDisabled === true;
   }
@@ -1545,20 +1551,22 @@ export class ClaudeNativeWorker extends EventEmitter {
     // worker built its client, ensureLiveTokens() returns the fresh set
     // and the obtainedAt mismatch below forces a client rebuild. Cheap:
     // ensureLiveTokens is a single disk read on the happy path.
-    const tokens = await ensureLiveTokens();
-    this.authRecovery = { transport: 'native', binding: nativeCredentialBinding(tokens) };
+    const accountRef = this.config.providerAccountRef;
+    const tokens = await ensureLiveTokens(accountRef);
+    const binding = nativeCredentialBinding(tokens, accountRef);
+    this.authRecovery = { transport: 'native', binding, ...(accountRef ? { accountRef } : {}) };
     // An alias tab can't be dispatched until the alias resolves to a concrete
     // id. Warm the catalog once per worker so the resolution is catalog-backed
     // (newest family member) rather than the static CLAUDE_ALIAS_FALLBACK.
     // Failure is non-fatal — the fallback still yields a real, dispatchable id.
-    if (!this.catalogWarmAttempted && isClaudeModelAlias(this.config.model) && !hasCatalogCache()) {
+    if ((!this.catalogWarmAttempted || this.clientBinding?.revision !== binding.revision) && isClaudeModelAlias(this.config.model)) {
       this.catalogWarmAttempted = true;
-      await getCatalog(false).catch((err) => {
+      await getCatalog(false, this.config.providerAccountRef).catch((err) => {
         console.warn(`[claude-native:${this.workflowId.slice(0, 8)}] catalog warm for alias '${this.config.model}' failed; using static fallback:`, err instanceof Error ? err.message : err);
       });
     }
     const baseURL = await nativeOAuthBaseUrl();
-    if (this.client && this.clientTokenObtainedAt === tokens.obtainedAt && this.client.baseURL === baseURL) return;
+    if (this.client && this.clientBinding?.storeId === binding.storeId && this.clientBinding.revision === binding.revision && this.client.baseURL === baseURL) return;
     const isRebuild = this.client !== null;
     if (isRebuild) {
       console.log(`[claude-native:${this.workflowId.slice(0, 8)}] credentials or endpoint changed - rebuilding Anthropic client`);
@@ -1576,6 +1584,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       maxRetries: 0,
     } as ConstructorParameters<typeof Anthropic>[0]);
     this.clientTokenObtainedAt = tokens.obtainedAt;
+    this.clientBinding = binding;
     // Token-rotation rebuilds reuse the existing hooks + replayed state
     // and skip the worker-init emit. Hooks come from CLAUDE.md files,
     // unrelated to auth; replay only ever runs once per worker; 'init'
@@ -1615,7 +1624,7 @@ export class ClaudeNativeWorker extends EventEmitter {
   // `not_found_error: model: opus`. Resolved per call, not cached: the operator
   // can live-swap the model through updateConfig mid-session.
   private requestModel(): string {
-    return resolveClaudeAliasFromCatalog(this.config.model);
+    return resolveClaudeAliasFromCatalog(this.config.model, this.config.providerAccountRef);
   }
 
   // Opus-5 plan Phase 2 — the model id capability decisions key on. For a
@@ -1662,7 +1671,7 @@ export class ClaudeNativeWorker extends EventEmitter {
   private buildBetaHeader(): string {
     const parts: string[] = ['claude-code-20250219', 'oauth-2025-04-20'];
     if (shouldSendInterleavedThinkingBeta(this.capModel(), this.config.claudeNativeForceInterleavedThinkingBeta === true)) parts.push('interleaved-thinking-2025-05-14');
-    const caps = getCachedModelCapabilities(this.capModel());
+    const caps = getCachedModelCapabilities(this.capModel(), this.config.providerAccountRef);
     // compact is OFF by default for Native (NATIVE_COMPACTION_PLAN §1); the
     // beta is only attached when WorkflowConfig.claudeNativeCompact is the
     // explicit per-tab/global opt-in true. Once a server compaction block is
@@ -1826,7 +1835,7 @@ export class ClaudeNativeWorker extends EventEmitter {
   // an empty object when no context-management feature is active so the
   // call site can spread it unconditionally.
   private buildContextManagementBody(): Record<string, unknown> {
-    const caps = getCachedModelCapabilities(this.capModel());
+    const caps = getCachedModelCapabilities(this.capModel(), this.config.providerAccountRef);
     const edits = buildContextManagementEditsForRequest(caps, this.config.claudeNativeCompact === true && !hasLeadingServerFoldBlock(this.messages));
     // Anthropic's server-managed compaction is an edit strategy, not a sibling
     // `context_management.compact` object. Let the model+server pick the
@@ -1837,14 +1846,14 @@ export class ClaudeNativeWorker extends EventEmitter {
 
   private async hydrateContextManagementCapabilities(): Promise<void> {
     const model = this.capModel();
-    if (getCachedModelCapabilities(model)) return;
-    await getCatalog(false).catch((err) => {
+    if (getCachedModelCapabilities(model, this.config.providerAccountRef)) return;
+    await getCatalog(false, this.config.providerAccountRef).catch((err) => {
       console.warn(`[claude-native:${this.workflowId.slice(0, 8)}] catalog warm-up failed:`, err instanceof Error ? err.message : err);
     });
-    if (getCachedModelCapabilities(model)) return;
+    if (getCachedModelCapabilities(model, this.config.providerAccountRef)) return;
     if (this.forcedCatalogRefreshModels.has(model)) return;
     this.forcedCatalogRefreshModels.add(model);
-    await getCatalog(true).catch((err) => {
+    await getCatalog(true, this.config.providerAccountRef).catch((err) => {
       console.warn(`[claude-native:${this.workflowId.slice(0, 8)}] catalog force-refresh failed for ${model}:`, err instanceof Error ? err.message : err);
     });
   }
@@ -2778,17 +2787,24 @@ export class ClaudeNativeWorker extends EventEmitter {
       this.taskPolicy = resolveNativeSubagents(taskDefaults?.nativeSubagents, this.config.nativeSubagents);
       await this.ensureStarted();
     } catch (err) {
-      try { this.authRecovery = { transport: 'native', binding: nativeCredentialBinding(await loadTokens()) }; } catch { this.authRecovery = { transport: 'native' }; }
+      const accountRef = this.config.providerAccountRef;
+      if (err instanceof ClaudeNativeAccountUnavailableError) {
+        this.emit('system_notice', `[AUTH:claude] ${err.message}`, { transport: 'native', accountRef, accountUnavailable: true });
+        this.emit('error', 'claude account unavailable');
+        return;
+      }
+      try { this.authRecovery = { transport: 'native', ...(accountRef ? { accountRef } : {}), binding: nativeCredentialBinding(await loadTokens(accountRef), accountRef) }; }
+      catch { this.authRecovery = { transport: 'native', ...(accountRef ? { accountRef } : {}) }; }
       // Pre-flight auth surface: emit the [AUTH:claude] sentinel so the
       // chat renderer offers RE-LOGIN instead of a raw error string.
       if (err instanceof ClaudeNativeNoAuthError) {
-        markClaudeAuthProblem('not authenticated'); // A2 — phone banner + notice
+        markClaudeAuthProblem('not authenticated', accountRef); // A2 — phone banner + notice
         this.emit('system_notice', '[AUTH:claude] Claude Native is not authenticated. Re-login to continue.', this.authRecovery);
         this.emit('error', 'claude auth required');
         return;
       }
       const detail = err instanceof Error ? err.message : String(err);
-      markClaudeAuthProblem(detail); // A2 — pre-flight refresh failure
+      markClaudeAuthProblem(detail, accountRef); // A2 — pre-flight refresh failure
       this.emit('system_notice', `[AUTH:claude] Claude Native auth failed: ${detail}. Re-login to continue.`, this.authRecovery);
       this.emit('error', 'claude auth failed');
       return;
@@ -4272,7 +4288,7 @@ export class ClaudeNativeWorker extends EventEmitter {
     return !this.config.incognito && cwd && WFID_PATTERN.test(this.workflowId) ? join(workflowDir(cwd, this.workflowId), 'pending-subagent-approval.json') : null;
   }
 
-  private async batchCatalog(force: boolean) { return await getCatalog(force); }
+  private async batchCatalog(force: boolean) { return await getCatalog(force, this.config.providerAccountRef); }
 
   private async approveTaskBatch(blocks: ToolUseBlock[]): Promise<boolean> {
     if (!blocks.length) return true;
@@ -4328,7 +4344,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       }
       const available = current.models.map((m) => m.id);
       const proposed = selected ? [selected] : entries.map((e) => e.effective);
-      if (proposed.some((model) => !available.includes(model) && !available.includes(resolveClaudeAliasFromCatalog(model)))) {
+      if (proposed.some((model) => !available.includes(model) && !available.includes(resolveClaudeAliasFromCatalog(model, this.config.providerAccountRef)))) {
         this.taskBatchRefusal = 'Task not started: a selected model is no longer available.';
         this.emit('system_notice', 'Sub-agent batch not started: a selected model is no longer available.');
         return false;
@@ -4453,7 +4469,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       summary: finalText.slice(0, 200),
     });
     const overridden = spawnPolicy.model && args.model
-      && resolveClaudeAliasFromCatalog(spawnPolicy.model) !== resolveClaudeAliasFromCatalog(args.model);
+      && resolveClaudeAliasFromCatalog(spawnPolicy.model, this.config.providerAccountRef) !== resolveClaudeAliasFromCatalog(args.model, this.config.providerAccountRef);
     return overridden
       ? `${finalText}\n\nSub-agent used ${chosenModel ?? handle.model ?? spawnPolicy.model}: the operator's model selection overrides the requested ${args.model}.`
       : finalText;
@@ -4524,7 +4540,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       if (!this.forcedAuthRefreshThisTurn && attempt < MAX_RETRY_ATTEMPTS - 1) {
         this.forcedAuthRefreshThisTurn = true;
         try {
-          await forceRefreshTokens(this.clientTokenObtainedAt ?? 0);
+          await forceRefreshTokens(this.clientTokenObtainedAt ?? 0, this.config.providerAccountRef);
           // On-disk tokens rotated → obtainedAt mismatch → client rebuild.
           await this.ensureStarted();
           console.log(`[claude-native:${this.workflowId.slice(0, 8)}] 401 on unexpired token — forced refresh ok, retrying`);
@@ -4538,10 +4554,10 @@ export class ClaudeNativeWorker extends EventEmitter {
         }
       }
       this.authFailureCount += 1;
-      const detail = msg || 'Invalid authentication credentials';
+      const detail = 'The provider rejected this account credentials';
       // A2 — flip the live auth-problem flag (phone console banner + one
       // auth-expired notice). Cleared by a successful refresh/bootstrap.
-      markClaudeAuthProblem(detail);
+      markClaudeAuthProblem(detail, this.config.providerAccountRef);
       const loud = this.authFailureCount >= AUTH_FAILURE_LOUD_THRESHOLD;
       const prefix = loud
         ? `[AUTH:claude] Repeated Claude auth failures (${this.authFailureCount}). Re-login required to continue.`

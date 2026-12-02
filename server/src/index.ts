@@ -2339,7 +2339,7 @@ setClaudeNativeTaskHandler(async ({ parentWorkflowId, description, prompt, subag
   const policy = resolveNativeSubagents(defaults?.nativeSubagents, capturedPolicy ?? parent.config.nativeSubagents);
   const effectiveModel = policy.model || model || parent.config.primaryModel;
   if (policy.model) {
-    const catalog = await getNativeTaskCatalog();
+    const catalog = await getNativeTaskCatalog(false, parent.config.providerAccountRef);
     assertActive();
     const ids = catalog.models.length ? catalog.models.map((m) => m.id) : [...CLAUDE_MODELS];
     if (!ids.includes(policy.model)) throw new Error(`Task not started: selected sub-agent model ${policy.model} is unavailable. Select a model in Settings or tab configuration.`);
@@ -2462,6 +2462,7 @@ setClaudeNativeTaskHandler(async ({ parentWorkflowId, description, prompt, subag
         resumeSessionId: undefined,
         // Task children use the Native transport, including inherited settings.
         claudeTransport: 'native',
+        providerAccountRef: parent.config.providerAccountRef,
         claudeNativeCompact: parent.config.claudeNativeCompact === true,
         claudeNativeForceInterleavedThinkingBeta: parent.config.claudeNativeForceInterleavedThinkingBeta === true,
         claudeNativeThinkingDisplay: parent.config.claudeNativeThinkingDisplay,

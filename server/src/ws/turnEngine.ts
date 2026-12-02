@@ -410,7 +410,7 @@ export function startSessionWatcher(workflowId: string, wf: WorkflowState, cwd: 
 }
 
 export function derivePrimaryConfig(config: WorkflowConfig): PrimaryConfig {
-  config.primaryEffort = normalizedWorkflowEffort(config.primaryProvider, config.primaryModel, config.primaryEffort);
+  config.primaryEffort = normalizedWorkflowEffort(config.primaryProvider, config.primaryModel, config.primaryEffort, config.providerAccountRef);
   return {
     provider: config.primaryProvider ?? 'claude',
     model: config.primaryModel,
@@ -2872,7 +2872,7 @@ export async function handleUserMessage(
           },
           codexTransport,
           codexContextPolicy: wf.config.codexContextPolicy,
-          providerAccountRef: providerAccount?.profile.id,
+          providerAccountRef: claudeTransport === 'native' ? wf.config.providerAccountRef : providerAccount?.profile.id,
           codexHome: providerAccount?.codexHome,
           claudeTransport,
           ultracode,

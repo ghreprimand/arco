@@ -891,7 +891,7 @@ Operator-authored `<name>.md` markdown templates expanded by the `/prompt <name>
 
 ### provider-accounts/
 
-`server/src/providerAccounts.ts`. Per-account isolated provider home directories under `~/.arco/provider-accounts/`. For Codex, `codex-<id>/` is the `CODEX_HOME` for a configured account; `ensureCodexAccountHome` `mkdir`s it and seeds a `config.toml` with `cli_auth_credentials_store = "file"`. The account list itself (labels, refs, custom homes) lives in `settings.json` under `providerAccounts`, not here.
+`server/src/providerAccounts.ts`. Per-account isolated provider home directories under `~/.arco/provider-accounts/`. For Codex, `codex-<id>/` is the `CODEX_HOME` for a configured account; `ensureCodexAccountHome` `mkdir`s it and seeds a `config.toml` with `cli_auth_credentials_store = "file"`. Native profile stores use `claude-<id>/auth.json` with a separate refresh lock per store. The account list itself (labels, refs, custom homes) lives in `settings.json` under `providerAccounts`, not here.
 
 ### checkpoints/
 

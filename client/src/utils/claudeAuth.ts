@@ -1,4 +1,4 @@
-import type { AuthStatus, ClaudeNativeAuthStatus } from '@arco/shared';
+import { DEFAULT_CLAUDE_NATIVE_ACCOUNT, type AuthStatus, type ClaudeNativeAuthStatus } from '@arco/shared';
 
 const STATUS_STALE_MS = 6 * 60 * 1000;
 
@@ -67,8 +67,16 @@ export function claudeConnection(status: AuthStatus | undefined, transport: 'nat
   }
   const view = claudeAuthPresentation(status, 'native', now);
   if (view.nativeAvailable) return { connected: true, needsNativeSignIn: false, cliSignedIn, text: 'Native credentials detected' };
+  if (Object.values(status.nativeAccounts ?? {}).some(profile => profile.credentialsPresent
+    && ['present', 'refresh-needed'].includes(profile.state) && !profile.probeFailed && !profile.stale)) {
+    return { connected: true, needsNativeSignIn: false, cliSignedIn, text: 'A Native account is connected' };
+  }
   if (view.attention === 'native') {
     return { connected: false, needsNativeSignIn: true, cliSignedIn, text: status.native.state === 'needs-attention' ? 'Native needs attention' : 'Native: sign-in needed' };
   }
   return { connected: !!status.loggedIn && !status.probeFailed, needsNativeSignIn: false, cliSignedIn, text: 'Status unknown' };
+}
+
+export function nativeAccountStatus(status: AuthStatus | undefined, accountRef?: string): ClaudeNativeAuthStatus | undefined {
+  return !accountRef || accountRef === DEFAULT_CLAUDE_NATIVE_ACCOUNT ? status?.native : status?.nativeAccounts?.[accountRef];
 }

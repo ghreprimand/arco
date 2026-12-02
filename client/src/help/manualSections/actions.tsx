@@ -603,6 +603,10 @@ export const actions: Section[] = [
           no messages are selected; file access starts off. The dialog shows
           what each model will see and the approximate size. Off means no tools.
         </p>
+        <p>
+          A Claude Native account selected for a draft also handles its synthesis.
+          Leave <Code>Let the models read project files</Code> off when using that account.
+        </p>
         <Note kind="info">
           <strong>Blind mode</strong> (on by default) hides which model wrote
           which draft until you pick. <Code>PICK THIS DRAFT</Code> records your

@@ -7,6 +7,7 @@ import { stopTurnSizes } from '../storageTurnWatch.js';
 import { noteSmartPickupStop } from '../smartPickupObserver.js';
 import { isKnownProvider } from '../providers/index.js';
 import { publishWorkerActivity } from './turnEngine.js';
+import { isUpdatingNativeAccount } from './updatePrimaryConfig.js';
 import { clearPrivateWatches } from '../voice/watches.js';
 // server/src/ws/workflowHandlers.ts — workflow-lifecycle WS handler region
 // extracted from index.ts (docs/ARCHITECTURE.md). Behavior-
@@ -53,7 +54,7 @@ import { getRecallIndex } from '../recall/index.js';
 import { promises as fsPromises } from 'fs';
 import path from 'path';
 import { artifactsDir } from '../workers/limits.js';
-import { resolveProviderAccount } from '../providerAccounts.js';
+import { requireClaudeNativeAccount, resolveProviderAccount } from '../providerAccounts.js';
 import { destroySandbox } from '../providers/claude-native/sandboxStore.js';
 import { disposeProviderResources } from '../providers/index.js';
 import { cancelClaudeNativeCompaction } from '../providers/claude-native/index.js';
@@ -188,7 +189,7 @@ export async function handleCreateWorkflow(ws: WebSocket, session: Session, conf
       primaryEffort: saved.primaryEffort,
       ...(saved.primaryProvider === 'antigravity-cli' ? { skipPermissions: saved.antigravitySkipPermissions === true } : {}),
       autoCompaction: resolveAutoCompactionPolicy(saved.autoCompaction, undefined) ?? (saved.efficiencyAutoCompact === 'conservative' ? { enabled: true, thresholdPercent: 80 } : saved.efficiencyAutoCompact === 'aggressive' ? { enabled: true, thresholdPercent: 70 } : undefined),
-      ...(saved.providerAccountRef ? { providerAccountRef: saved.providerAccountRef } : {}),
+      providerAccountRef: saved.providerAccountRef,
       ...(saved.claudeTransport
         ? { claudeTransport: saved.claudeTransport }
         : saved.primaryProvider === 'claude' && !hasClaudeCliSession
@@ -230,11 +231,11 @@ export async function handleCreateWorkflow(ws: WebSocket, session: Session, conf
     return;
   }
   if (!config.resumeWorkflowId && config.primaryEffort !== undefined &&
-    !allowedWorkflowEfforts(provider, config.primaryModel).includes(config.primaryEffort)) {
+    !allowedWorkflowEfforts(provider, config.primaryModel, config.providerAccountRef).includes(config.primaryEffort)) {
     send(ws, { type: 'error', message: 'The selected effort is not supported by this provider and model.' });
     return;
   }
-  config.primaryEffort = normalizedWorkflowEffort(provider, config.primaryModel, config.primaryEffort);
+  config.primaryEffort = normalizedWorkflowEffort(provider, config.primaryModel, config.primaryEffort, config.providerAccountRef);
   const primary = derivePrimaryConfig(config);
   const manager = new WorkerManager();
   // docs/PROVIDERS.md - fact-force defaults OFF for new tabs.
@@ -352,6 +353,17 @@ export async function handleCreateWorkflow(ws: WebSocket, session: Session, conf
         send(ws, { type: 'error', message: 'Could not create the private Chat storage directory.' });
         return;
       }
+    }
+  }
+
+  if (!resumed && (config.primaryProvider ?? 'claude') === 'claude' && config.providerAccountRef !== undefined) {
+    try {
+      await requireClaudeNativeAccount(config.providerAccountRef);
+      if (config.claudeTransport === 'cli' || config.ultracode) throw new Error('Select Claude Native to use a Native account.');
+      config.claudeTransport = 'native';
+    } catch (err) {
+      send(ws, { type: 'error', message: err instanceof Error ? err.message : 'Claude Native account unavailable.' });
+      return;
     }
   }
 
@@ -849,6 +861,10 @@ export function handleCancel(ws: WebSocket, workflowId: string): void {
   if (!wf) return;
   if (isWorkflowStorageMoving(wf)) {
     send(ws, { type: 'error', message: 'Workflow storage is moving. Wait for the scaffold to finish before stopping this conversation.' });
+    return;
+  }
+  if (isUpdatingNativeAccount(wf)) {
+    send(ws, { type: 'error', message: 'Wait for the account change to finish before stopping this conversation.' });
     return;
   }
   // Smart: Automatic leaves the mail this member has now alone after STOP.

@@ -163,7 +163,7 @@ export const providers: Section[] = [
   </li>
   <li>
   <strong>Native</strong> uses Arco&apos;s in-app Claude Native OAuth flow and
-  stores tokens under <Code>~/.arco/auth.json</Code>.
+  keeps the existing sign-in as Default. Additional Native accounts have their own credentials.
   </li>
   <li>
   Native approval redirects to <Code>localhost:53692</Code>, which only
@@ -185,6 +185,9 @@ export const providers: Section[] = [
   ['LOGOUT', 'Removes the stored tokens.'],
   ]}
   />
+  <p>In Connections &gt; Claude or the Settings sign-in group, use ADD NATIVE ACCOUNT, name it, then use LOGIN for that profile. Use RENAME ACCOUNT to change its name. LOGOUT signs out of the selected account.</p>
+  <p>Choose CLAUDE NATIVE ACCOUNT when creating a tab or cluster member. CONFIG changes the account for an idle tab. The choice is kept on reopen. A tab with no saved choice uses Default.</p>
+  <p>If a saved account is signed out, sign into that account. This also applies when requesting a Genesis Assist suggestion. If the saved account is unavailable or was only a label, choose an account in CONFIG before sending another message.</p>
   <p>Native sign-in uses a separate random state and PKCE verifier. The verifier stays on the server and does not appear in the browser sign-in or callback URL. Local callbacks and manual URL paste use the same guarded flow.</p>
   <p>Saved Native login tokens go to Anthropic unless <Code>claudeNative.baseUrl</Code> is set in the global settings file. Project settings and an inherited <Code>ANTHROPIC_BASE_URL</Code> cannot redirect them. Workflows and the Native evaluator use the same destination; a change applies to the next turn or evaluation.</p>
   <p>Saved-login requests use only their OAuth credential. An unrelated environment API key is not forwarded by Native workflows or their evaluator. API-key-only SDK connections keep their own key and endpoint.</p>

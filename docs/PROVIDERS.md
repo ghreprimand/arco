@@ -367,10 +367,28 @@ presence, refresh needs, read failures or an authentication problem; an unexpire
 explicitly unverified for execution. CLI warnings name the CLI and use its sign-in command. Native
 warnings open the Claude sign-in group in Settings. Neither status recovery nor a usage-limits failure switches
 the selected transport. An unavailable usage limits meter does not invalidate execution credentials.
-Native uses one credential store per Arco home; named account/profile labels do not create separate
-Native credentials. Connection checks remain metadata checks without a model turn.
+Open Connections > Claude or Settings > Providers and models > Sign-in, accounts and local endpoints.
+The Default Native sign-in keeps the existing credentials. Use ADD NATIVE ACCOUNT, enter a name, then
+use LOGIN for that row in a browser signed into the intended Claude account. RENAME ACCOUNT keeps the
+same account selected in existing tabs. LOGOUT clears only the selected row's stored credentials.
+The Claude CLI has its own sign-in.
 
-Reviewers and handoff seed turns always run on `cli` regardless of the tab's transport - Native is per-workflow long-lived and Arco-internal-only, so any path that needs a `~/.claude/projects/<sid>.jsonl` rollout (handoff destinations, reviewer recovery) goes through the CLI provider. After `handoff_complete`, the dispatcher disposes the cached Native worker so the next operator turn rebuilds the messages array from the post-handoff transcript.
+Choose CLAUDE NATIVE ACCOUNT when creating a tab or cluster member. The selection stays with the
+workflow on reopen. CONFIG changes it for an idle tab. Arco checks any accompanying model and effort
+against the selected account and applies the accepted settings together before the next turn. Existing
+Native tabs with no account selection keep Default. An old label or an unavailable account requires
+a selection in CONFIG. A signed-out account offers sign-in for that account before Arco sends a
+Native request. The model catalog, usage limits where available, compaction, Native handoff,
+Genesis Assist and Native Task children use the workflow's selected account. A Native leg in
+SECOND OPINION keeps its selected account for drafting and synthesis when file access is off. The general Claude usage view keeps
+its attributed CLI fallback when no account has been selected.
+
+Native's original Default credentials remain in the Arco auth store. Additional credentials use
+separate protected stores. Workflow metadata and settings keep the profile ID and display name.
+Connection checks read local status. A short turn checks that the selected sign-in can execute.
+
+After `handoff_complete`, the dispatcher disposes the cached Native worker so the next turn
+rebuilds its messages from the post-handoff transcript. CLI-only review paths keep the CLI sign-in.
 
 ### Native transport - append-only prefix (2026-09-01)
 
@@ -534,7 +552,7 @@ OAuth subscription flow adapted from `earendil-works/pi`:
 
 - `CLIENT_ID = 9d1c250a-e61b-44d9-88ed-5944d1962f5e` (stored as base64 + `atob` at module load - minor protection against repo scrapes; not a security boundary).
 - OAuth state and the PKCE verifier are independent random values. The authorization URL carries state and the S256 challenge; the callback carries code and state; the verifier stays server-side until the token exchange. Callback `127.0.0.1:53692/callback` (overridable via `ARCO_OAUTH_CALLBACK_HOST`). On `EADDRINUSE` we fall back to manual-paste mode automatically.
-- Tokens persist to `~/.arco/auth.json` under `claude.native` - mode 0600, parent dir 0700, atomic tmp+rename, `proper-lockfile` around the read-refresh-write cycle. Lock is **not** held across the SDK call.
+- Default tokens use `~/.arco/auth.json` under `claude.native`. Additional Native accounts use `provider-accounts/claude-<id>/auth.json` under the Arco data folder. Each store uses mode 0600, parent mode 0700, atomic writes and a separate lock for refresh. Model requests run after release of the lock.
 - Refresh runs 30s ahead of expiry. On `400 invalid_grant`, the loop emits `[AUTH:claude]` system_notice and fails the turn; after three consecutive auth failures within the workflow the notice escalates and auto-retry stops until the operator re-logs in.
 - Re-login goes through `POST /api/auth/claude-native/login` (returns the authorize URL + a `manualFallback` flag); the callback is captured by the local server or accepted via `POST /api/auth/claude-native/callback` (`{ url }` body) for headless / port-blocked operators.
 

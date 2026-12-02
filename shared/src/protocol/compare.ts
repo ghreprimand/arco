@@ -23,8 +23,8 @@ import type { EffortLevel, ModelName, ProviderName } from './providers.js';
 export const COMPARE_MIN_LEGS = 2;
 export const COMPARE_MAX_LEGS = 6;
 
-// One leg's agent config — resolved by the dialog's RUN AS pickers. Codex legs
-// arrive with providerAccountRef so the server can route the right account.
+// One leg's agent config — resolved by the dialog's RUN AS pickers. Bound
+// Claude Native and Codex legs carry the account used by drafting and synthesis.
 export interface CompareLegConfig {
   provider: ProviderName;
   model: ModelName;

@@ -10,7 +10,7 @@ import { workflows } from '../server/state.js';
 import { safeDirectory } from '../fileAccessPolicy.js';
 import { readSettings } from '../settings.js';
 import { isKnownProvider } from '../providers/index.js';
-import { configuredAccounts } from '../providerAccounts.js';
+import { configuredAccounts, requireClaudeNativeAccount } from '../providerAccounts.js';
 import { buildTranscriptWorkerSlice, type TranscriptSliceOptions } from '../transcriptWorker.js';
 import { TERMINAL_CODEX_ACCOUNT } from '@arco/shared';
 
@@ -74,11 +74,15 @@ async function destinationConfig(message: TranscriptWorkerCreateMessage): Promis
   if (target.skipPermissions !== undefined && typeof target.skipPermissions !== 'boolean') throw new Error('Choose the new worker permission setting.');
   const settings = await readSettings(workingDirectory);
   if (settings.enabledProviders?.[target.provider] === false) throw new Error('That provider is turned off. Enable it or choose another provider.');
-  if (target.providerAccountRef && !(target.provider === 'codex' && target.providerAccountRef === TERMINAL_CODEX_ACCOUNT)) {
+  let nativeAccount: string | undefined;
+  if (target.provider === 'claude' && target.providerAccountRef !== undefined) {
+    nativeAccount = await requireClaudeNativeAccount(target.providerAccountRef);
+  } else if (target.providerAccountRef && !(target.provider === 'codex' && target.providerAccountRef === TERMINAL_CODEX_ACCOUNT)) {
     if (target.provider !== 'codex' || !(await configuredAccounts('codex', workingDirectory)).some(account => account.id === target.providerAccountRef)) throw new Error('Choose an available account for the new worker.');
   }
   return { kind: 'workflow', name: typeof target.name === 'string' && target.name.trim() ? target.name.trim().slice(0, 120) : 'Transcript worker', workingDirectory,
     primaryProvider: target.provider, primaryModel: target.model.trim(), primaryEffort: target.effort,
+    ...(nativeAccount ? { providerAccountRef: nativeAccount, claudeTransport: 'native' as const } : {}),
     ...(target.provider === 'codex' && target.providerAccountRef ? { providerAccountRef: target.providerAccountRef } : {}), skipPermissions: target.skipPermissions === true };
 }
 

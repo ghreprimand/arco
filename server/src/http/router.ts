@@ -71,20 +71,20 @@ import { probeOnce as probePreviewPort } from '../previewAutoDetect.js';
 import { PreviewGateways } from '../previewProxy.js';
 import { previewPortRange } from '../previewPortConfiguration.js';
 import { HOST } from '../server/constants.js';
-import { clearTokens as clearClaudeNativeTokens } from '../providers/claude-native/auth.js';
 import { getClaudeNativeAuthStatus } from '../providers/claude-native/authStatus.js';
-import { getCatalog as getClaudeNativeCatalog } from '../providers/claude-native/catalog.js';
+import { getCatalog as getClaudeNativeCatalog, forgetCatalog as forgetClaudeNativeCatalog } from '../providers/claude-native/catalog.js';
 import { CLAUDE_CLI_USER_AGENT } from '../providers/claude-native/wireFingerprint.js';
 import {
 completeBootstrap as claudeNativeCompleteBootstrap,
 startBootstrap as claudeNativeStartBootstrap,
 getBootstrapFlow as claudeNativeGetFlow,
 cancelBootstrap as claudeNativeCancelFlow,
-cancelActiveBootstrap as claudeNativeCancelActiveFlow,
+logout as claudeNativeLogout,
 ensureLiveTokens as ensureClaudeNativeTokens,
 } from '../providers/claude-native/oauth.js';
 import { getCodexCatalog } from '../providers/codex-appserver/catalog.js';
-import { resolveProviderAccount, ensureCodexAccountHome } from '../providerAccounts.js';
+import { saveClaudeNativeProfile } from '../settings.js';
+import { requireClaudeNativeAccount, resolveProviderAccount, ensureCodexAccountHome } from '../providerAccounts.js';
 import { getCursorCatalog } from '../providers/cursor/catalog.js';
 import { probeLlamacppLive } from '../providers/llamacpp.js';
 import { llamacppManager } from '../providers/llamacppManager.js';
@@ -1603,9 +1603,25 @@ export async function handleHttpRequest(
   // logout. The OAuth bootstrap server-side spawns its own local callback
   // listener on port 53692 when possible; on EADDRINUSE we surface a
   // manual-paste flag and accept the redirect URL via /callback.
-  if (req.url === '/api/auth/claude-native' && req.method === 'GET') {
+  if (req.url === '/api/auth/claude-native/profiles' && req.method === 'POST') {
     try {
-      const status = await getClaudeNativeAuthStatus();
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw || '{}') as { label?: unknown; id?: unknown };
+      if (typeof body.label !== 'string' || (body.id !== undefined && typeof body.id !== 'string')) throw new Error('Invalid Claude Native profile.');
+      const settings = await saveClaudeNativeProfile(body.label, body.id);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(settings));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Could not save Claude Native account.' }));
+    }
+    return;
+  }
+  if (req.url?.split('?')[0] === '/api/auth/claude-native' && req.method === 'GET') {
+    try {
+      const ref = new URL(req.url, 'http://localhost').searchParams.get('account');
+      const status = await getClaudeNativeAuthStatus(await requireClaudeNativeAccount(ref ?? undefined));
       const body = { ...status, loggedIn: status.credentialsPresent };
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(body));
@@ -1627,9 +1643,10 @@ export async function handleHttpRequest(
     try {
       let raw = '';
       for await (const chunk of req) raw += chunk;
-      const body = JSON.parse(raw || '{}') as { binding?: import('@arco/shared').ClaudeCredentialBinding; workflowId?: string };
+      const body = JSON.parse(raw || '{}') as { binding?: import('@arco/shared').ClaudeCredentialBinding; workflowId?: string; accountRef?: string };
       if (body.workflowId !== undefined && (typeof body.workflowId !== 'string' || body.workflowId.length > 128)) throw new Error('Invalid originating workflow id.');
-      const result = await claudeNativeStartBootstrap(body.binding, body.workflowId);
+      if (body.accountRef !== undefined && typeof body.accountRef !== 'string') throw new Error('Invalid Claude Native account.');
+      const result = await claudeNativeStartBootstrap(body.binding, body.workflowId, body.accountRef);
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(result));
@@ -1660,10 +1677,12 @@ export async function handleHttpRequest(
     }
     return;
   }
-  if (req.url === '/api/auth/claude-native/logout' && req.method === 'POST') {
+  if (req.url?.split('?')[0] === '/api/auth/claude-native/logout' && req.method === 'POST') {
     try {
-      await claudeNativeCancelActiveFlow();
-      await clearClaudeNativeTokens();
+      const ref = new URL(req.url, 'http://localhost').searchParams.get('account');
+      const account = await requireClaudeNativeAccount(ref ?? undefined);
+      await claudeNativeLogout(account);
+      forgetClaudeNativeCatalog(account);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
     } catch (err) {
@@ -1683,7 +1702,7 @@ export async function handleHttpRequest(
     try {
       const url = new URL(req.url, `http://localhost:${PORT}`);
       const force = url.searchParams.get('force') === '1';
-      const snapshot = await getClaudeNativeCatalog(force);
+      const snapshot = await getClaudeNativeCatalog(force, url.searchParams.get('account') ?? undefined);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(snapshot));
     } catch (err) {
@@ -1751,13 +1770,14 @@ export async function handleHttpRequest(
         beta?: string[];
         maxTokens?: number;
         prompt?: string;
+        accountRef?: string;
       };
       if (typeof parsed.model !== 'string' || !parsed.model) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'expected { model: string, beta?: string[], maxTokens?: number, prompt?: string }' }));
         return;
       }
-      const tokens = await ensureClaudeNativeTokens();
+      const tokens = await ensureClaudeNativeTokens(parsed.accountRef);
       // Match the worker's wire fingerprint exactly so a probe-passing
       // model translates 1:1 to a real-turn-passing model. Caller-supplied
       // beta entries append (don't replace) the standard ones.
@@ -2103,8 +2123,8 @@ export async function handleHttpRequest(
   }
 
   if (req.url?.startsWith('/api/usage') && req.method === 'GET') {
-    const force = new URL(req.url, `http://localhost:${PORT}`).searchParams.get('force') === '1';
-    const usage = await getUsage(force);
+    const params = new URL(req.url, `http://localhost:${PORT}`).searchParams;
+    const usage = await getUsage(params.get('force') === '1', params.get('account') ?? undefined);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(usage));
     return;

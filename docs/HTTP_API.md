@@ -1723,7 +1723,7 @@ make an inference or allowance request. A failed read retains an explicitly stal
 metadata; malformed or failed probes do not invent a logout verdict.
 
 Both records expose a non-secret `binding`: `{ source, storeId, revision? }`. `source` is
-`claude-native` or `claude-cli`; `storeId` is `claude.native` or `claude-cli-default`. Native has one
+`claude-native` or `claude-cli`. The Default Native store ID is `claude.native`, a named store ID is `claude.native:<profile-id>`, and the CLI store ID is `claude-cli-default`. Each Native profile has a separate
 store per Arco home, independent of profile labels. Its opaque revision changes with credential
 material; it contains no token bytes and proves no account identity. CLI status also exposes the
 current allowance credential revision when its owner file is readable, with `bindingCheckedAt`
@@ -1774,7 +1774,7 @@ The update command is limited to 180 seconds.
 
 ## Claude Native auth
 
-OAuth bootstrap for the in-process Claude Native transport. Tokens persist to `~/.arco/auth.json`; refresh races serialized via `proper-lockfile`. Local callback server binds port `53692`; when the callback cannot bind, the bootstrap falls back to manual paste - see `docs/GOTCHAS.md Native transport` for the EADDRINUSE rule.
+OAuth bootstrap for the in-process Claude Native transport. Default tokens persist to `~/.arco/auth.json`. Each configured Native profile uses its own credential store and refresh lock. Local callback server binds port `53692`; when the callback cannot bind, the bootstrap falls back to manual paste - see `docs/GOTCHAS.md Native transport` for the EADDRINUSE rule.
 
 ### `GET /api/auth/claude-native`
 
@@ -1791,10 +1791,17 @@ Local expiry metadata is not verified execution health. This GET never starts si
 
 ### `POST /api/auth/claude-native/login`
 
+For Native status, logout and the model catalog, pass `?account=<profile-id>` to select a profile.
+LOGIN accepts `accountRef` in the JSON body. A callback stays attached to the profile that
+started its flow. POST `/api/auth/claude-native/profiles` with `label` to add a profile or with
+`id` and `label` to rename one. Both operations return updated settings. An explicit account
+query on `/api/usage` uses that Native credential only. `@native-default` selects Default.
+
+
 Start the existing PKCE bootstrap. The optional body is
-`{ binding?: ClaudeCredentialBinding, workflowId?: string }`. A changed expected Native binding
+`{ binding?: ClaudeCredentialBinding, workflowId?: string, accountRef?: string }`. A changed expected Native binding
 refuses a stale recovery action. The returned URL opens the provider's consent/MFA/account flow.
-One pending flow serves the single Native store; a new start supersedes the previous flow.
+Each Native account can have one pending flow. A new start supersedes only the previous flow for that account.
 
 **Response** - `BootstrapStartResult` (`claude-native/oauth.ts`):
 ```ts
@@ -1954,10 +1961,10 @@ Cursor bakes reasoning effort into the model id (`-low`/`-high`/`-xhigh`/`-max`)
 
 ## Usage
 
-### `GET /api/usage[?force=1]`
+### `GET /api/usage[?force=1&account=<profile-id>]`
 
 Reads Claude's 5-hour and weekly allowance from `https://api.anthropic.com/api/oauth/usage`, preferring
-Native credentials and retaining an explicitly attributed CLI fallback. Current credential revisions
+Native credentials and retaining an explicitly attributed CLI fallback when no account is requested. An explicit account reads its Native allowance. Current credential revisions
 are read before cache lookup. Results have a two-minute TTL, partitioned by the actual Native and CLI
 credential context; `?force=1` bypasses cached values and joins an existing check for that context.
 The response is always 200 with `Cache-Control: no-store`; availability belongs to the result body.

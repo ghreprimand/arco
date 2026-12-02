@@ -4,8 +4,8 @@ import { useAppStore } from '../stores/appStore';
 import { formatTokens } from './RightPanel/format';
 import { CursorIncludedGauge } from './CursorIncludedGauge';
 import { formatResetLabel, formatResetText } from '../utils/usageFormat';
-import type { CodexUsageInfo, CursorUsageInfo, UsageInfo} from '@arco/shared';
-import { claudeAuthPresentation, selectedClaudeTransport } from '../utils/claudeAuth';
+import { DEFAULT_CLAUDE_NATIVE_ACCOUNT, type CodexUsageInfo, type CursorUsageInfo, type UsageInfo } from '@arco/shared';
+import { claudeAuthPresentation, nativeAccountStatus, selectedClaudeTransport } from '../utils/claudeAuth';
 import { refreshClaudeAllowance } from '../utils/claudeAllowance';
 import { dismissProviderHovers, useProviderHover } from './providerPanelState';
 import { useKeepInWindow } from '../layout/keepInWindow';
@@ -29,16 +29,15 @@ export function UsageBar({ usage }: Props) {
   const cursorUsage = useAppStore((s) => s.cursorUsage);
   const settings = useAppStore((s) => s.settings);
   const capabilities = useAppStore((s) => s.capabilities);
-  const tabTransport = useAppStore(s => s.activeJobId ? s.jobs[s.activeJobId]?.config.claudeTransport : undefined);
-  const forceCli = useAppStore(s => {
-    const config = s.activeJobId ? s.jobs[s.activeJobId]?.config : undefined;
-    return (config?.primaryProvider ?? 'claude') === 'claude' && config?.ultracode === true;
+  const activeConfig = useAppStore(s => {
+    const id = s.activeJobId ?? (s.activeClusterId ? s.clusterFocusedMember[s.activeClusterId] : undefined);
+    return id ? s.jobs[id]?.config : undefined;
   });
-  const codexAccount = useAppStore(s => {
-    const config = s.activeJobId ? s.jobs[s.activeJobId]?.config : undefined;
-    return config?.primaryProvider === 'codex' ? config.providerAccountRef : undefined;
-  });
-  const input = { auth: authStatus, capabilities, claudeTransport: selectedClaudeTransport(tabTransport, settings?.claude?.transport, forceCli), codexAccount };
+  const claudeConfig = (activeConfig?.primaryProvider ?? 'claude') === 'claude' ? activeConfig : undefined;
+  const claudeTransport = selectedClaudeTransport(claudeConfig?.claudeTransport, settings?.claude?.transport, claudeConfig?.ultracode);
+  const codexAccount = activeConfig?.primaryProvider === 'codex' ? activeConfig.providerAccountRef : undefined;
+  const claudeAccount = claudeTransport === 'native' ? claudeConfig?.providerAccountRef : undefined;
+  const input = { auth: authStatus, capabilities, claudeTransport, codexAccount, claudeAccount };
   // An enabled provider keeps its slot whatever its state; a disabled one
   // disappears, as in the Versions list. Only a ready provider shows usage.
   const slot = (provider: 'claude' | 'codex' | 'cursor' | 'antigravity-cli', ready: () => ReactElement) => {
@@ -49,7 +48,7 @@ export function UsageBar({ usage }: Props) {
 
   return (
     <div data-help="header.live-status" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-      {slot('claude', () => <ClaudeStatus usage={usage} />)}
+      {slot('claude', () => <ClaudeStatus key={claudeAccount ?? 'global'} usage={claudeAccount ? null : usage} account={claudeAccount} />)}
       {slot('codex', () => <CodexStatus usage={codexUsage} />)}
       {slot('cursor', () => <CursorStatus usage={cursorUsage} />)}
       {slot('antigravity-cli', () => <AntigravityStatus />)}
@@ -445,7 +444,14 @@ function parseCodexUsageValue(value: string): { usedPercent: number | null; rese
 
 // Claude's dot opens session + weekly utilization bars with reset times on
 // hover — same content the old boxed pill carried, now behind the compact dot.
-function ClaudeStatus({ usage }: { usage: UsageInfo | null }) {
+function ClaudeStatus({ usage: globalUsage, account }: { usage: UsageInfo | null; account?: string }) {
+  const [profileUsage, setProfileUsage] = useState<UsageInfo | null>(null);
+  const nativeStatus = useAppStore(s => nativeAccountStatus(s.authStatus?.claude, account));
+  const usage = account
+    ? profileUsage?.binding?.revision === nativeStatus?.binding.revision || !profileUsage?.binding ? profileUsage : null
+    : globalUsage;
+  const accountLabel = useAppStore(s => account === DEFAULT_CLAUDE_NATIVE_ACCOUNT ? 'Default'
+    : s.settings?.providerAccounts?.claudeNative?.find(p => p.id === account)?.label);
   const [open, setOpen] = useProviderHover();
   const placeRef = useKeepInWindow();
   const [checking, setChecking] = useState(false);
@@ -456,7 +462,16 @@ function ClaudeStatus({ usage }: { usage: UsageInfo | null }) {
     if (checkingRef.current) return;
     checkingRef.current = true;
     setChecking(true); setCheckError(false);
-    try { const next = await refreshClaudeAllowance(true); if (next) setUsage(next); }
+    try {
+      if (account) {
+        const response = await fetch(`/api/usage?force=1&account=${encodeURIComponent(account)}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('Allowance check failed');
+        setProfileUsage(await response.json() as UsageInfo);
+      } else {
+        const next = await refreshClaudeAllowance(true);
+        if (next) setUsage(next);
+      }
+    }
     catch { setCheckError(true); }
     finally { checkingRef.current = false; setChecking(false); }
   };
@@ -464,11 +479,15 @@ function ClaudeStatus({ usage }: { usage: UsageInfo | null }) {
   const tabTransport = useAppStore(s => s.activeJobId ? s.jobs[s.activeJobId]?.config.claudeTransport : undefined);
   const settingTransport = useAppStore(s => s.settings?.claude?.transport);
   const forceCli = useAppStore(s => {
-    const config = s.activeJobId ? s.jobs[s.activeJobId]?.config : undefined;
+    const id = s.activeJobId ?? (s.activeClusterId ? s.clusterFocusedMember[s.activeClusterId] : undefined);
+    const config = id ? s.jobs[id]?.config : undefined;
     return (config?.primaryProvider ?? 'claude') === 'claude' && config?.ultracode === true;
   });
-  const transport = selectedClaudeTransport(tabTransport, settingTransport, forceCli);
-  const status = claudeAuthPresentation(auth, transport);
+  const transport = account ? 'native' : selectedClaudeTransport(tabTransport, settingTransport, forceCli);
+  const status = claudeAuthPresentation(account && auth ? { ...auth, native: nativeStatus } : auth, transport);
+  useEffect(() => {
+    if (open && account) void refresh();
+  }, [open, account, nativeStatus?.binding.revision]);
   const showUsage = !!(usage && (!usage.error || usage.stale) && (usage.session || usage.weekly));
   const sessionPct = usage?.session ? Math.round(Math.min(Math.max(usage.session.utilization, 0), 100)) : null;
   return (
@@ -506,7 +525,7 @@ function ClaudeStatus({ usage }: { usage: UsageInfo | null }) {
           }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px' }}>
-            <UsageTitle name="Claude" onRefresh={refresh} busy={checking} failed={checkError} />
+            <UsageTitle name={accountLabel ? `Claude Native - ${accountLabel}` : 'Claude'} onRefresh={refresh} busy={checking} failed={checkError} />
           {showUsage && usage ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {usage.session && (

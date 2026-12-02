@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { sanitizeNativeSubagents } from '@arco/shared';
 import { scanBeforeDeadline } from './scanDeadline.js';
 import { parsePreviewPorts } from './previewProxy.js';
@@ -24,7 +25,7 @@ import { mkdirSync, realpathSync, watch as fsWatch, type FSWatcher } from 'fs';
 import path from 'path';
 import { homedir } from 'os';
 import type { ArcoSettings, ProviderName, ModelName, WorkflowDefaults, EffortLevel, ProviderAccountsConfig, ProviderAccountProfile, FallbackChainsConfig, FallbackLegConfig, PinnedService, OllamaBackendConfig, OllamaUtilityConfig, OllamaCompactionConfig } from '@arco/shared';
-import { VALID_THEME_IDS, VALID_FONT_PACK_IDS, normalizeLegacyThemeId, DEFAULT_UI_SCALE, normalizeUiScale } from '@arco/shared';
+import { isClaudeNativeProfileId, VALID_THEME_IDS, VALID_FONT_PACK_IDS, normalizeLegacyThemeId, DEFAULT_UI_SCALE, normalizeUiScale } from '@arco/shared';
 import { describeConfigValue } from './configValue.js';
 import { atomicWriteFile, withFileLock } from './atomicFile.js';
 import { arcoHome } from './arcoHome.js';
@@ -283,11 +284,11 @@ function sanitizeAccountBrowser(raw: unknown): ProviderAccountProfile['authBrows
   return args && args.length > 0 ? { command, args } : { command };
 }
 
-function sanitizeAccountProfile(raw: unknown, provider: 'codex' | 'claude'): ProviderAccountProfile | null {
+function sanitizeAccountProfile(raw: unknown, provider: keyof ProviderAccountsConfig): ProviderAccountProfile | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const id = typeof r.id === 'string' ? r.id.trim() : '';
-  if (!ACCOUNT_ID_PATTERN.test(id)) return null;
+  if (provider === 'claudeNative' ? !isClaudeNativeProfileId(id) : !ACCOUNT_ID_PATTERN.test(id)) return null;
   const labelRaw = typeof r.label === 'string' ? r.label.trim().replace(/[\r\n\t]+/g, ' ') : id;
   const label = (labelRaw || id).slice(0, 32);
   const shortRaw = typeof r.shortLabel === 'string' ? r.shortLabel.trim().replace(/[\r\n\t]+/g, ' ') : '';
@@ -300,7 +301,7 @@ function sanitizeAccountProfile(raw: unknown, provider: 'codex' | 'claude'): Pro
     const codexHome = r.codexHome.trim();
     if (codexHome && codexHome.length <= 512 && !/[\r\n]/.test(codexHome)) out.codexHome = codexHome;
   }
-  const authBrowser = sanitizeAccountBrowser(r.authBrowser);
+  const authBrowser = provider === 'claudeNative' ? undefined : sanitizeAccountBrowser(r.authBrowser);
   if (authBrowser) out.authBrowser = authBrowser;
   return out;
 }
@@ -309,7 +310,7 @@ function sanitizeProviderAccounts(raw: unknown): ProviderAccountsConfig | undefi
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
   const out: ProviderAccountsConfig = {};
-  for (const provider of ['codex', 'claude'] as const) {
+  for (const provider of ['codex', 'claude', 'claudeNative'] as const) {
     const arr = r[provider];
     if (!Array.isArray(arr)) continue;
     const seen = new Set<string>();
@@ -802,8 +803,19 @@ export async function readSettings(
   // global scope only, so this never recurses.
   if (opts?.includeProject === false) return mergeWithDefaults(global);
   const project = await readJsonFile(projectSettingsPath(cwd), 'project');
-  const merged = deepMerge(global, project);
-  return mergeWithDefaults(merged);
+  const merged = mergeWithDefaults(deepMerge(global, project));
+  // A project can tune its transport. The Native profile names and IDs are
+  // global operator settings because the same IDs select paid credentials.
+  const operatorAccounts = sanitizeProviderAccounts(global.providerAccounts);
+  if (merged.providerAccounts || operatorAccounts) {
+    const accounts = { ...merged.providerAccounts };
+    delete accounts.claude;
+    delete accounts.claudeNative;
+    if (operatorAccounts?.claude) accounts.claude = operatorAccounts.claude;
+    if (operatorAccounts?.claudeNative) accounts.claudeNative = operatorAccounts.claudeNative;
+    merged.providerAccounts = Object.keys(accounts).length ? accounts : undefined;
+  }
+  return merged;
 }
 
 export async function writeSettings(next: ArcoSettings): Promise<void> {
@@ -854,7 +866,7 @@ async function patchSettingsUnlocked(patch: Partial<ArcoSettings>): Promise<Arco
     merged.localClusterCapacity = current.localClusterCapacity;
   }
   if ('providerAccounts' in patch) {
-    const sanitized = sanitizeProviderAccounts(patch.providerAccounts);
+    const sanitized = sanitizeProviderAccounts(patch.providerAccounts ? { ...current.providerAccounts, ...patch.providerAccounts } : patch.providerAccounts);
     if (sanitized) merged.providerAccounts = sanitized;
   } else if (current.providerAccounts) {
     merged.providerAccounts = current.providerAccounts;
@@ -1173,6 +1185,22 @@ async function patchSettingsUnlocked(patch: Partial<ArcoSettings>): Promise<Arco
 export async function patchSettings(patch: Partial<ArcoSettings>): Promise<ArcoSettings> {
   if (patch.previewPorts !== undefined) parsePreviewPorts(patch.previewPorts, Math.min(await hostTemporaryPortStart(), 32768));
   return withFileLock(GLOBAL_SETTINGS_PATH, () => patchSettingsUnlocked(patch));
+}
+
+export async function saveClaudeNativeProfile(label: string, id?: string): Promise<ArcoSettings> {
+  const cleanLabel = label.trim();
+  if (!cleanLabel || cleanLabel.length > 32 || /[\r\n\t]/.test(cleanLabel)) throw new Error('Enter an account name of 1 to 32 characters.');
+  return withFileLock(GLOBAL_SETTINGS_PATH, async () => {
+    const current = await readSettings();
+    const accounts = current.providerAccounts ?? {};
+    const profiles = accounts.claudeNative ?? [];
+    if (id && !profiles.some(profile => profile.id === id)) throw new Error('Claude Native account unavailable.');
+    if (!id && profiles.length >= 8) throw new Error('Up to 8 additional Claude Native accounts are supported.');
+    const next = id
+      ? profiles.map(profile => profile.id === id ? { ...profile, label: cleanLabel } : profile)
+      : [...profiles, { id: `native-${randomBytes(12).toString('hex')}`, label: cleanLabel }];
+    return patchSettingsUnlocked({ providerAccounts: { ...accounts, claudeNative: next } });
+  });
 }
 
 // ── Watchers (HMR) ───────────────────────────────────────────────────────

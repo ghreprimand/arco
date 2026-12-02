@@ -1,5 +1,11 @@
 // Reserved account selector for a terminal-owned Codex session in CODEX_HOME.
 export const TERMINAL_CODEX_ACCOUNT = '@terminal';
+// An explicit selection of the original Claude Native credential store.
+export const DEFAULT_CLAUDE_NATIVE_ACCOUNT = '@native-default';
+
+export function isClaudeNativeProfileId(id: unknown): id is string {
+  return typeof id === 'string' && /^native-[0-9a-f]{24}$/.test(id);
+}
 
 // ── Operator settings / provider accounts / advanced options ──
 
@@ -91,7 +97,8 @@ export interface ProviderAccountProfile {
 
 export interface ProviderAccountsConfig {
   codex?: ProviderAccountProfile[];
-  claude?: ProviderAccountProfile[];
+  claude?: ProviderAccountProfile[]; // Legacy labels, with no credential stores.
+  claudeNative?: ProviderAccountProfile[];
 }
 
 export interface ArcoSettings {

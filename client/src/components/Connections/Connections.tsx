@@ -6,8 +6,7 @@ import { LoginFlow } from '../LoginFlow';
 import { checkProviderStatus, refreshSignedInCursorCatalog } from '../../utils/providerStatusCheck';
 import { WorkSurfaceControls } from '../workSurface/WorkSurfaceControls';
 import { LoginCommand } from '../LoginCommand';
-import { NativeLoginControls } from '../NativeLoginControls';
-import { useClaudeNativeLogin } from '../../hooks/useClaudeNativeLogin';
+import { ClaudeNativeAccounts } from '../ClaudeNativeAuthRow';
 import { claudeConnection, selectedClaudeTransport } from '../../utils/claudeAuth';
 import { EndpointEditor } from './EndpointEditor';
 import { LocalCapacityEditor } from './LocalCapacityEditor';
@@ -44,7 +43,6 @@ export function Connections({ mode='gate', onContinue, onSkip, canContinue = fal
   const status = auth?.[selected];
   const transport = selectedClaudeTransport(undefined, settings?.claude?.transport);
   const claude = selected === 'claude' && status?.native ? claudeConnection(status, transport) : null;
-  const nativeLogin = useClaudeNativeLogin('connections-native', undefined, auth?.claude?.native?.binding);
   const unavailable = catalog?.deployment==='docker' && provider?.kind==='desktop';
   const loadCatalog = useCallback(async () => {
     try {
@@ -177,14 +175,11 @@ export function Connections({ mode='gate', onContinue, onSkip, canContinue = fal
           {status?.email && <p>{selected === 'claude' ? 'Reported CLI account' : 'Reported account'}: {status.email}{status.orgName ? ` - ${status.orgName}`:''}</p>}
           {claude && <div data-testid="claude-native-panel">
             <p>Native and CLI are separate sign-ins. Native is the default transport and needs its own sign-in here; the CLI sign-in does not carry over.</p>
-            {transport==='native' && !claude.connected && <>
-              <button type="button" data-testid="claude-native-signin" disabled={nativeLogin.session?.busy} onClick={()=>void nativeLogin.start()}>{nativeLogin.session?.busy?'Starting sign-in...':'SIGN IN FOR NATIVE'}</button>
-              {claude.cliSignedIn && <button type="button" data-testid="claude-use-cli" disabled={usingCli || enabling} onClick={()=>void useCliInstead()}>Use Claude CLI instead</button>}
-            </>}
+            {transport==='native' && !claude.connected && claude.cliSignedIn && <button type="button" data-testid="claude-use-cli" disabled={usingCli || enabling} onClick={()=>void useCliInstead()}>Use Claude CLI instead</button>}
             {transport==='cli' && <button type="button" data-testid="claude-use-native" disabled={usingCli || enabling} onClick={()=>void setTransport('native')}>Use Native (default) instead</button>}
             {catalog.commandShellProblem && <p role="note" data-testid="claude-native-shell" data-help="connections.command-shell">Shell commands and hooks: {catalog.commandShellProblem} Until then the Bash tool reports this error and configured hooks are skipped with a notice.</p>}
             {!catalog.commandShellProblem && catalog.commandShellNotice && <p role="note" data-testid="claude-native-shell-powershell" data-help="connections.command-shell">Shell commands and hooks: {catalog.commandShellNotice}</p>}
-            <NativeLoginControls key={nativeLogin.session?.flow?.id} login={nativeLogin} />
+            <ClaudeNativeAccounts connections />
             <button type="button" onClick={()=>advanced('claude-signin')}>Open Claude sign-in settings</button>
           </div>}
           {status?.accountStatuses?.length ? <ul aria-label="Configured account statuses">{status.accountStatuses.map(a=><li key={a.id}>{a.label}: {a.loggedIn?'connected':'not connected'}{a.email ? ` - ${a.email}`:''}</li>)}</ul>:null}

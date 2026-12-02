@@ -1,3 +1,6 @@
+import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
+import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
+import { selectedClaudeTransport } from '../../utils/claudeAuth';
 import { NativeSubagentControls } from '../NativeSubagentControls';
 import { queueSettingsPatch } from '../../utils/settingsRequests';
 import { confirmationSurfaceSize, WorkSurfaceControls } from '../workSurface/WorkSurfaceControls';
@@ -34,7 +37,7 @@ export function ConfigTab({
 }: {
   job: JobState;
   hideCwd?: boolean;
-  onUpdatePrimary?: (update: { model?: ModelName; effort?: EffortLevel; autoHandoff?: import('@arco/shared').AutoHandoffConfig; autoFold?: { enabled: boolean; foldAt: number; tailBudget?: number }; autoCompaction?: import('@arco/shared').AutoCompactionPolicy | null; codexTransport?: 'exec' | 'appserver'; codexContextPolicy?: 'max' | 'standard'; claudeTransport?: 'cli' | 'native'; ultracode?: boolean; webSearchMaxUses?: number; claudeNativeCompact?: boolean; claudeNativeForceInterleavedThinkingBeta?: boolean; claudeNativeThinkingDisplay?: 'omitted' | 'summarized' | 'updates'; nativeSubagents?: import('@arco/shared').NativeSubagentPolicy | null; nativeCompactAutoContinue?: boolean; efficiencyToolFilter?: 'off' | 'conservative' | 'aggressive'; efficiencyFactForce?: 'on' | 'off'; efficiencyConfigProtection?: 'on' | 'off'; efficiencySandbox?: 'off' | 'on'; reviewSafeMode?: 'off' | 'on'; outputStyle?: import('@arco/shared').OutputStyle; goal?: string; ollamaParams?: Record<string, unknown> }) => void;
+  onUpdatePrimary?: (update: { model?: ModelName; effort?: EffortLevel; providerAccountRef?: string; autoHandoff?: import('@arco/shared').AutoHandoffConfig; autoFold?: { enabled: boolean; foldAt: number; tailBudget?: number }; autoCompaction?: import('@arco/shared').AutoCompactionPolicy | null; codexTransport?: 'exec' | 'appserver'; codexContextPolicy?: 'max' | 'standard'; claudeTransport?: 'cli' | 'native'; ultracode?: boolean; webSearchMaxUses?: number; claudeNativeCompact?: boolean; claudeNativeForceInterleavedThinkingBeta?: boolean; claudeNativeThinkingDisplay?: 'omitted' | 'summarized' | 'updates'; nativeSubagents?: import('@arco/shared').NativeSubagentPolicy | null; nativeCompactAutoContinue?: boolean; efficiencyToolFilter?: 'off' | 'conservative' | 'aggressive'; efficiencyFactForce?: 'on' | 'off'; efficiencyConfigProtection?: 'on' | 'off'; efficiencySandbox?: 'off' | 'on'; reviewSafeMode?: 'off' | 'on'; outputStyle?: import('@arco/shared').OutputStyle; goal?: string; ollamaParams?: Record<string, unknown> }) => void;
   onAttachCodebaseMemory?: (workflowId: string, indexPath?: string) => void;
   onDetachCodebaseMemory?: (workflowId: string) => void;
   mcp?: McpSenders;
@@ -78,7 +81,8 @@ export function ConfigTab({
       ? [['RESUMED FROM', c.resumeSessionId.slice(0, 8) + '…'] as [string, string]]
       : []),
   ];
-  const claudeNativeCatalog = useAppStore((s) => s.claudeNativeCatalog);
+  const native = provider === 'claude' && selectedClaudeTransport(c.claudeTransport, settings?.claude?.transport, c.ultracode) === 'native';
+  const claudeNativeCatalog = useClaudeNativeCatalogFor(native ? c.providerAccountRef : undefined);
   // Account-scoped: the CONFIG MODEL list reflects the workflow's selected
   // Codex profile, so flipping the ACCOUNT PROFILE toggle re-filters models to
   // that account's entitlements (e.g. WORK sees GPT-5.6 Sol, HOME doesn't).
@@ -164,6 +168,13 @@ export function ConfigTab({
           {staticRows.map(([k, v]) => (
             <StaticRow key={k} k={k} v={v} />
           ))}
+
+          {native && (
+            <tr><td colSpan={2} style={{ padding: '6px 0' }}>
+              <ClaudeNativeAccountPicker value={c.providerAccountRef} disabled={job.busy}
+                onChange={canEdit ? providerAccountRef => onUpdatePrimary?.({ providerAccountRef }) : undefined} />
+            </td></tr>
+          )}
 
           {claudeSessionId && (
             <CopyableRow

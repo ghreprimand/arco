@@ -1,3 +1,4 @@
+import { useClaudeNativeCatalogFor } from '../hooks/useClaudeNativeCatalog';
 import { MobileQuestionBar } from './MobileQuestionBar';
 import { DirectorContinuePrompt } from './DirectorContinuePrompt';
 import { PhoneUploadButton } from './PhoneUpload';
@@ -643,7 +644,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
   // see whether the next turn will hit a cold-start (~20-30s for a fresh
   // GGUF load) or fast-path against an already-loaded model.
   const llamacppLive = useAppStore((s) => s.llamacppLive);
-  const claudeNativeCatalog = useAppStore((s) => s.claudeNativeCatalog);
+  const claudeNativeCatalog = useClaudeNativeCatalogFor((job.config.primaryProvider ?? 'claude') === 'claude' ? job.config.providerAccountRef : undefined);
   // Account-scoped so the composer MODEL picker shows this tab's Codex
   // profile's entitlements (HOME vs WORK).
   const codexCatalog = useCodexCatalogFor(job.config.providerAccountRef);

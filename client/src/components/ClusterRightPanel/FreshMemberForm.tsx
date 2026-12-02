@@ -1,3 +1,6 @@
+import { useAppStore } from '../../stores/appStore';
+import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
+import { selectedClaudeTransport } from '../../utils/claudeAuth';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { GEMINI_MEMBER_CHOICE_NOTE, ROLE_PRESETS, presetForText, isClusterDirector, clusterDirectorProblem } from '@arco/shared';
 import type { AutoCompactionPolicy, ClusterMemberAccessMode, ClusterMemberProvider, ClusterMemberTuning, WorkflowConfig } from '@arco/shared';
@@ -53,6 +56,11 @@ export function FreshMemberForm({ templateConfig, clusterDefault, testId, direct
     if (accessMode !== 'isolated' || isolatedProvider(next)) pickProvider(next);
   };
 
+  const defaultClaudeTransport = useAppStore(s => s.settings?.claude?.transport);
+  const native = provider === 'claude' && selectedClaudeTransport(
+    accessMode === 'isolated' ? isolatedClaudeTransport : templateProvider === 'claude' ? templateConfig?.claudeTransport : undefined,
+    defaultClaudeTransport,
+  ) === 'native';
   const sandboxUnavailable = accessMode === 'isolated' && ((provider === 'codex' && !sandbox.codex) || (provider === 'cursor' && !sandbox.cursor) || (provider === 'claude' && isolatedClaudeTransport === 'cli' && !sandbox.claudeCli));
   // Only forward overrides when they diverge from the template; undefined
   // means "inherit" on the server.
@@ -60,6 +68,7 @@ export function FreshMemberForm({ templateConfig, clusterDefault, testId, direct
   if (provider !== templateProvider) opts.provider = provider;
   if (model && model !== String(templateModel)) opts.model = model;
   if (effort && effort !== String(templateEffort)) opts.effort = effort;
+  if (native && providerAccountRef) opts.providerAccountRef = providerAccountRef;
   if (provider === 'codex' && providerAccountRef && providerAccountRef !== templateAccountRef) opts.providerAccountRef = providerAccountRef;
   if (accessMode !== 'standard') opts.accessMode = accessMode;
   if (accessMode === 'isolated') { opts.webAccess = webAccess; if (provider === 'claude') opts.claudeTransport = isolatedClaudeTransport; }
@@ -190,6 +199,7 @@ export function FreshMemberForm({ templateConfig, clusterDefault, testId, direct
           </select>
         )}
       </div>
+      {native && <ClaudeNativeAccountPicker value={providerAccountRef} onChange={setProviderAccountRef} />}
       {provider === 'codex' && codexAccounts.length > 0 && (
         <div data-help="cluster.fresh.account" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           <span style={{ color: 'var(--color-fg-muted)', fontSize: '10px', letterSpacing: '1px' }}>ACCOUNT</span>

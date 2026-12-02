@@ -461,6 +461,7 @@ export const composerHelp: Record<string, HelpEntry> = {
           hides which model wrote which draft until you pick, and{' '}
           <C>ASK THE MODELS</C> starts them.
         </p>
+        <p>A bound Claude Native account handles both drafting and synthesis. Leave <C>Let the models read project files</C> off when using it.</p>
         <p>
           You pick the draft (<C>PICK THIS DRAFT</C>), or have one model{' '}
           <C>SYNTHESIZE</C> a combined one. <C>USE THIS REPLY</C> puts that

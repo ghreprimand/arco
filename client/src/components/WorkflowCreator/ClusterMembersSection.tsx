@@ -1,3 +1,6 @@
+import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
+import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
+import { selectedClaudeTransport } from '../../utils/claudeAuth';
 import { DEFAULT_CODEX_MODEL, MEMBER_TIERS, OUTPUT_STYLES, ROLE_PRESETS, presetForText, isClusterDirector, clusterDirectorProblem } from '@arco/shared';
 import type { ModelName, MemberTier, ClusterMemberProvider } from '@arco/shared';
 import { effortsForModel } from '../../utils/format';
@@ -38,6 +41,7 @@ export function ClusterMembersSection({
   inputStyle,
   hintStyle,
 }: ClusterMembersSectionProps) {
+  const settings = useAppStore(s => s.settings);
   const cursorCatalog = useAppStore((s) => s.cursorCatalog);
   const authStatus = useAppStore((s) => s.authStatus);
   const isProviderEnabled = useAppStore((s) => s.isProviderEnabled);
@@ -109,7 +113,9 @@ export function ClusterMembersSection({
         const modelLabel = String(m.model).trim() ? String(m.model).toUpperCase() : 'No model chosen';
         const effortLabel = m.effort ? `${m.effort} effort` : 'default effort';
         const providerLabel = `${MEMBER_PROVIDER_NAMES[m.provider] ?? m.provider}${available(m.provider) ? '' : ' (not connected)'}`;
-        const account = m.provider === 'codex' ? codexAccounts.find((a) => a.id === m.providerAccountRef) : undefined;
+        const native = m.provider === 'claude' && selectedClaudeTransport(m.claudeTransport, m.accessMode === 'isolated' ? 'native' : settings?.claude?.transport) === 'native';
+        const account = m.provider === 'codex' ? codexAccounts.find((a) => a.id === m.providerAccountRef)
+          : native ? settings?.providerAccounts?.claudeNative?.find(a => a.id === m.providerAccountRef) : undefined;
         const accountLabel = account ? (account.shortLabel || account.label || account.id).toUpperCase() : undefined;
         return (
           <div
@@ -262,7 +268,7 @@ export function ClusterMembersSection({
                           onUpdateMember(m.key, {
                             provider: p,
                             model: nextModel,
-                            providerAccountRef: p === 'codex' ? (m.providerAccountRef ?? codexAccounts[0]?.id) : undefined,
+                            providerAccountRef: p === 'codex' ? codexAccounts[0]?.id : undefined,
                           });
                         }}
                         style={{ ...selectStyle(m.provider === p), flex: 1, textAlign: 'center', padding: '6px 8px' }}
@@ -298,10 +304,16 @@ export function ClusterMembersSection({
                   </div>
                 )}
 
+                {native && <ClaudeNativeAccountPicker value={m.providerAccountRef} labelStyle={labelStyle} style={inputStyle}
+                  onChange={providerAccountRef => onUpdateMember(m.key, { providerAccountRef, model: 'sonnet', claudeTransport: 'native' })} />}
+
                 {/* MODEL */}
                 <div>
                   <label className="display-font" style={labelStyle}>MODEL</label>
-                  {m.provider === 'cursor' && cursorCatalog?.models?.length ? (
+                  {native && m.providerAccountRef ? (
+                    <ClaudeNativeMemberModel accountRef={m.providerAccountRef} model={m.model} style={inputStyle}
+                      onChange={model => onUpdateMember(m.key, { model })} />
+                  ) : m.provider === 'cursor' && cursorCatalog?.models?.length ? (
                     // Cursor: family × effort × flags (effort baked into the id).
                     <CursorModelSelect
                       value={String(m.model)}
@@ -497,4 +509,18 @@ export function ClusterMembersSection({
       })}
     </div>
   );
+}
+
+function ClaudeNativeMemberModel({ accountRef, model, onChange, style }: {
+  accountRef: string;
+  model: ModelName;
+  onChange: (model: ModelName) => void;
+  style: React.CSSProperties;
+}) {
+  const catalog = useClaudeNativeCatalogFor(accountRef);
+  const entries = catalog?.models ?? [];
+  return <select aria-label="Model" style={style} value={model} onChange={event => onChange(event.target.value as ModelName)}>
+    {!entries.some(entry => entry.id === model) && <option value={model}>{model}</option>}
+    {entries.map(entry => <option key={entry.id} value={entry.id}>{entry.displayName || entry.id}</option>)}
+  </select>;
 }

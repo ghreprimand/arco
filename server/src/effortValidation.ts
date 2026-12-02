@@ -3,10 +3,10 @@ import { getCachedClaudeModelEfforts } from './providers/claude-native/catalog.j
 import { getCachedCodexModelCapabilities } from './providers/codex-appserver/catalog.js';
 
 // Follow the model catalog and the same static overrides as the picker.
-export function allowedWorkflowEfforts(provider: ProviderName | undefined, model: string): EffortLevel[] {
+export function allowedWorkflowEfforts(provider: ProviderName | undefined, model: string, providerAccountRef?: string): EffortLevel[] {
   if (!provider || provider === 'claude') {
     const known = CLAUDE_MODEL_EFFORTS[model];
-    const live = getCachedClaudeModelEfforts(model);
+    const live = getCachedClaudeModelEfforts(model, providerAccountRef);
     if (live?.length) return known ? CLAUDE_EFFORTS.filter((level) => known.includes(level) || live.includes(level)) : live;
     return known ?? CLAUDE_EFFORTS;
   }
@@ -20,8 +20,8 @@ export function allowedWorkflowEfforts(provider: ProviderName | undefined, model
   return Object.keys(EFFORT_RANK) as EffortLevel[];
 }
 
-export function normalizedWorkflowEffort(provider: ProviderName | undefined, model: string, effort: unknown): EffortLevel {
-  const levels = allowedWorkflowEfforts(provider, model);
+export function normalizedWorkflowEffort(provider: ProviderName | undefined, model: string, effort: unknown, providerAccountRef?: string): EffortLevel {
+  const levels = allowedWorkflowEfforts(provider, model, providerAccountRef);
   if (typeof effort === 'string' && levels.includes(effort as EffortLevel)) return effort as EffortLevel;
   if (typeof effort === 'string' && Object.hasOwn(EFFORT_RANK, effort)) {
     const rank = EFFORT_RANK[effort as EffortLevel];

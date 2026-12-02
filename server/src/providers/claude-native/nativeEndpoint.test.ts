@@ -11,7 +11,7 @@ installIsolatedTestHome(home);
 const {saveTokens}=await import('./auth.js');
 const {ClaudeNativeWorker}=await import('./worker.js');
 const {claudeAdapter}=await import('../../smartPickupAdapters.js');
-const {writeSettings,readSettings,patchSettings}=await import('../../settings.js');
+const {writeSettings,readSettings,patchSettings,saveClaudeNativeProfile}=await import('../../settings.js');
 const savedEnv=process.env.ANTHROPIC_BASE_URL;
 const savedKey=process.env.ANTHROPIC_API_KEY;
 process.env.ANTHROPIC_API_KEY='fixture-ambient-proxy-key';
@@ -74,4 +74,40 @@ test('invalid custom endpoint values cannot survive settings validation',async()
     await writeSettings({claudeNative:{baseUrl}} as any);
     assert.equal((await readSettings() as any).claudeNative?.baseUrl,undefined);
   }
+});
+
+test('a Native worker only sends requests for its saved account and refuses unresolved legacy labels', async t => {
+  await patchSettings({ providerAccounts: { claude: [{ id: 'previous-label', label: 'Previous' }] } });
+  const settings = await saveClaudeNativeProfile('Second');
+  const account = settings.providerAccounts!.claudeNative![0].id;
+  await fs.writeFile(join(cwd, '.arco', 'settings.json'), JSON.stringify({
+    providerAccounts: { claudeNative: [{ id: account, label: 'Project supplied name' }] },
+  }));
+  assert.equal((await readSettings(cwd)).providerAccounts?.claudeNative?.[0].label, 'Second');
+  await saveTokens({ accessToken: 'fixture-second-access', refreshToken: 'fixture-second-refresh', expiresAt: Date.now() + 3600000, obtainedAt: 1, tokenType: 'Bearer', scope: 'fixture' }, account);
+  const auth = await import('./auth.js');
+  const grants: Array<string | null> = [];
+  t.mock.method(globalThis, 'fetch', async (_target: string, init: RequestInit) => {
+    grants.push(new Headers(init.headers).get('authorization'));
+    return response();
+  });
+  const config = { cwd, model: 'claude-opus-4-8', effort: 'low' } as const;
+  const value = new ClaudeNativeWorker({ workflowId: 'account-dispatch-fixture', config });
+  const request = async () => {
+    await value.ensureStarted();
+    const client = (value as unknown as { client: Anthropic }).client;
+    await client.messages.create({ model: config.model, max_tokens: 1, messages: [{ role: 'user', content: 'Fixture' }] });
+  };
+  try {
+    await request();
+    value.updateConfig({ ...config, providerAccountRef: account });
+    await request();
+    await auth.clearTokens(account);
+    await assert.rejects(request, { code: 'NO_AUTH' });
+    value.updateConfig({ ...config, providerAccountRef: 'previous-label' });
+    await assert.rejects(request, /saved Claude Native account is unavailable/);
+    value.updateConfig(config);
+    await request();
+    assert.deepEqual(grants, ['Bearer fixture-saved-login', 'Bearer fixture-second-access', 'Bearer fixture-saved-login']);
+  } finally { await value.dispose(); }
 });

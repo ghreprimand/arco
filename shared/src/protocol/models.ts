@@ -707,10 +707,10 @@ export interface Capabilities {
 }
 
 // Identifies a credential store, not an account or a named profile. Revision
-// is an opaque change stamp, never a token. Native has one store per Arco home.
+// is an opaque change stamp, never a token.
 export interface ClaudeCredentialBinding {
   source: 'claude-native' | 'claude-cli';
-  storeId: 'claude.native' | 'claude-cli-default';
+  storeId: 'claude.native' | 'claude-cli-default' | `claude.native:${string}`;
   revision?: string;
 }
 
@@ -748,6 +748,7 @@ export interface AuthStatus {
   // Claude-only: loggedIn means at least one local credential path is
   // available. Transport-specific status and recovery use these fields.
   native?: ClaudeNativeAuthStatus;
+  nativeAccounts?: Record<string, ClaudeNativeAuthStatus>;
   cli?: ClaudeCliAuthStatus;
   // A required status read failed; it must not read as a new logout.
   probeFailed?: boolean;
@@ -840,10 +841,13 @@ export interface ClaudeNativeAuthFlow {
   bindingBefore: ClaudeCredentialBinding;
   binding?: ClaudeCredentialBinding;
   workflowId?: string;
+  accountRef?: string;
   error?: string;
 }
 
 export interface AuthRecoveryContext {
   transport: 'native' | 'cli';
   binding?: ClaudeCredentialBinding;
+  accountRef?: string;
+  accountUnavailable?: boolean;
 }

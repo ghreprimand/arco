@@ -402,6 +402,18 @@ async def claude_native_signin(playwright,server):
         await claude.get_by_test_id('claude-native-signin').click()
         await claude.get_by_role('link',name='OPEN SIGN-IN',exact=True).wait_for()
         assert len(starts)==1,starts
+        await claude.get_by_role('button', name='ADD NATIVE ACCOUNT', exact=True).click()
+        await claude.get_by_label('Account name').fill('Second fixture')
+        await claude.get_by_label('Account name').press('Enter')
+        second = claude.locator('[aria-label="Claude Native account Second fixture"]')
+        await expect(second.get_by_role('button', name='LOGIN', exact=True)).to_be_visible()
+        profile_id = (await page.evaluate("() => fetch('/api/settings').then(r => r.json())"))['providerAccounts']['claudeNative'][0]['id']
+        await second.get_by_role('button', name='RENAME ACCOUNT', exact=True).click()
+        await claude.get_by_label('Account name').fill('Renamed fixture')
+        await claude.get_by_role('button', name='SAVE ACCOUNT', exact=True).click()
+        await expect(claude.locator('[aria-label="Claude Native account Renamed fixture"]')).to_be_visible()
+        profiles = (await page.evaluate("() => fetch('/api/settings').then(r => r.json())"))['providerAccounts']['claudeNative']
+        assert profiles == [{'id': profile_id, 'label': 'Renamed fixture'}]
         # The settings link lands on the Claude group, highlighted and focused.
         await claude.get_by_role('button',name='Open Claude sign-in settings',exact=True).click()
         settings=page.get_by_role('dialog',name='Settings',exact=True)
@@ -409,6 +421,7 @@ async def claude_native_signin(playwright,server):
         await expect(group).to_be_in_viewport()
         await expect(group).to_have_class(re.compile('settings-flash'))
         assert await group.evaluate("el => el.contains(document.activeElement)")
+        await expect(group.locator('[aria-label="Claude Native account Renamed fixture"]')).to_be_visible()
         order=await settings.evaluate("""() => { const t = [...document.querySelectorAll('.settings-dialog [data-help], .settings-dialog label, .settings-dialog span')].map(e => e.textContent.trim().slice(0, 40));
           const i = t.findIndex(x => x.startsWith('CLAUDE NATIVE')), j = t.findIndex(x => x.startsWith('CLAUDE CLI')), k = t.findIndex(x => x.startsWith('OLLAMA ENDPOINT')); return [i, j, k]; }""")
         assert 0<=order[0]<order[1]<order[2],order

@@ -356,13 +356,23 @@ export const settingsHelp: Record<string, HelpEntry> = {
       </>
     ),
   },
+  'claude-native.accounts': {
+    title: 'Claude Native accounts',
+    manualSection: 'provider-claude',
+    body: <p>Use ADD NATIVE ACCOUNT, name the account, and use LOGIN on its row. RENAME ACCOUNT keeps the same account selected in existing tabs. LOGOUT signs out of that row. The existing Native sign-in is Default. Claude CLI has its own sign-in.</p>,
+  },
+  'claude-native.account-picker': {
+    title: 'Choose a Claude Native account',
+    manualSection: 'provider-claude',
+    body: <p>Choose the account for this tab or cluster member. Arco remembers it on reopen. Old tabs without an account use Default. Sign in to a signed-out account or use CONFIG to choose another account before the next request or Genesis Assist suggestion.</p>,
+  },
   'settings.claude-signin': {
     manualSection: 'settings-providers',
     title: 'Claude sign-in (Native and CLI)',
     body: (
       <>
         <p>
-          Claude has two separate sign-ins. <C>CLAUDE NATIVE (OAUTH)</C> is first because Native is the default
+          Claude has two separate sign-ins. <C>CLAUDE NATIVE (DEFAULT)</C> is first because Native is the default
           transport for new work; its LOGIN button signs in inside Arco and the status line says whether Native
           credentials are stored. <C>Credentials present; execution unverified</C>{' '}
           means stored credentials were detected, not that a model request succeeded.{' '}

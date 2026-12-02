@@ -50,6 +50,7 @@ import { cursorAgentEnv } from './providers/cursor/agentEnv.js';
 
 export interface EvaluatorRequest {
   model: string;
+  providerAccountRef?: string;
   instructions: string;
   prompt: string;
   timeoutMs: number;
@@ -179,7 +180,7 @@ export function claudeAdapter(opts: { fetchImpl?: typeof fetch; tokens?: () => P
     async evaluate(req) {
       const { signal, done } = deadline(req);
       try {
-        const { accessToken } = await tokens().catch(() => { throw new EvaluatorRefused('not_signed_in'); });
+        const { accessToken } = await tokens(req.providerAccountRef).catch(() => { throw new EvaluatorRefused('not_signed_in'); });
         const client = new Anthropic({
           authToken: accessToken,
           apiKey: null,
@@ -188,7 +189,7 @@ export function claudeAdapter(opts: { fetchImpl?: typeof fetch; tokens?: () => P
           defaultHeaders: { 'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20', 'anthropic-dangerous-direct-browser-access': 'true', 'user-agent': CLAUDE_CLI_USER_AGENT, 'x-app': 'cli' },
           ...(opts.fetchImpl ? { fetch: opts.fetchImpl } : {}),
         } as ConstructorParameters<typeof Anthropic>[0]);
-        const model = resolveClaudeAliasFromCatalog(req.model);
+        const model = resolveClaudeAliasFromCatalog(req.model, req.providerAccountRef);
         const resp = await client.messages.create({
           model,
           ...shortTextRequestParams(model, req.maxOutputTokens),

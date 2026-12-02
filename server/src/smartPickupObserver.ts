@@ -1,3 +1,4 @@
+import { workflows } from './server/state.js';
 // Smart AUTO-PICKUP observer: decides, for one idle member at a time, what
 // the chosen evaluator proposes for its waiting mail, and records it. In
 // Observe-only mode that record is the whole effect. In Automatic mode a wake
@@ -242,7 +243,11 @@ export async function evaluateOnce(clusterId: string, workflowId: string): Promi
     return null;
   }
   try {
+    const recipient = workflows.get(workflowId);
+    const providerAccountRef = evaluator.provider === 'claude' && recipient?.primary.provider === 'claude'
+      && recipient.config.claudeTransport !== 'cli' && !recipient.config.ultracode ? recipient.config.providerAccountRef : undefined;
     raw = await evaluatorAdapter(evaluator.provider).evaluate({
+      providerAccountRef,
       model: evaluator.model,
       instructions: EVALUATOR_INSTRUCTIONS,
       prompt: evaluatorUserPrompt(snapshot.payload!),

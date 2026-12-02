@@ -35,7 +35,7 @@ export const configuration: Section[] = [
   </p>
   <ol>
   <li>
-  <strong>CLAUDE NATIVE (OAUTH)</strong> comes first, because Native is the
+  <strong>CLAUDE NATIVE (DEFAULT)</strong> comes first, because Native is the
   default transport for new work.
   </li>
   <li><strong>CLAUDE CLI (ANTHROPIC)</strong> comes second.</li>
@@ -46,7 +46,7 @@ export const configuration: Section[] = [
   show Native: sign-in needed.
   </p>
   <ul>
-  <li>SIGN IN FOR NATIVE is the main action.</li>
+  <li>SIGN IN FOR NATIVE connects Default. ADD NATIVE ACCOUNT creates a separate sign-in.</li>
   <li>Use Claude CLI instead is offered when the CLI is signed in.</li>
   </ul>
   <Sub>Which providers start enabled</Sub>

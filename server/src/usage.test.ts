@@ -190,3 +190,30 @@ test('Antigravity usage reads structured pools and rejects invalid data', async 
   data.command.data.groups[0].buckets[0].remaining_fraction = 2;
   assert.equal(parseAntigravityUsage(JSON.stringify(data)), null);
 });
+
+test('Native catalog and allowance are scoped to the selected profile', async () => {
+  const { saveClaudeNativeProfile } = await import('./settings.js');
+  const { getCatalog } = await import('./providers/claude-native/catalog.js');
+  const settings = await saveClaudeNativeProfile('Separate');
+  const account = settings.providerAccounts!.claudeNative![0].id;
+  const calls: Array<string | null> = [];
+  await saveTokens(grant('default-profile'));
+  await saveTokens(grant('named-profile'), account);
+  cli('named-cli');
+  globalThis.fetch = async (url, init) => {
+    const header = authHeader(init);
+    calls.push(header);
+    if (String(url).includes('/v1/models')) return Response.json({ data: [{
+      id: header?.endsWith('named-profile') ? 'claude-sonnet-named' : 'claude-sonnet-default',
+      display_name: 'Fixture', created_at: '2026-01-01', capabilities: {},
+    }] });
+    return header?.endsWith('named-profile') ? quota(34) : quota(78);
+  };
+  assert.equal((await getCatalog(true)).models[0].id, 'claude-sonnet-default');
+  assert.equal((await getCatalog(true, account)).models[0].id, 'claude-sonnet-named');
+  assert.equal((await getUsage(true, account)).session?.utilization, 34);
+  await clearTokens(account);
+  assert.deepEqual((await getCatalog(false, account)).models, []);
+  assert.equal((await getUsage(false, account)).available, false);
+  assert.deepEqual(calls, ['Bearer fixture-access-default-profile', 'Bearer fixture-access-named-profile', 'Bearer fixture-access-named-profile']);
+});

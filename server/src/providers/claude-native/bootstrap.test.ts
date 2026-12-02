@@ -207,3 +207,26 @@ test('OAuth state is independent of the server-only PKCE verifier', async () => 
   }
   assert.equal(tokenCalls,1);
 });
+
+test('a callback and logout affect only the profile that owns the flow', async () => {
+  const { saveClaudeNativeProfile } = await import('../../settings.js');
+  const settings = await saveClaudeNativeProfile('Second');
+  const account = settings.providerAccounts!.claudeNative![0].id;
+  const primary = await begin();
+  const second = await oauth.startBootstrap(undefined, 'second-workflow', account);
+  try {
+    assert.equal((await oauth.getBootstrapFlow(primary.flow.id))?.status, 'pending');
+    await assert.rejects(oauth.completeBootstrap(callback(primary.state), second.flow.id), /state mismatch/);
+    const complete = await oauth.completeBootstrap(callback(second.state), second.flow.id);
+    assert.equal(complete.flow.accountRef, account);
+    assert.deepEqual(complete.flow.binding, nativeCredentialBinding(await loadTokens(account), account));
+    assert.equal((await loadTokens())?.accessToken, 'fixture-rejected');
+    oauth.markClaudeAuthProblem('fixture profile rejection', account);
+    assert.equal((await getClaudeNativeAuthStatus(account)).state, 'needs-attention');
+    assert.equal((await getClaudeNativeAuthStatus()).state, 'present');
+    await oauth.logout(account);
+    assert.equal(await loadTokens(account), null);
+    assert.equal((await oauth.getBootstrapFlow(primary.flow.id))?.status, 'pending');
+    assert.equal((await loadTokens())?.accessToken, 'fixture-rejected');
+  } finally { await oauth.cancelActiveBootstrap(account); }
+});

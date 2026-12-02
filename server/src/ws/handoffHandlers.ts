@@ -47,7 +47,7 @@ import {
 import type { PreviewAutoDetect } from '../previewAutoDetect.js';
 import { runExportContext } from '../primitives/exportContext.js';
 import { runPrimaryTurn } from '../primitives/seedWorker.js';
-import { resolveProviderAccount } from '../providerAccounts.js';
+import { requireClaudeNativeAccount, resolveProviderAccount } from '../providerAccounts.js';
 import { catalogDriftProbe } from './clusterHandlers.js';
 import { checkModelDrift, driftFlag } from '../primitiveDrift.js';
 import { disposeClaudeNativeWorker, getClaudeNativePendingInteractions } from '../providers/claude-native/index.js';
@@ -147,7 +147,11 @@ export async function handleHandoffRequest(
     send(ws, { type: 'error', message: `Unknown workflow ${msg.workflowId.slice(0, 8)}` });
     return;
   }
-  if (msg.newPrimary && !allowedWorkflowEfforts(msg.newPrimary.provider, msg.newPrimary.model).includes(msg.newPrimary.effort)) {
+  if (msg.newPrimary?.provider === 'claude' && msg.newPrimary.providerAccountRef !== undefined) {
+    try { await requireClaudeNativeAccount(msg.newPrimary.providerAccountRef); }
+    catch { send(ws, { type: 'error', message: 'Choose an available Claude Native account for the new session.' }); return; }
+  }
+  if (msg.newPrimary && !allowedWorkflowEfforts(msg.newPrimary.provider, msg.newPrimary.model, msg.newPrimary.providerAccountRef ?? (wf.primary.provider === msg.newPrimary.provider ? wf.config.providerAccountRef : undefined)).includes(msg.newPrimary.effort)) {
     send(ws, { type: 'error', message: 'The selected effort is not supported by this provider and model.' });
     return;
   }
@@ -292,7 +296,7 @@ export async function handleHandoffRequest(
   if (currentCodexAccount?.profile.id && wf.config.providerAccountRef !== currentCodexAccount.profile.id) {
     wf.config.providerAccountRef = currentCodexAccount.profile.id;
   }
-  const effectiveSummarizer = summarizer.provider === 'codex' && currentCodexAccount
+  let effectiveSummarizer: import('../primitives/exportContext.js').SummarizerConfig = summarizer.provider === 'codex' && currentCodexAccount
     ? { ...summarizer, providerAccountRef: currentCodexAccount.profile.id, codexHome: currentCodexAccount.codexHome }
     : summarizer;
 
@@ -320,13 +324,17 @@ export async function handleHandoffRequest(
   let claudeTransport: 'cli' | 'native' = 'cli';
   if (wf.primary.provider === 'claude') {
     const tab = wf.config.claudeTransport;
-    if (tab === 'native' || tab === 'cli') {
-      claudeTransport = tab;
+    if (wf.config.ultracode || tab === 'native' || tab === 'cli') {
+      claudeTransport = wf.config.ultracode ? 'cli' : tab!;
     } else {
       const cascade = await readSettings(cwd).catch(() => null);
       if (!handoffOwned()) return;
       claudeTransport = cascade?.claude?.transport === 'native' ? 'native' : 'cli';
     }
+  }
+
+  if (!wf.config.ultracode && wf.primary.provider === 'claude' && claudeTransport === 'native' && effectiveSummarizer.provider === 'claude') {
+    effectiveSummarizer = { ...effectiveSummarizer, claudeTransport: 'native', providerAccountRef: wf.config.providerAccountRef };
   }
 
   // For 'original-worker' mode the reflection turn runs on the workflow's
@@ -340,7 +348,7 @@ export async function handleHandoffRequest(
         sessionId: wf.primarySessionId ?? '',
         cwd,
         ...(currentCodexAccount ? { providerAccountRef: currentCodexAccount.profile.id, codexHome: currentCodexAccount.codexHome } : {}),
-        ...(wf.primary.provider === 'claude' ? { transport: claudeTransport } : {}),
+        ...(wf.primary.provider === 'claude' ? { transport: claudeTransport, providerAccountRef: wf.config.providerAccountRef } : {}),
       }
     : undefined;
 
@@ -529,9 +537,17 @@ export async function handleHandoffRequest(
   // Update in-memory state + persist to meta.json BEFORE the pre-warm spawn
   // so the new session is minted against the chosen CLI.
   if (msg.newPrimary) {
-    const nextProviderAccountRef = msg.newPrimary.provider === 'codex'
-      ? (msg.newPrimary.providerAccountRef ?? wf.config.providerAccountRef)
+    const previousProvider = wf.primary.provider;
+    const nextProviderAccountRef = msg.newPrimary.provider === 'codex' || msg.newPrimary.provider === 'claude'
+      ? msg.newPrimary.providerAccountRef ?? (previousProvider === msg.newPrimary.provider ? wf.config.providerAccountRef : undefined)
       : undefined;
+    if (msg.newPrimary.provider === 'claude' && msg.newPrimary.providerAccountRef !== undefined) {
+      claudeTransport = 'native';
+      wf.config.claudeTransport = 'native';
+      wf.config.ultracode = false;
+    } else if (msg.newPrimary.provider === 'claude' && previousProvider !== 'claude') {
+      claudeTransport = wf.config.ultracode ? 'cli' : wf.config.claudeTransport ?? summarizerSettings?.claude?.transport ?? 'native';
+    }
     wf.primary.provider = msg.newPrimary.provider;
     wf.primary.model = msg.newPrimary.model;
     wf.primary.effort = msg.newPrimary.effort;
@@ -547,6 +563,10 @@ export async function handleHandoffRequest(
         meta.primaryModel = msg.newPrimary.model;
         meta.primaryEffort = msg.newPrimary.effort;
         meta.providerAccountRef = nextProviderAccountRef;
+        if (msg.newPrimary.provider === 'claude' && msg.newPrimary.providerAccountRef !== undefined) {
+          meta.claudeTransport = 'native';
+          meta.ultracode = false;
+        }
         meta.lastActiveAt = Date.now();
         if (!handoffOwned()) return;
         await writeMeta(cwd, meta);
@@ -699,7 +719,7 @@ export async function handleHandoffRequest(
       appendSystemPrompt: prewarmAppend,
       systemPrompt: prewarmSystemPrompt,
       ...(handoffAccount ? { providerAccountRef: handoffAccount.profile.id, codexHome: handoffAccount.codexHome } : {}),
-      ...(wf.primary.provider === 'claude' ? { claudeTransport } : {}),
+      ...(wf.primary.provider === 'claude' ? { claudeTransport, providerAccountRef: wf.config.providerAccountRef } : {}),
       clusterId: prewarmClusterId,
       clusterTaskBoardAttached: prewarmClusterTaskBoardAttached,
       clusterPlan: prewarmClusterPlan,
@@ -854,7 +874,7 @@ export async function handleSpawnFromHere(
     send(ws, { type: 'error', message: `Unknown parent workflow ${msg.parentWorkflowId.slice(0, 8)}` });
     return;
   }
-  if (!allowedWorkflowEfforts(msg.newConfig.primaryProvider, msg.newConfig.primaryModel).includes(msg.newConfig.primaryEffort)) {
+  if (!allowedWorkflowEfforts(msg.newConfig.primaryProvider, msg.newConfig.primaryModel, msg.newConfig.providerAccountRef).includes(msg.newConfig.primaryEffort)) {
     send(ws, { type: 'error', message: 'The selected effort is not supported by this provider and model.' });
     return;
   }
@@ -889,6 +909,16 @@ export async function handleSpawnFromHere(
 
   const newCwd = msg.newConfig.workingDirectory || parentCwd;
   const newPrimary = derivePrimaryConfig(msg.newConfig);
+  if (newPrimary.provider === 'claude' && msg.newConfig.providerAccountRef !== undefined) {
+    try {
+      await requireClaudeNativeAccount(msg.newConfig.providerAccountRef);
+      msg.newConfig.claudeTransport = 'native';
+      msg.newConfig.ultracode = false;
+    } catch {
+      send(ws, { type: 'error', message: 'Choose an available Claude Native account for the new tab.' });
+      return;
+    }
+  }
   const initialSpawnAccount = newPrimary.provider === 'codex'
     ? await resolveProviderAccount('codex', msg.newConfig.providerAccountRef, newCwd).catch(() => null)
     : null;
@@ -1064,8 +1094,8 @@ export async function handleSpawnFromHere(
   let parentClaudeTransport: 'cli' | 'native' = 'cli';
   if (parent.primary.provider === 'claude') {
     const tab = parent.config.claudeTransport;
-    if (tab === 'native' || tab === 'cli') {
-      parentClaudeTransport = tab;
+    if (parent.config.ultracode || tab === 'native' || tab === 'cli') {
+      parentClaudeTransport = parent.config.ultracode ? 'cli' : tab!;
     } else {
       const cascade = await readSettings(parentCwd).catch(() => null);
       parentClaudeTransport = cascade?.claude?.transport === 'native' ? 'native' : 'cli';
@@ -1085,7 +1115,7 @@ export async function handleSpawnFromHere(
         cwd: parentCwd,
         sourceWorkflowId: msg.parentWorkflowId,
         ...(parentCodexAccount ? { providerAccountRef: parentCodexAccount.profile.id, codexHome: parentCodexAccount.codexHome } : {}),
-        ...(parent.primary.provider === 'claude' ? { transport: parentClaudeTransport } : {}),
+        ...(parent.primary.provider === 'claude' ? { transport: parentClaudeTransport, providerAccountRef: parent.config.providerAccountRef } : {}),
         // Native + Spawn: hydrate the child's worker from the parent's
         // events.jsonl. Skipped for Handoff (target == parent → existing
         // worker carries history) and for CLI (uses --resume instead).
@@ -1105,7 +1135,9 @@ export async function handleSpawnFromHere(
 
   const parentResumable = parent.primary.provider === 'claude' || parent.primary.provider === 'codex';
   let effectiveMode = msg.mode;
-  let translatedSummarizer = summarizer;
+  let translatedSummarizer: import('../primitives/exportContext.js').SummarizerConfig = parentNativeOriginalEligible && summarizer.provider === 'claude'
+    ? { ...summarizer, claudeTransport: 'native', providerAccountRef: parent.config.providerAccountRef }
+    : summarizer;
   if (effectiveMode === 'original-worker' && !parentResumable) {
     const tooBig = typeof parent.lastContextPercent === 'number'
       && parent.lastContextPercent >= LOCAL_SELF_SUMMARY_LIMIT_PERCENT;
@@ -1362,7 +1394,7 @@ export async function handleSpawnFromHere(
       disableRssGuard: parent.disableRssGuard,
       appendSystemPrompt: withPreviewNudge(undefined),
       ...(spawnAccount ? { providerAccountRef: spawnAccount.profile.id, codexHome: spawnAccount.codexHome } : {}),
-      ...(newPrimary.provider === 'claude' ? { claudeTransport: newClaudeTransport } : {}),
+      ...(newPrimary.provider === 'claude' ? { claudeTransport: newClaudeTransport, providerAccountRef: msg.newConfig.providerAccountRef } : {}),
     },
   );
 
@@ -1463,10 +1495,26 @@ export async function handleRehydrateWorkflows(
   entries: Array<{ workflowId: string; config: WorkflowConfig; currentSessionId: string; lastSeq?: number; tail?: boolean }>,
 ): Promise<void> {
   for (const entry of entries) {
-    const originalEffort = entry.config.primaryEffort;
-    entry.config.primaryEffort = normalizedWorkflowEffort(entry.config.primaryProvider, entry.config.primaryModel, originalEffort);
-    const repairedEffort = entry.config.primaryEffort !== originalEffort;
     const existing = workflows.get(entry.workflowId);
+    const configCwd = entry.config.workingDirectory;
+    let accountRestored = false;
+    if ((!existing || existing.bootMaterialized) && configCwd && !entry.config.incognito) {
+      try {
+        const saved = await readMeta(configCwd, entry.workflowId);
+        if (saved?.primaryProvider === 'claude') {
+          accountRestored = entry.config.providerAccountRef !== saved.providerAccountRef
+            || (!!saved.claudeTransport && entry.config.claudeTransport !== saved.claudeTransport);
+          entry.config = { ...entry.config, providerAccountRef: saved.providerAccountRef,
+            ...(saved.claudeTransport ? { claudeTransport: saved.claudeTransport } : {}) };
+        }
+      } catch {
+        send(ws, { type: 'error', workflowId: entry.workflowId, message: 'Saved workflow settings could not be read. Reopen the tab before sending.' });
+        continue;
+      }
+    }
+    const originalEffort = entry.config.primaryEffort;
+    entry.config.primaryEffort = normalizedWorkflowEffort(entry.config.primaryProvider, entry.config.primaryModel, originalEffort, entry.config.providerAccountRef);
+    const repairedEffort = entry.config.primaryEffort !== originalEffort;
     if (!existing && entry.config.incognito) {
       // Register before anything below can log the wfid.
       registerPrivateLogToken(entry.workflowId);
@@ -1518,7 +1566,7 @@ export async function handleRehydrateWorkflows(
     }
     session.workflowIds.add(entry.workflowId);
     const wf = workflows.get(entry.workflowId)!;
-    if (repairedEffort) send(ws, { type: 'workflow_config_synced', workflowId: entry.workflowId, config: wf.config });
+    if (repairedEffort || accountRestored || wf.config.providerAccountRef !== entry.config.providerAccountRef) send(ws, { type: 'workflow_config_synced', workflowId: entry.workflowId, config: wf.config });
     if (!existing && wf.config.incognito && wf.config.voiceOperator) {
       // A new server epoch has no private history, even if the reconnecting
       // page still has old rows in memory. Do not imply that context survived.

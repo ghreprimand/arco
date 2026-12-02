@@ -19,7 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { useStartupStore } from '../stores/startupStore';
 import { useRecallStore } from '../stores/recallStore';
-import { ClaudeNativeAuthRow } from './ClaudeNativeAuthRow';
+import { ClaudeNativeAccounts } from './ClaudeNativeAuthRow';
 import type { AuthStatus, AuthStatusByProvider, AuthLoginTarget, LoginSessionTarget, AuthLoginResult, ArcoSettings, ProviderName, ModelName, EffortLevel, ProviderAccountProfile, DiscoveredEndpoint, EndpointDiscoverResponse } from '@arco/shared';
 import { activeProjectCwd } from '../utils/activeProject';
 import { RunAsPicker, type RunAsSelection } from './RunAsPicker';
@@ -899,7 +899,7 @@ export function SettingsPanel({ onClose }: Props) {
               <span style={{ fontSize: '10px', color: 'var(--color-fg-muted)', fontFamily: 'var(--font-body)' }}>
                 Native and CLI are separate sign-ins. Native is the default transport for new work and needs its own sign-in.
               </span>
-              <ClaudeNativeAuthRow />
+              <ClaudeNativeAccounts />
             <ProviderRow
               label="CLAUDE CLI (ANTHROPIC)"
               provider="claude"
@@ -2150,10 +2150,7 @@ function CodexProfilesSection() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          providerAccounts: {
-            ...(settings?.providerAccounts ?? {}),
-            codex,
-          },
+          providerAccounts: { codex },
         }),
       });
       if (!res.ok) {

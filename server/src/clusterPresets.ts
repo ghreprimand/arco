@@ -112,7 +112,7 @@ function normalizeMember(raw: unknown, idx: number): ClusterPresetMember {
   }
   const out: ClusterPresetMember = { provider, model };
   if (typeof r.effort === 'string' && r.effort.trim().length > 0) out.effort = r.effort.trim();
-  if (provider === 'codex' && typeof r.providerAccountRef === 'string' && r.providerAccountRef.trim().length > 0) {
+  if ((provider === 'codex' || provider === 'claude') && typeof r.providerAccountRef === 'string' && r.providerAccountRef.trim().length > 0) {
     out.providerAccountRef = r.providerAccountRef.trim();
   }
   if (typeof r.role === 'string') {
@@ -164,8 +164,8 @@ function normalizeMember(raw: unknown, idx: number): ClusterPresetMember {
   }
   if (out.accessMode === 'isolated') {
     if (r.webAccess === false) out.webAccess = false;
-    if (provider === 'claude' && (r.claudeTransport === 'native' || r.claudeTransport === 'cli')) out.claudeTransport = r.claudeTransport;
   }
+  if (provider === 'claude' && (r.claudeTransport === 'native' || r.claudeTransport === 'cli')) out.claudeTransport = r.claudeTransport;
   // Research panels keep each researcher's ADVANCED limits (docs/RESEARCH.md).
   if (out.accessMode === 'researcher') {
     if (r.webAccess === false) out.webAccess = false;

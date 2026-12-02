@@ -1,3 +1,6 @@
+import { ClaudeNativeAccountPicker } from './ClaudeNativeAccountPicker';
+import { useClaudeNativeCatalogFor } from '../hooks/useClaudeNativeCatalog';
+import { selectedClaudeTransport } from '../utils/claudeAuth';
 import { useEffect, useState, type CSSProperties } from 'react';
 import type { WorkflowConfig, ProviderName, ModelName, EffortLevel, ClusterMemberAccessMode, MemberTier, SpawnMemberIdentity } from '@arco/shared';
 import { MEMBER_FOCUS_MAX, MEMBER_TIERS, ROLE_PRESETS, clusterDirectorProblem, isClusterDirector, presetForText } from '@arco/shared';
@@ -66,7 +69,8 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
   const [providerAccountRef, setProviderAccountRef] = useState<string | undefined>(parentConfig.providerAccountRef);
   // Account-scoped so the model list follows the selected Codex profile.
   const codexCatalog = useCodexCatalogFor(providerAccountRef);
-  const catalogs = useModelCatalogs({ codex: codexCatalog });
+  const claude = useClaudeNativeCatalogFor(provider === 'claude' ? providerAccountRef : undefined);
+  const catalogs = useModelCatalogs({ codex: codexCatalog, claude });
   const { claude: claudeNativeCatalog, cursor: cursorCatalog } = catalogs;
   const codexAccounts = settings?.providerAccounts?.codex ?? [];
   const clusterState = useAppStore((s) => (clusterContext ? s.clusters[clusterContext.clusterId] : undefined));
@@ -99,6 +103,7 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
   const roleProblem = asMember && isClusterDirector(role) && hasDirector ? clusterDirectorProblem(['Director', 'Director']) : null;
   const effectiveName = asMember && !nameTouched ? nextMemberName(role, existingNames) : name;
   useEffect(() => {
+    if (provider === 'claude') return;
     if (provider !== 'codex') {
       setProviderAccountRef(undefined);
       return;
@@ -132,6 +137,9 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider, model, catalogs]);
 
+  const native = provider === 'claude' && (accessMode === 'isolated' || selectedClaudeTransport(
+    parentConfig.claudeTransport, settings?.claude?.transport, parentConfig.ultracode,
+  ) === 'native');
   const submit = () => {
     const newConfig: WorkflowConfig = {
       ...parentConfig,
@@ -142,7 +150,7 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
       ...(provider !== 'claude' ? { primaryProvider: provider } : { primaryProvider: undefined }),
       primaryModel: model,
       primaryEffort: effort,
-      providerAccountRef: provider === 'codex' ? providerAccountRef : undefined,
+      providerAccountRef: provider === 'codex' || native ? providerAccountRef : undefined,
       resumeSessionId: undefined,
       resumeWorkflowId: undefined,
       ...(asMember && accessMode === 'isolated' ? { primaryProvider: undefined, claudeTransport: 'native' as const, ultracode: false } : {}),
@@ -215,6 +223,8 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
                   }
                   if (p === 'codex') {
                     setProviderAccountRef(parentConfig.primaryProvider === 'codex' ? parentConfig.providerAccountRef : codexAccounts[0]?.id);
+                  } else if (p === 'claude') {
+                    setProviderAccountRef((parentConfig.primaryProvider ?? 'claude') === 'claude' ? parentConfig.providerAccountRef : undefined);
                   } else {
                     setProviderAccountRef(undefined);
                   }
@@ -227,7 +237,8 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
           </Row>
         </Field>
 
-        {provider === 'codex' && codexAccounts.length > 0 && (
+        {native && <ClaudeNativeAccountPicker value={providerAccountRef} onChange={setProviderAccountRef} />}
+          {provider === 'codex' && codexAccounts.length > 0 && (
           <Field label="ACCOUNT" helpKey="spawn.account">
             <Row>
               {codexAccounts.map((account) => {

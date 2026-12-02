@@ -6,11 +6,12 @@
 // server/src/primitives/runCompare.ts (modeled on runReviewer/runResearch).
 
 import { WebSocket } from 'ws';
-import { COMPARE_MIN_LEGS, COMPARE_MAX_LEGS, TERMINAL_CODEX_ACCOUNT } from '@arco/shared';
+import { COMPARE_MIN_LEGS, COMPARE_MAX_LEGS, DEFAULT_CLAUDE_NATIVE_ACCOUNT, isClaudeNativeProfileId, TERMINAL_CODEX_ACCOUNT, type CompareLegConfig } from '@arco/shared';
 import { send } from '../server/broadcast.js';
 import { workflows } from '../server/state.js';
-import { resolveProviderAccount } from '../providerAccounts.js';
-import { buildReplyDraftTask, runCompare, type CompareRecord } from '../primitives/runCompare.js';
+import { requireClaudeNativeAccount, resolveProviderAccount } from '../providerAccounts.js';
+import { buildReplyDraftTask, runCompare, spawnCompareLeg, type CompareRecord } from '../primitives/runCompare.js';
+import { resolveClaudeTransport } from '../claudeTransport.js';
 import type { Session } from '../workflows/types.js';
 
 // Active races, keyed by compareId. Kept alive after the race settles so the
@@ -37,6 +38,22 @@ export async function resolveCompareLegs<T extends { provider: string; providerA
     return { leg: acct ? { ...leg, providerAccountRef: acct.profile.id } : effectiveRef === TERMINAL_CODEX_ACCOUNT ? { ...leg, providerAccountRef: effectiveRef } : leg, codexHome: acct?.codexHome };
   }));
   return { resolvedLegs: resolutions.map(result => result.leg), codexHomes: resolutions.map(result => result.codexHome) };
+}
+
+async function resolveCompareClaudeLeg(
+  leg: CompareLegConfig,
+  parentClaudeRef?: string,
+  parentNativeRef?: string,
+): Promise<CompareLegConfig> {
+  if (leg.provider !== 'claude') return leg;
+  const ref = leg.providerAccountRef ?? parentNativeRef;
+  // An old CLI label or the tab's parked Native choice on CLI is not an
+  // account selection for a Native request. An unavailable Native binding
+  // must instead be refused, including a legacy label on a Native tab.
+  const parked = !parentNativeRef && ref === parentClaudeRef;
+  const native = ref !== undefined && !parked
+    && (ref === parentNativeRef || ref === DEFAULT_CLAUDE_NATIVE_ACCOUNT || isClaudeNativeProfileId(ref));
+  return { ...leg, providerAccountRef: native ? await requireClaudeNativeAccount(ref) : undefined };
 }
 
 // Fan ONE prompt out to N read-only legs. Resolves each leg's config like the
@@ -73,14 +90,33 @@ export async function handleCompareRequest(
     return;
   }
 
-  // Resolve Codex accounts positionally so each Codex leg routes to the right
-  // home (mirrors the reviewer/research single-leg resolution, per leg).
-  let resolved: Awaited<ReturnType<typeof resolveCompareLegs<(typeof legs)[number]>>>;
+  // Resolve all bindings before dispatch. Only a matching provider may
+  // inherit the parent tab's account.
+  let selectedLegs: CompareLegConfig[];
   try {
-    resolved = await resolveCompareLegs(legs, async (ref) =>
-      resolveProviderAccount('codex', ref, cwd), wf.config.providerAccountRef);
+    const parentClaudeRef = wf.primary.provider === 'claude' && legs.some(leg => leg.provider === 'claude')
+      ? wf.config.providerAccountRef : undefined;
+    const parentNativeRef = parentClaudeRef && await resolveClaudeTransport(wf, cwd) === 'native'
+      ? parentClaudeRef : undefined;
+    selectedLegs = await Promise.all(legs.map(leg => resolveCompareClaudeLeg(leg, parentClaudeRef, parentNativeRef)));
+  } catch (err) {
+    send(ws, { type: 'error', workflowId: msg.workflowId,
+      message: err instanceof Error ? err.message : 'The selected Claude Native account is unavailable.' });
+    return;
+  }
+  if (replyDraft && msg.fileAccess && selectedLegs.some(leg => leg.provider === 'claude' && leg.providerAccountRef)) {
+    send(ws, { type: 'error', workflowId: msg.workflowId,
+      message: 'Second Opinion with a Claude Native account uses text only. Turn off Let the models read project files and try again.' });
+    return;
+  }
+
+  let resolved: Awaited<ReturnType<typeof resolveCompareLegs<CompareLegConfig>>>;
+  try {
+    const codexFallback = wf.primary.provider === 'codex' ? wf.config.providerAccountRef : undefined;
+    resolved = await resolveCompareLegs(selectedLegs, ref => resolveProviderAccount('codex', ref, cwd), codexFallback);
   } catch {
-    send(ws, { type: 'error', message: 'A selected Codex account is unavailable. Check the account and try again.' });
+    send(ws, { type: 'error', workflowId: msg.workflowId,
+      message: 'A selected Codex account is unavailable. Check the account and try again.' });
     return;
   }
   const { resolvedLegs, codexHomes } = resolved;
@@ -161,7 +197,7 @@ export async function handleCompareSynthesize(
     send(ws, { type: 'error', message: 'Synthesize references an out-of-range leg.' });
     return;
   }
-  const synthLeg = rec.legs[idx];
+  let synthLeg = rec.legs[idx];
   // Seed the synthesizer with the prompt + every (non-empty) answer, labeled by
   // their position. No cross-leg session — this is a fresh bounded leg whose
   // ENTIRE input is this assembled brief.
@@ -172,13 +208,16 @@ export async function handleCompareSynthesize(
   const synthPrompt = `You are synthesizing the single best ${rec.task ? 'reply (written to the worker, ready to paste)' : 'response'} to a prompt from several independent answers below. Read them all, keep what each got right, drop what's wrong or redundant, and write ONE improved, self-contained answer. Do not mention that you are merging answers — just produce the best response.\n\n--- ORIGINAL PROMPT ---\n\n${rec.task ?? rec.prompt}\n\n--- CANDIDATE ANSWERS ---\n\n${answersBlock}`;
 
   let codexHome: string | undefined;
-  try {
-    const resolved = await resolveCompareLegs([synthLeg], ref =>
-      resolveProviderAccount('codex', ref, cwd), wf.config.providerAccountRef);
-    codexHome = resolved.codexHomes[0];
-  } catch {
-    send(ws, { type: 'error', message: 'The selected Codex account is unavailable. Check the account and try again.' });
-    return;
+  if (synthLeg.provider === 'codex') {
+    try {
+      const resolved = await resolveCompareLegs([synthLeg], ref => resolveProviderAccount('codex', ref, cwd));
+      synthLeg = resolved.resolvedLegs[0];
+      codexHome = resolved.codexHomes[0];
+    } catch {
+      send(ws, { type: 'error', workflowId: msg.workflowId,
+        message: 'The selected Codex account is unavailable. Check the account and try again.' });
+      return;
+    }
   }
 
   // Spawn directly (not via runCompare) so we can stamp the synthesis pane index
@@ -192,8 +231,9 @@ export async function handleCompareSynthesize(
     type: 'compare_leg_delta', workflowId: msg.workflowId, compareId: msg.compareId,
     legIndex: synthLegIndex, text: '',
   });
-  wf.manager.spawn(
-    { id: legId, task: synthPrompt, model: synthLeg.model, effort: synthLeg.effort, provider: synthLeg.provider, tools: [] },
+  spawnCompareLeg(
+    { cwd, workflowId: msg.workflowId, manager: wf.manager },
+    synthLeg, { id: legId, task: synthPrompt, codexHome },
     (ev) => {
       if (ev.type === 'worker_text') {
         collected += ev.text;
@@ -201,12 +241,6 @@ export async function handleCompareSynthesize(
       } else if (ev.type === 'worker_system_notice') {
         send(ws, { type: 'system_notice', workflowId: msg.workflowId, content: ev.notice, authRecovery: ev.authRecovery });
       }
-    },
-    {
-      cwd, workflowId: msg.workflowId,
-      skipPermissions: synthLeg.provider === 'ollama',
-      sandbox: 'read-only', outputStyle: 'normal',
-      ...(synthLeg.provider === 'codex' && codexHome ? { providerAccountRef: synthLeg.providerAccountRef, codexHome } : {}),
     },
   ).then((r) => {
     send(ws, {

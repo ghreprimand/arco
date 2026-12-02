@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Add independent Claude Native sign-ins and select the account for each tab or cluster member.
+
 - The built-in code-review skill reviews a chosen change against its spec and project standards without changing files. The domain-modeling templates clarify related glossary terms and replaced decisions.
 
 - Development log archive links display the full month and year.

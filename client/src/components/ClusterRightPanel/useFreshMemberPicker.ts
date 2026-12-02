@@ -1,3 +1,4 @@
+import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
 import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_CODEX_MODEL, isClusterMemberProvider, type ClusterMemberProvider, type EffortLevel, type ModelName, type ProviderName } from '@arco/shared';
 import { useAppStore } from '../../stores/appStore';
@@ -25,11 +26,12 @@ export function useFreshMemberPicker(template: { provider?: string; model?: stri
   const [provider, setProvider] = useState<ClusterMemberProvider>(templateProvider);
   const [model, setModel] = useState(String(templateModel));
   const [effort, setEffort] = useState(String(templateEffort));
-  const [providerAccountRef, setProviderAccountRef] = useState<string | undefined>(templateProvider === 'codex' ? templateAccountRef : undefined);
+  const [providerAccountRef, setProviderAccountRef] = useState<string | undefined>((templateProvider === 'codex' || templateProvider === 'claude') ? templateAccountRef : undefined);
   // Account-scoped so a fresh Codex member's model list matches the chosen
   // account profile's entitlements (HOME vs WORK).
   const codexCatalog = useCodexCatalogFor(providerAccountRef);
-  const catalogs = useModelCatalogs({ codex: codexCatalog });
+  const claude = useClaudeNativeCatalogFor(provider === 'claude' ? providerAccountRef : undefined);
+  const catalogs = useModelCatalogs({ codex: codexCatalog, claude });
   const { claude: claudeNativeCatalog, cursor: cursorCatalog } = catalogs;
   // Per-provider model list — live catalog when available, static otherwise.
   // Cursor gets auto + the full frontier catalog, same picker depth as a
@@ -44,7 +46,7 @@ export function useFreshMemberPicker(template: { provider?: string; model?: stri
   // the cluster's first member rotates after a detach).
   useEffect(() => {
     setProvider(templateProvider); setModel(String(templateModel)); setEffort(String(templateEffort));
-    setProviderAccountRef(templateProvider === 'codex' ? templateAccountRef : undefined);
+    setProviderAccountRef((templateProvider === 'codex' || templateProvider === 'claude') ? templateAccountRef : undefined);
   }, [templateProvider, templateModel, templateEffort, templateAccountRef]);
   // Clamp model to the option list — the anchor tab may be on a
   // family alias or a since-dropped id, and a select whose value matches no
@@ -65,7 +67,7 @@ export function useFreshMemberPicker(template: { provider?: string; model?: stri
   const onPickProvider = (next: ClusterMemberProvider) => {
     setProvider(next);
     if (next === templateProvider) {
-      setModel(String(templateModel)); setEffort(String(templateEffort)); setProviderAccountRef(next === 'codex' ? templateAccountRef : undefined);
+      setModel(String(templateModel)); setEffort(String(templateEffort)); setProviderAccountRef((next === 'codex' || next === 'claude') ? templateAccountRef : undefined);
     } else {
       const firstModel = next === 'claude' ? (claudeNativeCatalog?.models?.[0]?.id ?? 'opus')
         : next === 'codex' ? (codexCatalog?.models?.find(m => !m.hidden)?.id ?? DEFAULT_CODEX_MODEL)

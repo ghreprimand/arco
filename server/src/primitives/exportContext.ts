@@ -33,7 +33,7 @@ import { WorkerManager } from '../workers/WorkerManager.js';
 import { runPrimaryTurn, type PrimaryConfig } from './seedWorker.js';
 import { loadEffectivePrompt, renderPrompt } from '../handoffPrompts.js';
 import { probeProjectFacts } from '../providers/claude-native/workspaceFacts.js';
-import { seedClaudeNativeWorkerFromForeignEvents } from '../providers/claude-native/index.js';
+import { disposeClaudeNativeWorker, seedClaudeNativeWorkerFromForeignEvents } from '../providers/claude-native/index.js';
 import { releaseCodexAppServerWorker } from '../providers/codex-appserver/index.js';
 import { buildQuickHandoff } from './quickHandoff.js';
 import { isShellToolName } from '@arco/shared';
@@ -52,6 +52,7 @@ export interface SummarizerConfig {
   effort: EffortLevel;
   providerAccountRef?: string;
   codexHome?: string;
+  claudeTransport?: 'native';
   // docs/GOTCHAS.md - the source tab's north-star, inherited so the
   // fresh summarizer preserves the session's standing objective in the handoff
   // artifact (the continuation reads it). Absent / blank ⇒ no block.
@@ -368,6 +369,7 @@ async function runOriginalWorkerNative(
         cwd: ctx.cwd,
         workflowId: ctx.workflowId,
         claudeTransport: 'native',
+        providerAccountRef: original.providerAccountRef,
       };
       await seedClaudeNativeWorkerFromForeignEvents(ctx.workflowId, baseConfig, original.nativeReplaySource, original.nativeReplaySource.maxSeq);
     }
@@ -401,6 +403,7 @@ async function runOriginalWorkerNative(
         // messages[] (seeded above for Spawn; in-memory for Handoff).
         resumeSessionId: undefined,
         claudeTransport: 'native',
+        providerAccountRef: original.providerAccountRef,
         interactionMode: 'chat',
         disableProviderHooks: true,
         // docs/PROVIDERS.md - handoff seed output feeds the next
@@ -539,6 +542,13 @@ function runFreshSummarizer(
       {
         cwd: ctx.cwd,
         workflowId: ctx.workflowId,
+        ...(args.summarizer.provider === 'claude' && args.summarizer.claudeTransport === 'native' ? {
+          providerAccountRef: args.summarizer.providerAccountRef,
+          claudeTransport: 'native',
+          sessionScopeId: handoffId,
+          interactionMode: 'chat',
+          disableProviderHooks: true,
+        } as const : {}),
         skipPermissions: false,
         // The summarizer only reads a transcript and returns prose — the artifact
         // is written by the handoff machinery, not the worker. Marking it
@@ -562,7 +572,7 @@ function runFreshSummarizer(
           ? { providerAccountRef: args.summarizer.providerAccountRef, codexHome: args.summarizer.codexHome }
           : {}),
       },
-    );
+    ).finally(() => { if (args.summarizer.claudeTransport === 'native') disposeClaudeNativeWorker(handoffId); });
   }).then(async (r) => {
     if (ab.killed) return { error: 'cancelled' };
     const completedAt = Date.now();

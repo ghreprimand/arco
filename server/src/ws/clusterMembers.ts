@@ -1,3 +1,4 @@
+import { requireClaudeNativeAccount } from '../providerAccounts.js';
 // The settings of a new cluster member. Four paths create members:
 // CREATE WITH FRESH WORKERS and ADD WORKERS copy a template tab, REPLACE copies
 // the member it replaces, and CREATE FROM SCRATCH builds each member from the
@@ -45,9 +46,9 @@ export interface TemplateMemberRequest {
   isolated: boolean;
   claudeTransport?: 'native' | 'cli';
   // 'fresh' (CREATE WITH FRESH WORKERS, ADD WORKERS): a new name, no
-  // auto-compaction override, and no account unless the member is Codex.
+  // auto-compaction override and the chosen account, when supplied.
   // 'replacement' (REPLACE): the old member's name and auto-compaction are
-  // kept, spawn tokens are cleared, and a non-Codex account is kept.
+  // kept, spawn tokens are cleared and the existing account stays selected.
   kind: 'fresh' | 'replacement';
   // The member's name: required wording for 'fresh'; for 'replacement' a
   // non-empty name renames the member.
@@ -71,6 +72,7 @@ export async function memberConfigFromTemplate(r: TemplateMemberRequest): Promis
   }
   if (r.model !== undefined) config.primaryModel = r.model as ModelName;
   if (r.effort !== undefined) config.primaryEffort = r.effort as EffortLevel;
+  if (!r.isolated && r.choice.provider === 'claude' && r.claudeTransport) config.claudeTransport = r.claudeTransport;
   if (r.isolated) {
     config.claudeTransport = r.claudeTransport ?? 'native';
     if (r.choice.provider === 'codex') config.codexTransport = 'appserver';
@@ -87,6 +89,12 @@ export async function memberConfigFromTemplate(r: TemplateMemberRequest): Promis
       const id = await r.resolveCodexAccount(config.providerAccountRef, r.cwd);
       if (id) config.providerAccountRef = id;
     }
+  } else if (r.choice.provider === 'claude' && r.accountRef !== undefined) {
+    config.providerAccountRef = await requireClaudeNativeAccount(r.accountRef);
+    config.claudeTransport = 'native';
+    config.ultracode = false;
+  } else if (r.kind === 'replacement' && r.choice.provider === 'claude' && r.choice.inherited === 'claude') {
+    config.providerAccountRef = r.template.providerAccountRef;
   } else if (r.kind === 'fresh') {
     config.providerAccountRef = undefined;
   }
@@ -125,6 +133,7 @@ export async function memberConfigFromSpec(m: ScratchMemberSpec, index: number, 
     ...(m.efficiencyToolFilter && m.efficiencyToolFilter !== 'off' ? { efficiencyToolFilter: m.efficiencyToolFilter } : {}),
     ...(storedOutputStyle(m.outputStyle) ? { outputStyle: storedOutputStyle(m.outputStyle) } : {}),
   };
+  if (m.provider === 'claude' && m.claudeTransport) config.claudeTransport = m.claudeTransport;
   if (m.accessMode === 'researcher') {
     if (m.webSearchMaxUses) config.webSearchMaxUses = m.webSearchMaxUses;
     if (m.contextSize && m.provider === 'ollama') config.ollamaParams = { num_ctx: m.contextSize };
@@ -139,6 +148,10 @@ export async function memberConfigFromSpec(m: ScratchMemberSpec, index: number, 
     // A picked account was checked by memberAccountRefusal; no pick takes the first configured one.
     const id = m.providerAccountRef ?? await resolveCodexAccount(undefined, cwd);
     if (id) config.providerAccountRef = id;
+  }
+  if (m.provider === 'claude' && m.providerAccountRef !== undefined) {
+    config.providerAccountRef = await requireClaudeNativeAccount(m.providerAccountRef);
+    config.claudeTransport = 'native';
   }
   return config;
 }
@@ -180,10 +193,16 @@ export async function templateModelRefusal(choice: ProviderChoice, model: unknow
 
 export type CodexAccountCheck = (ref: string, cwd: string) => Promise<boolean>;
 
-// A Codex account the operator picked must exist; there is no fallback to
-// another account. Accounts named for other providers are ignored.
-export async function memberAccountRefusal(provider: ClusterMemberProvider, ref: unknown, cwd: string, isKnownAccount: CodexAccountCheck): Promise<string | null> {
-  if (provider !== 'codex' || ref === undefined) return null;
+// The selected account must exist for Codex and Claude Native.
+// Providers without account selection ignore the field.
+export async function memberAccountRefusal(provider: ClusterMemberProvider, ref: unknown, cwd: string, isKnownAccount: CodexAccountCheck, claudeTransport?: 'cli' | 'native'): Promise<string | null> {
+  if (ref === undefined || (provider !== 'codex' && provider !== 'claude')) return null;
+  if (provider === 'claude') {
+    if (claudeTransport === 'cli') return 'native_account_requires_native_transport';
+    if (typeof ref !== 'string') return 'unknown_native_account';
+    try { await requireClaudeNativeAccount(ref); return null; }
+    catch { return 'unknown_native_account'; }
+  }
   if (typeof ref !== 'string' || ref.trim().length === 0) return `unknown_account:${String(ref)}`;
   if (ref === TERMINAL_CODEX_ACCOUNT) return null;
   return (await isKnownAccount(ref, cwd)) ? null : `unknown_account:${ref}`;
