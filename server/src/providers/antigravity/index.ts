@@ -28,6 +28,7 @@ import { resolveCommand } from '../../windowsCommand.js';
 import { killProcessTree } from '../../workers/processKill.js';
 import { probeVersion } from '../../capabilities.js';
 import { compareVersions } from '../../updateCheck.js';
+import { askGeminiQuestion } from './questions.js';
 
 export class AntigravitySubagentNotice {
   private shown = false;
@@ -133,6 +134,7 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
     const subagentNotice = new AntigravitySubagentNotice(await probeVersion('agy'));
     if (this.finished) return;
     const researcher = this.config.clusterAccessMode === 'researcher';
+    const supportsQuestions = !writer && !researcher && !this.config.clusterResearchDirector && prompt.trim() !== '/compact';
     let fenced: Awaited<ReturnType<typeof prepareAntigravityIsolatedLaunch>> | undefined;
     let cwd: string;
     if (researcher) {
@@ -171,9 +173,16 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
     proc.stderr?.resume();
     if (!proc.stdin || !proc.stdout) throw new Error('Antigravity ACP streams unavailable.');
     const rpc = this.rpc = new AcpJsonRpcClient(proc.stdin, proc.stdout);
+    let questionPending = false;
     rpc.onRequest = async (request: IncomingRequest) => {
       if (writer && request.method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
       if (request.method === 'session/request_permission') return requestAcpPermission(workflowId, request.params as Record<string, unknown>, this.config.skipPermissions === true);
+      if (request.method === 'elicitation/create' && supportsQuestions && this.sessionId && this._status === 'running') {
+        if (questionPending) return { action: 'decline' };
+        questionPending = true;
+        try { return await askGeminiQuestion(rpc, workflowId, this.sessionId, request.params); }
+        finally { questionPending = false; }
+      }
       throw new AcpReplyError(-32601, `Method not supported: ${request.method}`);
     };
     rpc.on('notification', (notification: JsonRpcNotification) => {
@@ -189,7 +198,7 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
         this.emit('tool_use', { id: update.toolCallId, name: update.name === 'invoke_subagent' ? 'invoke_subagent' : update.title ?? 'Antigravity tool', input: JSON.stringify(update.rawInput ?? {}), status: update.status === 'completed' ? 'completed' : update.status === 'failed' ? 'failed' : 'in_progress', ...(update.rawOutput !== undefined ? { output: JSON.stringify(update.rawOutput) } : {}) });
       }
     });
-    await rpc.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'Arco', version: '1' } });
+    await rpc.request('initialize', { protocolVersion: 1, clientCapabilities: supportsQuestions ? { elicitation: { form: {} } } : {}, clientInfo: { name: 'Arco', version: '1' } });
     const bridge = writer ? undefined : fenced ? { name: 'arco-cluster', url: fenced.mailUrl } : await ensureClusterLoopbackMcp({
       workflowId, clusterId: this.config.clusterId ?? '', cwd,
       arcoPort: parseInt(process.env.ARCO_PORT || '3001', 10),

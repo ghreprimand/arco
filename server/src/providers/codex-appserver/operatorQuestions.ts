@@ -8,9 +8,9 @@ interface Pending {
   workflowId: string;
   state: OperatorQuestionState;
   rpcId?: JsonRpcId;
-  respond?: (result: unknown) => boolean | void;
+  respond?: (answers: Answers | null) => boolean | void;
   publish: (state: OperatorQuestionState) => void;
-  owner: CodexOperatorQuestions;
+  finish: (state: OperatorQuestionState) => void;
   sending: boolean;
 }
 // Process-local handles only. Disk/replay stores the public state, never callbacks.
@@ -39,14 +39,28 @@ export function pendingOperatorQuestions(workflowId: string): OperatorQuestionSt
   return [...pending.values()].filter((p) => p.workflowId === workflowId).map((p) => p.state);
 }
 
+export function openGeminiOperatorQuestion(workflowId: string, sessionId: string, questions: OperatorQuestion[], respond: NonNullable<Pending['respond']>): () => void {
+  const requestId = randomUUID();
+  const state: OperatorQuestionState = { requestId, provider: 'antigravity-cli', threadId: sessionId, turnId: requestId,
+    itemId: requestId, mode: 'blocking', questions, status: 'pending', createdAt: Date.now() };
+  const publish = (next: OperatorQuestionState) => publisher?.(workflowId, next);
+  const finish = (next: OperatorQuestionState) => { pending.delete(requestId); publish(next); };
+  pending.set(requestId, { workflowId, state, respond, publish, finish, sending: false });
+  publish(state);
+  return () => {
+    if (pending.has(requestId)) finish({ ...state, status: 'cancelled', reason: 'Gemini closed this question.' });
+  };
+}
+
 export async function replyToOperatorQuestion(workflowId: string, requestId: string, value: unknown, sendInput?: SendInput): Promise<{ ok: boolean; error?: string }> {
   const entry = pending.get(requestId);
   if (!entry || entry.workflowId !== workflowId) return { ok: false, error: 'This question is no longer pending.' };
   if (entry.sending) return { ok: false, error: 'An answer is already being delivered.' };
-  if (!record(value) || Object.keys(value).length !== entry.state.questions.length) return { ok: false, error: 'Answer every question.' };
+  if (!record(value) || Object.keys(value).some(id => !entry.state.questions.some(q => q.id === id))) return { ok: false, error: 'Answer every required question.' };
   const answers: Answers = Object.create(null);
   for (const q of entry.state.questions) {
     const a = Object.hasOwn(value, q.id) ? value[q.id] : undefined;
+    if (a === undefined && q.optional) continue;
     if (!Array.isArray(a) || a.length !== 1 || !text(a[0], 16384) || !a[0].trim()) return { ok: false, error: 'Each question needs an answer.' };
     if (q.options?.length && !q.allowOther && !q.options.some((o) => o.label === a[0])) return { ok: false, error: 'Choose one of the offered options.' };
     answers[q.id] = [a[0]];
@@ -54,8 +68,7 @@ export async function replyToOperatorQuestion(workflowId: string, requestId: str
   entry.sending = true;
   try {
     if (entry.respond) {
-      const delivered = entry.respond({ answers: Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, { answers: a }])) });
-      if (delivered === false) throw new Error('Codex connection closed.');
+      if (entry.respond(answers) === false) throw new Error('Agent connection closed.');
     } else {
       if (!sendInput) throw new Error('The question reply channel is unavailable.');
       // Async agent-message questions have no pending RPC. Send an ordinary
@@ -63,8 +76,8 @@ export async function replyToOperatorQuestion(workflowId: string, requestId: str
       await sendInput('Answers to your questions:\n' + entry.state.questions.map((q) => `${q.question}\nAnswer: ${answers[q.id][0]}`).join('\n\n'), entry.state);
     }
     if (pending.get(requestId) === entry) {
-      const publicAnswers = Object.fromEntries(entry.state.questions.map((q) => [q.id, q.secret ? ['[redacted]'] : answers[q.id]]));
-      entry.owner.finish(entry, { ...entry.state, status: 'answered', answers: publicAnswers });
+      const publicAnswers = Object.fromEntries(entry.state.questions.filter(q => Object.hasOwn(answers, q.id)).map(q => [q.id, q.secret ? ['[redacted]'] : answers[q.id]]));
+      entry.finish({ ...entry.state, status: 'answered', answers: publicAnswers });
     }
     return { ok: true };
   } catch {
@@ -78,9 +91,9 @@ export function dismissOperatorQuestion(workflowId: string, requestId: string): 
   if (entry.sending) return { ok: false, error: 'An answer is already being delivered.' };
   entry.sending = true;
   try {
-    if (entry.respond && entry.respond({ answers: {} }) === false) throw new Error('Codex connection closed.');
+    if (entry.respond?.(null) === false) throw new Error('Agent connection closed.');
     if (pending.get(requestId) !== entry) return { ok: false, error: 'This question is no longer pending.' };
-    entry.owner.finish(entry, { ...entry.state, status: 'cancelled', reason: 'Dismissed by the operator.' });
+    entry.finish({ ...entry.state, status: 'cancelled', reason: 'Dismissed by the operator.' });
     return { ok: true };
   } catch {
     return { ok: false, error: 'The dismissal could not be delivered. The question is still pending.' };
@@ -98,7 +111,8 @@ export class CodexOperatorQuestions {
     if (p.isBlocking !== undefined && typeof p.isBlocking !== 'boolean') throw new Error('Invalid blocking flag.');
     if ([...this.ids].some((id) => pending.get(id)?.rpcId === req.id)) throw new Error('Duplicate question request.');
     const questions = parseQuestions(p.questions);
-    this.add({ threadId: p.threadId, turnId: p.turnId, itemId: p.itemId, mode: p.isBlocking === false ? 'async' : 'blocking', questions }, respond, req.id);
+    this.add({ threadId: p.threadId, turnId: p.turnId, itemId: p.itemId, mode: p.isBlocking === false ? 'async' : 'blocking', questions },
+      (answers) => respond({ answers: Object.fromEntries(Object.entries(answers ?? {}).map(([id, a]) => [id, { answers: a }])) }), req.id);
   }
 
   acceptAsync(threadId: string, turnId: string, item: { id: string; questions?: unknown }): void {
@@ -119,7 +133,7 @@ export class CodexOperatorQuestions {
   private add(data: Pick<OperatorQuestionState, 'threadId' | 'turnId' | 'itemId' | 'mode' | 'questions'>, respond?: Pending['respond'], rpcId?: JsonRpcId): void {
     if (this.ids.size >= 16) throw new Error('Too many pending questions.');
     const state: OperatorQuestionState = { ...data, requestId: randomUUID(), provider: this.provider, status: 'pending', createdAt: Date.now() };
-    const entry: Pending = { workflowId: this.workflowId, state, respond, rpcId, publish: this.publish, owner: this, sending: false };
+    const entry: Pending = { workflowId: this.workflowId, state, respond, rpcId, publish: this.publish, finish: (next) => this.finish(entry, next), sending: false };
     this.ids.add(state.requestId); pending.set(state.requestId, entry); this.publish(state);
   }
 
@@ -148,7 +162,7 @@ export class CodexOperatorQuestions {
       const p = pending.get(id);
       if (!p || (rpcOnly && p.rpcId === undefined)) continue;
       this.finish(p, { ...p.state, status: 'cancelled', reason });
-      p.respond?.({ answers: {} });
+      p.respond?.(null);
     }
   }
 }

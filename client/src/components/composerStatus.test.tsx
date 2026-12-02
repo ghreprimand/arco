@@ -248,3 +248,55 @@ test('the upload from phone control opens the local picker in mobile view and th
     delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
   }
 });
+
+test('an all-optional Gemini question can send an empty answer or be dismissed', async () => {
+  const { OperatorQuestionNotice } = await import('./OperatorQuestionNotice');
+  const { useAppStore } = await import('../stores/appStore');
+  const dom = new JSDOM('<div id="question"></div>', { url: 'http://localhost/', pretendToBeVisual: true });
+  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const saved = Object.getOwnPropertyDescriptors(globalThis);
+  const before = useAppStore.getState();
+  const storage = useAppStore.persist.getOptions().storage;
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  useAppStore.persist.setOptions({ storage: { getItem: () => null, setItem() {}, removeItem() {} } });
+  const sent: unknown[] = [];
+  useAppStore.setState({
+    connected: true,
+    jobs: { fixture: job({ snapshotReceived: true, messages: [], reviews: [], handoffs: [] }) },
+    updateMessage: () => {},
+    wsSendRaw: message => { sent.push(message); },
+  });
+  const host = document.getElementById('question')!;
+  const root = createRoot(host);
+  const render = (requestId: string) => createElement(OperatorQuestionNotice, {
+    key: requestId,
+    workflowId: 'fixture',
+    question: {
+      requestId, provider: 'antigravity-cli', threadId: 'session', turnId: 'turn', itemId: requestId,
+      mode: 'blocking', status: 'pending', createdAt: 1,
+      questions: [{ id: 'format', header: '', question: 'Which format?', optional: true, allowOther: false, secret: false }],
+    },
+  });
+  try {
+    await act(async () => root.render(render('send')));
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    assert.equal(submit.disabled, false);
+    await act(async () => submit.click());
+    await act(async () => root.render(render('dismiss')));
+    const dismiss = [...host.querySelectorAll('button')].find(button => button.textContent === 'DISMISS')!;
+    await act(async () => dismiss.click());
+    assert.deepEqual(sent, [
+      { type: 'operator_question_reply', workflowId: 'fixture', requestId: 'send', answers: {} },
+      { type: 'operator_question_dismiss', workflowId: 'fixture', requestId: 'dismiss' },
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    useAppStore.setState(before, true);
+    useAppStore.persist.setOptions({ storage });
+    for (const key of Object.keys(globals)) {
+      if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});

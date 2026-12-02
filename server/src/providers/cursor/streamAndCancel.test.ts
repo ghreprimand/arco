@@ -107,6 +107,68 @@ test('Antigravity does not stream session-load history as a new answer', async t
  proc.spawn('next'); await result; assert.deepEqual(chunks, ['new answer']);
 });
 
+test('Antigravity returns an operator answer to the active ACP turn', { timeout: 10000 }, async t => {
+ const { mkdtempSync, mkdirSync, rmSync } = await import('node:fs');
+ const { tmpdir } = await import('node:os');
+ const { join } = await import('node:path');
+ const { AntigravityProvider } = await import('../antigravity/index.js');
+ const { pendingOperatorQuestions, replyToOperatorQuestion, setOperatorQuestionPublisher } = await import('../codex-appserver/operatorQuestions.js');
+ const dir = mkdtempSync(join(tmpdir(), 'arco-agy-question-'));
+ const root = join(dir, 'state');
+ mkdirSync(root);
+ const fixturePath = installAgyFixture(dir, `
+   const assert = require('node:assert/strict');
+   if (process.argv[2] === '--version') { console.log('1.5.21'); process.exit(0); }
+   const rl = require('node:readline').createInterface({ input: process.stdin });
+   const send = msg => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\\n');
+   let promptId;
+   rl.on('line', line => {
+     const m = JSON.parse(line);
+     if (m.method === 'initialize') assert.ok(m.params.clientCapabilities.elicitation.form);
+     if (m.method === 'session/new') return send({ id: m.id, result: { sessionId: 'session', configOptions: [
+       { id: 'model', options: [{ value: 'gemini-fixture' }] }, { id: 'mode', options: [{ value: 'default' }] },
+     ] } });
+     if (m.method === 'session/prompt') {
+       promptId = m.id;
+       return send({ id: 'format', method: 'elicitation/create', params: { sessionId: 'session', mode: 'form', message: 'Which format?',
+         requestedSchema: { type: 'object', required: ['format'], properties: {
+           format: { type: 'string', oneOf: [{ title: 'Table', const: 'table' }] }, format_other: { type: 'string' },
+         } },
+       } });
+     }
+     if (m.id === 'format') {
+       assert.deepEqual(m.result, { action: 'accept', content: { format: 'table' } });
+       return send({ id: promptId, result: { stopReason: 'end_turn' } });
+     }
+     send({ id: m.id, result: {} });
+   });`);
+ const priorPath = process.env.PATH, priorHome = process.env.ARCO_HOME;
+ process.env.PATH = fixturePath;
+ process.env.ARCO_HOME = root;
+ const worker = AntigravityProvider.create('fixture', { provider: 'antigravity-cli', model: 'gemini-fixture', effort: 'low', cwd: dir, workflowId: 'gemini-question', interactionMode: 'agent', antigravityInteractive: true });
+ t.after(() => {
+   worker.kill();
+   setOperatorQuestionPublisher(() => {});
+   process.env.PATH = priorPath;
+   process.env.ARCO_HOME = priorHome;
+   removeFixture(rmSync, dir);
+ });
+ const result = new Promise<void>((resolve, reject) => { worker.once('result', () => resolve()); worker.on('error', reject); });
+ const pending = new Promise<string>((resolve, reject) => {
+   setOperatorQuestionPublisher((_workflowId, state) => { if (state.status === 'pending') resolve(state.requestId); });
+   worker.once('error', reject);
+ });
+ worker.spawn('Ask the question.');
+ const requestId = await pending;
+ const [question] = pendingOperatorQuestions('gemini-question');
+ assert.equal(question.provider, 'antigravity-cli');
+ assert.deepEqual(question.questions.map(q => q.optional), [false, true]);
+ assert.equal(worker.status, 'running');
+ assert.deepEqual(await replyToOperatorQuestion('gemini-question', requestId, { format: ['Table'] }), { ok: true });
+ await result;
+ assert.deepEqual(pendingOperatorQuestions('gemini-question'), []);
+});
+
 test('Antigravity refuses noninteractive, non-Gemini and Arco-home launches', async t => {
  const { AntigravityProvider } = await import('../antigravity/index.js');
  const { mkdtempSync, rmSync } = await import('node:fs');
@@ -143,12 +205,49 @@ test('Antigravity sends the submitted text and attachment without Arco prompt in
  const sent=JSON.parse(readFileSync(capture,'utf8'));assert.equal(sent[0].text,'  OPERATOR TEXT\n');assert.match(sent[1].text,/ATTACHMENT CONTENT/);assert.doesNotMatch(JSON.stringify(sent),/HIDDEN ARCO INSTRUCTIONS/);
 });
 
-test('Antigravity passes scoped MCP servers to new and resumed ACP sessions', async t => {
+test('Antigravity gives interactive sessions scoped MCP and keeps the handoff writer noninteractive', { timeout: 10000 }, async t => {
  const { mkdtempSync, mkdirSync, readFileSync, rmSync } = await import('node:fs');
  const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
  const { AntigravityProvider } = await import('../antigravity/index.js');
  const dir=mkdtempSync(join(tmpdir(),'arco-agy-mcp-')), root=join(dir,'state');mkdirSync(root);const capture=join(dir,'sessions.jsonl');
- const fixturePath=installAgyFixture(dir, `const fs=require('fs');const rl=require('readline').createInterface({input:process.stdin});rl.on('line',line=>{const m=JSON.parse(line);let result={};if(m.method==='session/new'||m.method==='session/load'){fs.appendFileSync(${JSON.stringify(capture)},JSON.stringify({method:m.method,params:m.params})+'\\n');result={sessionId:'s',configOptions:[{id:'model',options:[{value:'gemini-fixture'}]},{id:'mode',options:[{value:'default'}]}]}}if(m.method==='session/prompt')result={stopReason:'end_turn'};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')});`);
+ const fixturePath = installAgyFixture(dir, `
+   const assert = require('node:assert/strict');
+   const fs = require('node:fs');
+   const writer = process.argv.includes('--agent');
+   if (process.argv[2] === '--version') { console.log('1.5.21'); process.exit(0); }
+   const rl = require('node:readline').createInterface({ input: process.stdin });
+   const send = msg => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\\n');
+   let promptId;
+   rl.on('line', line => {
+     const m = JSON.parse(line);
+     if (writer && m.method === 'initialize') assert.deepEqual(m.params.clientCapabilities, {});
+     if (writer && m.method === 'session/prompt') {
+       promptId = m.id;
+       send({ id: 'permission', method: 'session/request_permission', params: { sessionId: 's' } });
+       return send({ id: 'question', method: 'elicitation/create', params: {
+         sessionId: 's', mode: 'form', message: 'Which format?',
+         requestedSchema: { type: 'object', properties: { format: { type: 'string' } } },
+       } });
+     }
+     if (m.id === 'permission') {
+       assert.deepEqual(m.result, { outcome: { outcome: 'cancelled' } });
+       return;
+     }
+     if (m.id === 'question') {
+       assert.equal(m.error?.code, -32601);
+       return send({ id: promptId, result: { stopReason: 'end_turn' } });
+     }
+     let result = {};
+     if (m.method === 'session/new' || m.method === 'session/load') {
+       fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify({ method: m.method, params: m.params }) + '\\n');
+       result = { sessionId: 's', configOptions: [
+         { id: 'model', options: [{ value: 'gemini-fixture' }] }, { id: 'mode', options: [{ value: 'default' }] },
+       ] };
+     }
+     if (m.method === 'session/prompt') result = { stopReason: 'end_turn' };
+     send({ id: m.id, result });
+   });
+ `);
  const priorPath=process.env.PATH,priorHome=process.env.ARCO_HOME;process.env.PATH=fixturePath;process.env.ARCO_HOME=root;
  t.after(()=>{process.env.PATH=priorPath;process.env.ARCO_HOME=priorHome;removeFixture(rmSync, dir);});
  for(const resumeSessionId of [undefined,'previous']){const proc=AntigravityProvider.create('fixture',{provider:'antigravity-cli',model:'gemini-fixture',effort:'low',cwd:dir,workflowId:'mcp-fixture',interactionMode:'agent',antigravityInteractive:true,resumeSessionId} as WorkerConfig);const done=new Promise<void>((resolve,reject)=>{proc.once('result',()=>resolve());proc.once('error',reject)});proc.spawn('hello');await done;}

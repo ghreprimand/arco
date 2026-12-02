@@ -1221,6 +1221,21 @@ Antigravity CLI runs the installed `agy acp` program for an interactive Agent ta
 
 Arco sends the submitted text and attachments. When a plan is attached, it adds a visible line naming the plan and its file; the line notes edits since the last successful turn. The first turn also lists available Arco skills and their files in a collapsed conversation line; expand it to read the full list. Each Gemini sub-agent start appears as a compact conversation line with its role and prompt. The CLI loads the project's `AGENTS.md` and `GEMINI.md` and its installed skills itself. TUNE MD defaults to `AGENTS.md`. Arco's workflow-scoped file and plan tools are available through MCP in Agent tabs, saved Chats and cluster members; members also get the cluster tools. Use the CLI's native skill installation to add skills. Arco skill picks, tab pins and cluster pins are not sent to Gemini.
 
+For an optional native skill, review this example and save it as `.agents/skills/arco-cluster-tools/SKILL.md` in the project using [Antigravity's workspace skill layout](https://antigravity.google/docs/skills). It gives a member a short reference when asked to use the cluster tools.
+
+```markdown
+---
+name: arco-cluster-tools
+description: Use when asked to read Arco cluster mail or work with the shared plan or board.
+---
+
+Follow the role shown in the conversation. Use peer_read for assigned mail,
+cluster_plan_read for shared requirements, and cluster_task_list for the
+board. If a tool is unavailable, report which operation it prevented.
+```
+
+When Gemini asks a supported clarification in an Agent tab, saved Chat or regular cluster member, the question card pauses the turn. Pick or type an answer and select SEND ANSWERS to resume it. Optional fields can be left blank, including when every field is optional. DISMISS declines the question. STOP cancels the turn.
+
 NORTH STAR and GOAL RUN are not offered for Antigravity; its turns do not use them. The /goal composer command reports that they are unavailable.
 
 Only Gemini models advertised by the CLI are offered. Effort uses the ACP thinking level. Permission requests follow the tab's AUTO or SAFE setting. AUTO approves once; SAFE asks. Tool activity appears in the conversation. Scheduling is not offered in Arco's command menu, and a scheduling permission request is refused. The CLI can perform operations without a permission request according to its own configuration, so Arco cannot promise to stop every unattended action.
@@ -1229,7 +1244,7 @@ After each turn, Arco records the finished filenames for that workflow and ACP s
 
 For a saved Antigravity Chat, the working folder is `ARCO_HOME/chat-workspaces/<chat-id>`, separate from Chat history. OPEN FOLDER shows its files. Deleting the Chat also deletes this working folder; save wanted files elsewhere first. An Agent tab starts in its chosen working folder. The folder is a starting location, not a security boundary: with AUTO, tools can reach what the user's account can reach.
 
-The Versions menu shows the installed Antigravity CLI version and its latest available version. Selecting the row runs `agy update`. Hover or focus G to open usage; touch or click also opens it. Each opening reads usage again, and REFRESH also reads it. The previous reading remains visible while it updates. It shows the available model pools as percentage-used bars and reset times, or a fallback when usage is unavailable. COMPACT sends `/compact` to the current Gemini session and reports the provider's reply and context size when available. For Agent tabs, including regular cluster members, AUTO-COMPACTION sends the same command when a finished turn reports retained context at or above the selected threshold. After an attempt, Arco waits for a fresh reading more than five percentage points below the threshold before it can compact automatically in that session again. An isolated Gemini researcher uses manual COMPACT in its sandbox. Provider and Off leave the CLI's own policy in use.
+The ANTIGRAVITY row in Versions shows the installed and latest versions. Latest unavailable means the public release number could not be read. Selecting the row runs `agy update` and checks the installed version again. Hover or focus G to open usage; touch or click also opens it. Each opening reads usage again, and REFRESH also reads it. The previous reading remains visible while it updates. It shows the available model pools as percentage-used bars and reset times, or a fallback when usage is unavailable. COMPACT sends `/compact` to the current Gemini session and reports the provider's reply and context size when available. For Agent tabs, including regular cluster members, AUTO-COMPACTION sends the same command when a finished turn reports retained context at or above the selected threshold. After an attempt, Arco waits for a fresh reading more than five percentage points below the threshold before it can compact automatically in that session again. An isolated Gemini researcher uses manual COMPACT in its sandbox. Provider and Off leave the CLI's own policy in use.
 
 Arco does not copy this sign-in or call Google for quota. ACP token and context usage are shown; remaining quota comes from the CLI usage command. A Gemini model can be a cluster member in any role; AUTO-PICKUP can wake it for eligible incoming mail in ordinary clusters. Mail from it waits for NUDGE (see [Gemini members](PROTOCOL_CLUSTER.md#gemini-members)). It can be a Research Director, and on Linux a researcher inside the worker sandbox with the separate GEMINI FOR RESEARCH sign-in, whose file Arco copies into the researcher's private home for each turn (see [Gemini researchers](RESEARCH.md#gemini-researchers)). This provider is not offered for reviewers. HANDOFF sends the saved document as the opening turn of a new Gemini ACP session. For ORIGINAL WORKER, the same Gemini model writes from the saved transcript in a fresh reply-only session. FRESH SUMMARIZER can also select Gemini. The writer runs in a temporary folder without Arco tools. The older `antigravity` provider remains retired and its saved work is not silently changed.
 

@@ -6,10 +6,11 @@ export interface OperatorQuestion {
   options?: Array<{ label: string; description: string }>;
   allowOther: boolean;
   secret: boolean;
+  optional?: boolean;
 }
 export interface OperatorQuestionState {
   requestId: string;
-  provider: 'codex';
+  provider: 'codex' | 'antigravity-cli';
   threadId: string;
   turnId: string;
   itemId: string;

@@ -11,14 +11,15 @@ export function OperatorQuestionNotice({ workflowId, question, error }: { workfl
   useEffect(() => { if (error || !connected || question.status !== 'pending') setSending(false); }, [error, question.status, connected]);
   useEffect(() => { if (question.status !== 'pending') setAnswers({}); }, [question.status]);
   const pending = question.status === 'pending';
-  const ready = question.questions.every((q) => answers[q.id]?.trim());
+  const answered = question.questions.filter(q => answers[q.id]?.trim());
+  const ready = question.questions.every(q => q.optional || answers[q.id]?.trim());
   const disabled = !pending || !connected || !send || sending;
   const submit = () => {
     if (disabled || !ready) return;
     updateMessage(workflowId, `operator-question-${question.requestId}`, { operatorQuestionError: undefined });
     setSending(true);
     send!({ type: 'operator_question_reply', workflowId, requestId: question.requestId,
-      answers: Object.fromEntries(question.questions.map((q) => [q.id, [answers[q.id]]])) });
+      answers: Object.fromEntries(answered.map(q => [q.id, [answers[q.id]]])) });
   };
   const dismiss = () => {
     if (disabled) return;
@@ -28,11 +29,11 @@ export function OperatorQuestionNotice({ workflowId, question, error }: { workfl
   };
   return <div id={`operator-question-${question.requestId}`} data-question-card="" style={{ borderLeft: '2px solid var(--color-accent-secondary)', padding: '10px 12px', background: 'var(--color-bg-sunken)', marginBottom: 12 }}>
     <div className="display-font" style={{ color: 'var(--color-accent-secondary)', fontSize: 11, letterSpacing: 1, marginBottom: 8 }}>
-      {question.provider.toUpperCase()} · {pending ? question.mode === 'blocking' ? 'WAITING FOR YOUR ANSWER' : 'QUESTION · AGENT CAN CONTINUE' : question.status.toUpperCase()}
+      {question.provider === 'antigravity-cli' ? 'GEMINI' : 'CODEX'} · {pending ? question.mode === 'blocking' ? 'WAITING FOR YOUR ANSWER' : 'QUESTION · AGENT CAN CONTINUE' : question.status.toUpperCase()}
     </div>
     <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
       {question.questions.map((q, i) => <fieldset key={q.id} disabled={disabled} style={{ border: 0, padding: 0, margin: '0 0 12px', minWidth: 0 }}>
-        <legend data-question-prose="" style={{ color: 'var(--color-text-primary)', fontSize: 13, whiteSpace: 'pre-wrap', marginBottom: 6 }}>{q.header && <strong>{q.header} · </strong>}{q.question}</legend>
+        <legend data-question-prose="" style={{ color: 'var(--color-text-primary)', fontSize: 13, whiteSpace: 'pre-wrap', marginBottom: 6 }}>{q.header && <strong>{q.header} · </strong>}{q.question}{q.optional && ' (optional)'}</legend>
         {pending ? <>
           {q.options?.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
             {q.options.map((o, index) => <button key={index} type="button" onClick={() => setAnswers((a) => ({ ...a, [q.id]: o.label }))}

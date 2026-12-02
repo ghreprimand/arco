@@ -315,7 +315,8 @@ export function ProvidersPopover({ open: controlledOpen, onOpenChange }: { open?
             // For llama.cpp the lifecycle manager owns the spawned server, so we
             // know exactly which model is in VRAM — surface it on the row.
             const llamacppLoadedAlias = isLlamacpp ? (llamacppLive?.loadedModel ?? null) : null;
-            const baseTitle = isAntigravity ? `agy ${version}${outdated ? ` → ${latest} available` : ''} (click to run agy update)` : broken
+            const latestAntigravity = latest ? `Latest v${latest}` : 'Latest unavailable';
+            const baseTitle = isAntigravity ? `agy ${broken ? 'not running' : `v${version}`} · ${latestAntigravity} (click to run agy update)` : broken
               ? `${label} is installed but is not responding to --version: click for update options and the error`
               : isDeepSeek
                 ? `Xolotl checkout ${version}${outdated ? ' · upstream revision differs' : ''}. Click for source changes inside Arco. This does not update or rebuild the engine.`
@@ -375,7 +376,10 @@ export function ProvidersPopover({ open: controlledOpen, onOpenChange }: { open?
                 }}
               >
                 <span style={{ fontSize: '9px', letterSpacing: '1.5px', color: 'var(--color-fg-muted)', whiteSpace: 'nowrap' }}>{label}</span>
-                <span style={{ fontSize: '10px', color: versionColor }}>{versionDisplay}</span>
+                <span style={{ fontSize: '10px', color: versionColor, textAlign: 'right' }}>
+                  {versionDisplay}
+                  {isAntigravity && <span style={{ display: 'block', color: 'var(--color-fg-muted)', letterSpacing: 'normal' }}>{latestAntigravity}</span>}
+                </span>
               </button>
               {isCursor && <a href="https://cursor.com/docs/cli/changelog" target="_blank" rel="noopener noreferrer" aria-label="Cursor CLI changelog" data-help="header.cursor-changelog" style={{ alignSelf: 'flex-end', padding: '4px', fontSize: '9px', lineHeight: 1.4 }}>CURSOR CHANGELOG ↗</a>}
               </span>
