@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync,mkdirSync,readFileSync,rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -8,15 +8,31 @@ import { spawnSync } from 'node:child_process';
 const url=(relative:string)=>new URL(relative,import.meta.url).href;
 
 function runServerFixture(code: string): unknown {
- const root=mkdtempSync(join(tmpdir(),'arco-task-model-'));const home=join(root,'home'),cwd=join(root,'project'),report=join(root,'report.json');mkdirSync(home);mkdirSync(cwd);
+ const root=mkdtempSync(join(tmpdir(),'arco-task-model-'));const home=join(root,'home'),cwd=join(root,'project'),report=join(root,'report.json');
+ const stdoutFile=join(root,'stdout.log'),stderrFile=join(root,'stderr.log');
+ mkdirSync(home);mkdirSync(cwd);
  const env:NodeJS.ProcessEnv={HOME:home,USERPROFILE:home,ARCO_HOME:join(home,'.arco'),CODEX_HOME:join(home,'.codex'),CLAUDE_CONFIG_DIR:join(home,'.claude'),XDG_CONFIG_HOME:join(home,'.config'),XDG_DATA_HOME:join(home,'.local','share'),XDG_CACHE_HOME:join(home,'.cache'),PATH:root,ARCO_PORT:'0',ARCO_HOST:'localhost',ARCO_UPDATE_CHECK:'0',ARCO_TEST:'1',ARCO_TEST_NO_AUTO_TURN_DISPATCH:'1',ARCO_TASK_FIXTURE_CWD:cwd,ARCO_TASK_FIXTURE_REPORT:report};
  for(const key of ['SystemRoot','SYSTEMROOT','windir','WINDIR','ComSpec','COMSPEC','PATHEXT'])if(process.env[key]!==undefined)env[key]=process.env[key];
+ let outFd:number|undefined,errFd:number|undefined;
  try {
-  const result=spawnSync(process.execPath,['--conditions','development','--import','tsx','--input-type=module','-e',code],{cwd:process.cwd(),env,encoding:'utf8',timeout:30000,maxBuffer:128*1024});
-  const value=JSON.parse(readFileSync(report,'utf8'));
-  assert.equal(result.status,0,JSON.stringify(value));
-  return value;
- } finally {rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+  outFd=openSync(stdoutFile,'w');errFd=openSync(stderrFile,'w');
+  // Use SIGKILL and file-backed stdio: server/src/index.ts traps SIGTERM, and
+  // piped stdio can wait on grandchildren while blocking --test-timeout.
+  const result=spawnSync(process.execPath,['--conditions','development','--import','tsx','--input-type=module','-e',code],{cwd:process.cwd(),env,stdio:['ignore',outFd,errFd],timeout:30000,killSignal:'SIGKILL'});
+  closeSync(outFd);outFd=undefined;closeSync(errFd);errFd=undefined;
+  const hasReport=existsSync(report);
+  const rawReport=hasReport?readFileSync(report,'utf8'):'';
+  if(result.error||result.signal||result.status!==0||!hasReport){
+   const stdout=existsSync(stdoutFile)?readFileSync(stdoutFile,'utf8').slice(-2000):'';
+   const stderr=existsSync(stderrFile)?readFileSync(stderrFile,'utf8').slice(-2000):'';
+   assert.fail(`fixture child failed: ${JSON.stringify({status:result.status,signal:result.signal,error:result.error?.message,hasReport,report:rawReport.slice(-1000),stdout,stderr})}`);
+  }
+  return JSON.parse(rawReport);
+ } finally {
+  if(outFd!==undefined)try{closeSync(outFd);}catch{}
+  if(errFd!==undefined)try{closeSync(errFd);}catch{}
+  rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});
+ }
 }
 
 // Exercise the callback registered by the real server entry point, with only
