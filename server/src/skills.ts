@@ -41,7 +41,7 @@ export interface SkillRef { scope: SkillScope; slug: string }
 // from the SKILLS menu; model-invoked entries also appear in the manifest.
 export type PickedSkillScope = SkillScope | 'builtin';
 export interface BuiltinSkillSummary { slug: string; name: string; description: string; scope: 'builtin'; operatorOnly: boolean; off?: boolean; replaced?: boolean; path?: string }
-const OPERATOR_BUILTINS = new Set(['grill-me', 'grill-with-docs', 'wait-what', 'retro']);
+const OPERATOR_BUILTINS = new Set(['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'code-review']);
 export function listBuiltinSkills(): BuiltinSkillSummary[] {
   return [...ARCO_BUILTIN_SKILLS.map(s => ({ slug: s.slug, name: s.name, description: s.description, scope: 'builtin' as const, operatorOnly: s.operatorOnly })), ...THIRD_PARTY_SKILL_FILES.map(({ slug, files }) => {
     const parsed = parseSkillFile(files['SKILL.md']);

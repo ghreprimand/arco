@@ -573,6 +573,7 @@ export const configuration: Section[] = [
     <li><Code>grill-with-docs</Code> - Use for that interview while also recording glossary terms and decisions.</li>
     <li><Code>wait-what</Code> - Use when the last message did not land and needs a re-pitch.</li>
     <li><Code>retro</Code> - Use to run a retrospective on a coding session.</li>
+    <li><Code>code-review</Code> - Review a specific diff against project standards and a supplied spec or linked board task and plan. The agent reports findings without changing files.</li>
     <li><Code>grilling</Code> - Use when stress-testing a plan, decision or idea (model-invoked).</li>
     <li><Code>domain-modeling</Code> - Use when discussing terminology or writing or editing a glossary or ADR (model-invoked).</li>
     <li><Code>proportionate-testing</Code> - Arco's MODEL skill for choosing how much to test: one test per real fault, one happy-path browser check per journey, and approval before new suites, gates, tooling or CI checks. It sets scope; tdd describes how to write one test. The operator's instructions take priority.</li>

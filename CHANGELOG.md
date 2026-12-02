@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- The built-in code-review skill reviews a chosen change against its spec and project standards without changing files. The domain-modeling templates clarify related glossary terms and replaced decisions.
+
 - Development log archive links display the full month and year.
 
 - The GitHub connection recovery message and controls are easier to read in light themes.

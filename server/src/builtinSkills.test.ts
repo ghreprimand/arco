@@ -20,7 +20,8 @@ test('built-ins expose model skills and their read-only supporting files', async
     assert.match(`${prompt.systemPrompt ?? ''}\n${prompt.appendSystemPrompt ?? ''}`, /name="domain-modeling"/);
   }
   for (const name of ['grilling', 'domain-modeling', 'tdd', 'diagnosing-bugs', 'codebase-design', 'prototype', 'writing-for-agents']) assert.match(manifest, new RegExp(`name="${name}"`));
-  for (const name of ['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'architecture-review']) assert.doesNotMatch(manifest, new RegExp(`name="${name}"`));
+  for (const name of ['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'code-review', 'architecture-review']) assert.doesNotMatch(manifest, new RegExp(`name="${name}"`));
+  assert.equal(catalog.builtin.find((s) => s.slug === 'code-review')?.operatorOnly, true);
   const model = catalog.builtin.find((s) => s.slug === 'domain-modeling')!;
   assert.match(readFileSync(model.path!, 'utf8'), /GLOSSARY/);
   assert.match(skills.readBuiltinVirtualFile(join(model.path!, '..', 'GLOSSARY-FORMAT.md'))!, /Glossary/i);
@@ -54,7 +55,7 @@ test('user skill replaces a built-in; OFF removes it from the manifest', async (
 });
 
 test('editable copies include linked reference files', async () => {
-  for (const slug of ['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'grilling', 'domain-modeling', 'tdd', 'diagnosing-bugs', 'codebase-design', 'prototype', 'writing-for-agents']) {
+  for (const slug of ['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'code-review', 'grilling', 'domain-modeling', 'tdd', 'diagnosing-bugs', 'codebase-design', 'prototype', 'writing-for-agents']) {
     const copy = await skills.copyBuiltinSkill(slug, 'project', cwd);
     assert.equal(copy.name, slug);
     if (slug === 'tdd') assert.match(readFileSync(join(copy.path, '..', 'tests.md'), 'utf8'), /test/i);
