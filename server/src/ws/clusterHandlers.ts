@@ -60,7 +60,7 @@ import { researchSandboxAvailable } from '../workers/researchSandboxAvailability
 import { cursorIsolationReason } from '../providers/cursor/isolatedVersion.js';
 import { codexResearchVersionReason, installedCodexVersion } from '../providers/codexVersion.js';
 
-import { getCatalog as getClaudeNativeCatalog } from '../providers/claude-native/catalog.js';
+import { getCatalog as getClaudeNativeCatalog, resolveClaudeAliasFromCatalog } from '../providers/claude-native/catalog.js';
 import { getCodexCatalog } from '../providers/codex-appserver/catalog.js';
 import {
   broadcastCluster,
@@ -1472,7 +1472,8 @@ export async function isKnownCatalogModel(provider: ClusterMemberProvider, model
     if (provider === 'claude') {
       const snap = await getClaudeNativeCatalog(false);
       if (snap.models.length > 0) {
-        return snap.models.some((m) => m.id === modelId);
+        const resolvedModel = resolveClaudeAliasFromCatalog(modelId);
+        return snap.models.some((m) => m.id === modelId || m.id === resolvedModel);
       }
     } else if (provider === 'codex') {
       const snap = await getCodexCatalog(false);

@@ -605,7 +605,9 @@ export const miscHelp: Record<string, HelpEntry> = {
         <p>
           Click a pill to apply that preset: it overwrites the MEMBERS list,
           and (only if the CLUSTER NAME field is blank) seeds it from the
-          preset's name template. Click <C>×</C> to delete after a confirm.
+          preset's name template. A saved Claude family alias such as Sonnet
+          follows that family when its model is available. Edit the member to
+          select a specific model. Click <C>×</C> to delete after a confirm.
           Click <C>+ SAVE AS PRESET</C> to save the current cluster shape
           under a new name: the button is disabled until you have ≥2 members
           each with a model.

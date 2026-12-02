@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { clusterDirectorProblem } from '@arco/shared';
+import { clusterDirectorProblem, type WorkflowConfig } from '@arco/shared';
 import { installIsolatedTestHome } from '../testSupport/isolatedHome.js';
 
 const home = mkdtempSync(join(tmpdir(), 'arco-member-creation-'));
@@ -276,6 +276,62 @@ test('oversized replacement history creates a fresh member with newest whole tur
     }
     assert.equal(messages.some(message => message.type === 'error'), false);
   } finally { sessions.delete(ws); for (const id of ids) { workflows.delete(id); workflowCwds.delete(id); } }
+});
+
+test('scratch creation accepts a Claude family alias backed by the current catalog', async (t) => {
+  const handlers = await import('./clusterHandlers.js');
+  const { saveTokens, clearTokens } = await import('../providers/claude-native/auth.js');
+  const { workflows } = await import('../server/state.js');
+  await saveTokens({ accessToken: 'fixture-catalog', refreshToken: 'fixture-refresh', expiresAt: Date.now() + 3_600_000, obtainedAt: 1, tokenType: 'Bearer', scope: 'fixture' });
+  t.after(clearTokens);
+  t.mock.method(globalThis, 'fetch', async (input: URL | string | Request) => {
+    assert.equal(String(input), 'https://api.anthropic.com/v1/models?limit=1000');
+    return Response.json({ data: [
+      { id: 'claude-opus-4-8', display_name: 'Fixture Opus' },
+      { id: 'claude-sonnet-5', display_name: 'Fixture Sonnet' },
+    ] });
+  });
+
+  const configs: WorkflowConfig[] = [];
+  const ids: string[] = [];
+  t.after(() => { for (const id of ids) workflows.delete(id); });
+  handlers.initClusterHandlers({
+    handleUserMessage: async () => {},
+    handleRemoveWorkflow: () => {},
+    assertAllMembersClaudeOrCodex: async () => null,
+    createBlankNativeWorkflow: async (_ws, _session, config) => {
+      const id = randomUUID();
+      configs.push(config);
+      ids.push(id);
+      workflows.set(id, { config, observers: new Set(), busy: false, primary: { provider: 'claude' } } as never);
+      return id;
+    },
+  });
+  const messages: Array<{ type: string; message?: string }> = [];
+  const ws = { readyState: 1, OPEN: 1, send: (raw: string) => messages.push(JSON.parse(raw)) } as never;
+  const session = { id: 'fixture', workflowIds: new Set(), clusterIds: new Set(), clusterObserved: new Map() } as never;
+  const create = (provider: 'claude' | 'codex', model: string) => handlers.handleClusterCreateFromScratch(ws, session, {
+    type: 'cluster_create_from_scratch', cwd: home, members: [
+      { provider: 'claude', model: 'claude-opus-4-8' },
+      { provider, model },
+    ],
+  });
+
+  await create('claude', 'claude-sonnet-missing');
+  assert.equal(messages.findLast((m) => m.type === 'error')?.message,
+    'cluster_create_from_scratch rejected: member[1] unknown_model:claude-sonnet-missing');
+  await create('claude', 'haiku');
+  assert.equal(messages.findLast((m) => m.type === 'error')?.message,
+    'cluster_create_from_scratch rejected: member[1] unknown_model:haiku');
+  await create('codex', 'sonnet');
+  assert.equal(messages.findLast((m) => m.type === 'error')?.message,
+    'cluster_create_from_scratch rejected: member[1] provider_model_mismatch:codex:sonnet');
+  assert.equal(configs.length, 0);
+
+  messages.length = 0;
+  await create('claude', 'sonnet');
+  assert.equal(messages.some((m) => m.type === 'cluster_created'), true, JSON.stringify(messages));
+  assert.deepEqual(configs.map((config) => config.primaryModel), ['claude-opus-4-8', 'sonnet']);
 });
 
 test.after(async () => {

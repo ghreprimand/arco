@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Cluster creation accepts Claude family aliases such as Sonnet when their model is available in the catalog.
+
 - Clicking a blocked filename in Workspace Outputs explains the refusal and points to Download.
 
 - Short tool names in AGENT > ACTIVITY leave more room for commands and output.

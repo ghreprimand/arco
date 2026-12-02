@@ -421,7 +421,9 @@ export const gettingStarted: Section[] = [
   <strong>Apply</strong> - click a pill. The MEMBERS list is overwritten with the
   preset's members (each as a fresh draft row). If the CLUSTER NAME field is blank,
   it is seeded from the preset's name template; an already-typed name is never
-  overwritten.
+  overwritten. A saved Claude family alias such as Sonnet follows that family
+  when its model is available. Edit the member and choose a specific model to
+  pin it.
   </li>
   <li>
   <strong>Delete</strong> - click the <Code>×</Code> on a pill and confirm.

@@ -376,7 +376,11 @@ with the director workflow id and goal. The client starts a tool-free
 `plan-review` turn and captures its reply for explicit review. It does not
 send `cluster_plan_set` until the operator chooses to attach the draft.
 
-Cluster presets (operator-saved snapshots) are persisted at `~/.arco/cluster-presets.json` and consumed by the CLUSTER-mode WorkflowCreator - see `ClusterPreset` / `ClusterPresetMember` in [`shared/src/protocol/clusters.ts`](../shared/src/protocol/clusters.ts). Presets are project-agnostic (cwd is intentionally NOT part of a preset); the cluster-create path validates models against the live catalog at apply time.
+Cluster presets (operator-saved snapshots) are persisted at `~/.arco/cluster-presets.json` and consumed by the CLUSTER-mode WorkflowCreator - see `ClusterPreset` / `ClusterPresetMember` in [`shared/src/protocol/clusters.ts`](../shared/src/protocol/clusters.ts). Presets are project-agnostic (cwd is intentionally NOT part of a preset); the cluster-create path validates models against the live catalog on submit.
+For Claude, a recognized family alias such as `sonnet` is accepted when its
+resolved model appears in the available catalog. The new workflow retains the
+alias so it can follow the family. A saved concrete model ID still selects
+that model, and a model from another provider is refused.
 
 ### `cluster_add_fresh_workers` ->
 
