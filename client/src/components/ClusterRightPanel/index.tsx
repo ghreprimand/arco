@@ -404,7 +404,7 @@ export function ClusterRightPanel({ cluster, compactSettings = false, tabRequest
               </label>
               {cluster.autoCompaction && <AutoCompactionThreshold key={`${cluster.clusterId}:${cluster.autoCompaction.enabled}`} label="Cluster auto-compaction threshold percent" value={cluster.autoCompaction.thresholdPercent} onCommit={(thresholdPercent) => onSetAutoCompaction(cluster.clusterId, { ...cluster.autoCompaction!, thresholdPercent })} />}
               {hasGemini && <p id={compactionNoteId} className="arco-field-help" data-help="cluster.gemini-members" style={{ fontSize: 12, color: 'var(--color-fg)' }}>
-                Auto-compaction skips {geminiNames}. To compact manually, send <code>/compact</code> in the member&apos;s own session.
+                An enabled threshold applies after a Gemini turn. Use COMPACT for an isolated Gemini researcher or for on-demand compaction.
               </p>}
             </div>
           )}

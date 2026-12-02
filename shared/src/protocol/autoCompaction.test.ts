@@ -32,6 +32,10 @@ test('Provider policy selects safe defaults without overriding saved choices', a
   assert.deepEqual(resolveProviderAutoCompaction(off, undefined, 'claude', 'native', false), off);
 });
 
-test('Antigravity does not enable Arco automatic compaction through inherited or saved policy', () => {
- assert.equal(resolveProviderAutoCompaction({enabled:true,thresholdPercent:80},{enabled:true,thresholdPercent:70},'antigravity-cli','',false),undefined);
+test('Antigravity inherits a cluster compaction threshold unless the worker overrides it', () => {
+  const cluster = { enabled: true, thresholdPercent: 70 };
+  const off = { enabled: false, thresholdPercent: 80 };
+  assert.equal(resolveProviderAutoCompaction(undefined, undefined, 'antigravity-cli', '', false), undefined);
+  assert.deepEqual(resolveProviderAutoCompaction(undefined, cluster, 'antigravity-cli', '', false), cluster);
+  assert.deepEqual(resolveProviderAutoCompaction(off, cluster, 'antigravity-cli', '', false), off);
 });

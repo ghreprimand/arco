@@ -917,7 +917,7 @@ export async function autoHandoffAvailableFor(workflowId: string, wf: WorkflowSt
 }
 
 export function freshAutoCompactionPercent(provider: string, transport: string, outcome: { error?: string; lastPromptTokens?: number; modelContextWindow?: number; freshContextWindow?: number }): number | undefined {
-  if (outcome.error || !((provider === 'claude' && transport === 'native') || (provider === 'codex' && transport === 'appserver'))) return undefined;
+  if (outcome.error || !(provider === 'antigravity-cli' || (provider === 'claude' && transport === 'native') || (provider === 'codex' && transport === 'appserver'))) return undefined;
   const numerator = outcome.lastPromptTokens;
   const denominator = provider === 'codex' ? outcome.freshContextWindow : outcome.modelContextWindow;
   if (typeof numerator !== 'number' || !Number.isFinite(numerator) || numerator <= 0 || typeof denominator !== 'number' || !Number.isFinite(denominator) || denominator <= 0) return undefined;
@@ -936,8 +936,14 @@ export async function maybeAutoCompactPolicy(
   if (lastBusyClaim.get(wf) !== expectedClaim) return true;
   if (!policy.enabled || !reading || !Number.isFinite(reading.percent) || reading.percent < 0 || wf.busy || isChatWorkflow(wf.config)) return false;
   if (reading.provider !== wf.primary.provider || reading.sessionId !== wf.primarySessionId) return false;
-  if (reading.provider !== 'claude' && reading.provider !== 'codex') return false;
-  if (reading.provider === 'codex' && !reading.sessionId) return false;
+  const gemini = reading.provider === 'antigravity-cli';
+  if (reading.provider !== 'claude' && reading.provider !== 'codex' && !gemini) return false;
+  if ((reading.provider === 'codex' || gemini) && !reading.sessionId) return false;
+  const isFencedGemini = () => {
+    const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
+    return gemini && !!clusterId && isIsolatedAccessMode(clusterStore.getMemberAccessMode(clusterId, workflowId));
+  };
+  if (isFencedGemini()) return false;
   let state = policyAttempts.get(wf);
   if (!state || state.sessionId !== reading.sessionId || state.provider !== reading.provider) {
     state = { sessionId: reading.sessionId, provider: reading.provider, fired: false, awaitingReading: false, highAfterSuccess: 0 };
@@ -968,10 +974,12 @@ export async function maybeAutoCompactPolicy(
     const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
     if (reading.provider === 'claude' && reading.transport && await resolveClaudeTransport(wf, cwd) !== reading.transport) return false;
     const current = resolveProviderAutoCompaction(wf.config.autoCompaction, clusterId ? clusterStore.getAutoCompaction(clusterId) : undefined, wf.primary.provider, reading.transport ?? (wf.primary.provider === 'claude' ? 'native' : ''), wf.config.claudeNativeCompact === true);
-    if (wf.busy || lastBusyClaim.get(wf) !== observedClaim || wf.primarySessionId !== reading.sessionId || wf.primary.provider !== reading.provider || !current?.enabled || current.thresholdPercent !== policy.thresholdPercent) return false;
+    if (isFencedGemini() || wf.busy || lastBusyClaim.get(wf) !== observedClaim || wf.primarySessionId !== reading.sessionId || wf.primary.provider !== reading.provider || !current?.enabled || current.thresholdPercent !== policy.thresholdPercent) return false;
     return claim();
   }, `context ${reading.percent}% >= ${policy.thresholdPercent}%`, () => {
-    if (policyAttempts.get(wf) === state) { state.fired = false; state.awaitingReading = true; }
+    // The CLI may accept /compact without confirming a smaller retained
+    // context. Require a fresh drop before another Gemini attempt.
+    if (!gemini && policyAttempts.get(wf) === state) { state.fired = false; state.awaitingReading = true; }
   });
   return true;
 }
@@ -3216,7 +3224,6 @@ export async function handleUserMessage(
     // replaces any fold or compaction of this boundary; otherwise the cheap
     // deterministic Fold, then the auto-compaction policy.
     context: async () => {
-      if (wf.primary.provider === 'antigravity-cli') return 'continue';
       const clusterIdForPolicy = clusterStore.getClusterIdForWorkflow(workflowId);
       const explicitPolicy = resolveProviderAutoCompaction(wf.config.autoCompaction, clusterIdForPolicy ? clusterStore.getAutoCompaction(clusterIdForPolicy) : undefined, wf.primary.provider, claudeTransport, wf.config.claudeNativeCompact === true, cascade?.ollama?.compaction?.enabled !== undefined || cascade?.ollama?.compaction?.threshold !== undefined);
       if (explicitPolicy) {

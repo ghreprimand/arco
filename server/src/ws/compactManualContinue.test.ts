@@ -49,19 +49,25 @@ test('Gemini cluster member COMPACT sends its command in the member folder', asy
   const config = { name: 'member', workingDirectory: cwd, primaryProvider: 'antigravity-cli', primaryModel: 'gemini-fixture', primaryEffort: 'low' };
   const wf = { busy: false, config, primary: { provider: 'antigravity-cli', model: 'gemini-fixture', effort: 'low' }, primarySessionId: 'session', observers: new Set([ws]), queue: { steering: [], followUp: [] } } as unknown as WorkflowState;
   workflows.set(id, wf); workflowCwds.set(id, cwd); await initWorkflowStore(cwd, id);
-  await store.createCluster({ cwd, memberWorkflowIds: [id, randomUUID()] });
-  let prompt = '', spawnCwd = '';
-  t.mock.method(AntigravityProvider, 'create', (_id: string, options: { cwd: string }) => {
-    spawnCwd = options.cwd;
+  const cluster = await store.createCluster({ cwd, memberWorkflowIds: [id, randomUUID()] });
+  let prompt = '';
+  let launch: Parameters<typeof AntigravityProvider.create>[1] | undefined;
+  t.mock.method(AntigravityProvider, 'create', (_id: string, options: Parameters<typeof AntigravityProvider.create>[1]) => {
+    launch = options;
     const process = new EventEmitter() as any;
-    process.spawn = (value: string) => { prompt = value; queueMicrotask(() => process.emit('result', { text: '', costUsd: 0, durationMs: 1 })); };
+    process.spawn = (value: string) => { prompt = value; queueMicrotask(() => process.emit('result', { text: 'Gemini checkpoint saved.', costUsd: 0, durationMs: 1, lastPromptTokens: 80, modelContextWindow: 1000 })); };
     process.kill = () => process.emit('error', 'cancelled');
     return process;
   });
   try {
     await compact.handleCompactWorkflow(ws, { id: 's', workflowIds: new Set([id]), clusterIds: new Set(), clusterObserved: new Map() } as unknown as Session, { type: 'compact_workflow', workflowId: id });
     assert.equal(prompt, '/compact', JSON.stringify(messages));
-    assert.equal(spawnCwd, cwd);
+    assert.equal(launch?.cwd, cwd);
+    assert.equal(launch?.clusterId, cluster.clusterId);
+    assert.equal(launch?.resumeSessionId, 'session');
+    assert.ok(messages.some(m => m.type === 'system_notice' && m.content.includes('Gemini checkpoint saved.')));
+    assert.ok(messages.some(m => m.type === 'context_usage' && m.percentOfWindow === 8));
+    assert.equal(wf.lastContextPercent, 8);
   } finally { workflows.delete(id); workflowCwds.delete(id); }
 });
 

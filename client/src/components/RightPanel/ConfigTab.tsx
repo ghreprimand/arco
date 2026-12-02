@@ -580,19 +580,26 @@ function AutoCompactionSection({ job, onUpdatePrimary }: {
   const own = job.config.autoCompaction;
   const effective = own ?? cluster?.autoCompaction;
   const provider = job.config.primaryProvider ?? 'claude';
+  if (provider === 'antigravity-cli' && isIsolatedAccessMode(cluster?.members.find((m) => m.workflowId === job.id)?.accessMode)) {
+    return <section data-help="rightpanel.config.auto-compaction">
+      <div className="display-font">AUTO-COMPACTION</div>
+      <p>Use COMPACT in an isolated Gemini researcher&apos;s conversation.</p>
+    </section>;
+  }
   const supported = (provider === 'claude' && (job.config.claudeTransport ?? settings?.claude?.transport) === 'native')
     || (provider === 'codex' && (job.config.codexTransport ?? settings?.codex?.transport) === 'appserver')
-    || (provider === 'ollama' && job.config.kind !== 'chat');
+    || ((provider === 'ollama' || provider === 'antigravity-cli') && job.config.kind !== 'chat');
   return <section data-help="rightpanel.config.auto-compaction" style={{ marginTop: 18, fontSize: 11, color: 'var(--color-fg)' }}>
     <div className="display-font">AUTO-COMPACTION</div>
     <p>Compaction summarizes older context in place. Fold creates a deterministic digest; handoff starts a fresh session. Codex needs an existing app-server thread. Ollama compacts before the next turn using its configured context window; completed executions are summarized durably. Legacy or partial history without a safe boundary defers compaction. Auto-handoff below counts these compactions and hands off after the number set there; manual handoff remains available. Unknown usage does not trigger this policy.</p>
+    {provider === 'antigravity-cli' && supported && <p>Arco sends /compact after a Gemini turn reaches the selected threshold. Off leaves Gemini&apos;s own compaction enabled.</p>}
     {!supported && <p>Automatic compaction is unavailable for this provider or transport. Handoff remains available.</p>}
-    <label className="arco-field-label">Policy <select title="Provider: Claude CLI and Codex compact themselves; Claude Native and Ollama compact automatically near the limit." className="arco-field" aria-label="Worker auto-compaction" value={own ? own.enabled ? 'on' : 'off' : 'inherit'} onChange={(e) => onUpdatePrimary({ autoCompaction: e.target.value === 'inherit' ? null : { enabled: e.target.value === 'on', thresholdPercent: effective?.thresholdPercent ?? 80 } })}>
+    <label className="arco-field-label">Policy <select title="Provider: Claude CLI, Codex and Gemini compact themselves; Claude Native and Ollama compact automatically near the limit." className="arco-field" aria-label="Worker auto-compaction" value={own ? own.enabled ? 'on' : 'off' : 'inherit'} onChange={(e) => onUpdatePrimary({ autoCompaction: e.target.value === 'inherit' ? null : { enabled: e.target.value === 'on', thresholdPercent: effective?.thresholdPercent ?? 80 } })}>
       <option value="inherit">{cluster ? 'No worker override' : 'Provider'}</option>
       <option value="off">Off</option><option value="on" disabled={!supported}>On</option>
     </select></label>
     {own && <label> Threshold <AutoCompactionThreshold key={`${job.id}:${own.enabled}`} label="Worker auto-compaction threshold percent" value={own.thresholdPercent} onCommit={(thresholdPercent) => onUpdatePrimary({ autoCompaction: { ...own, thresholdPercent } })} /></label>}
-    {!own && cluster && <p>{effective ? `No worker override. Using the cluster policy: ${effective.enabled ? `on at ${effective.thresholdPercent}%` : 'off'}.` : 'No worker or cluster policy is set. Claude CLI and Codex compact themselves; Claude Native and Ollama use Arco compaction near the context limit.'} Change the cluster policy in the cluster panel under AUTO-COMPACTION.</p>}
+    {!own && cluster && <p>{effective ? `No worker override. Using the cluster policy: ${effective.enabled ? `on at ${effective.thresholdPercent}%` : 'off'}.` : 'No worker or cluster policy is set. Claude CLI, Codex and Gemini compact themselves; Claude Native and Ollama use Arco compaction near the context limit.'} Change the cluster policy in the cluster panel under AUTO-COMPACTION.</p>}
   </section>;
 }
 

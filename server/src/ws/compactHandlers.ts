@@ -1,6 +1,7 @@
 import { AntigravityProvider, registerAntigravityCompact, clearAntigravityCompact } from '../providers/antigravity/index.js';
 import { antigravityChatWorkspace } from '../chatMode.js';
 import type { ProviderEvents } from '../providers/types.js';
+import { promptContextEstimate } from '../contextEstimator.js';
 import { hasConversationHistory } from '../providerConversation.js';
 import { supportsManualCompact } from '../manualCompactCapability.js';
 // `compact_workflow` handler — operator-triggered native compaction. One WS
@@ -24,7 +25,7 @@ import { supportsManualCompact } from '../manualCompactCapability.js';
 import { WebSocket } from 'ws';
 import { publishActivity } from '../voice/activityBus.js';
 import type { CompactWorkflowMessage, FoldWorkflowMessage } from '@arco/shared';
-import { resolveOutputStyle } from '@arco/shared';
+import { isIsolatedAccessMode, resolveOutputStyle } from '@arco/shared';
 import type { Session } from '../workflows/types.js';
 import {
   claimBusy,
@@ -146,7 +147,7 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
         : provider === 'antigravity-cli' ? 'Gemini ACP /compact' : 'Claude Native in-place compact',
   });
 
-  let result: { ok: boolean; error?: string; foldedTurns?: number; contextPercent?: number };
+  let result: { ok: boolean; error?: string; foldedTurns?: number; geminiText?: string; geminiContext?: NonNullable<ReturnType<typeof promptContextEstimate>> };
   const beforeContext = wf.lastContextPercent;
   let compactedVia: 'codex-appserver' | 'cursor-acp' | 'claude-native' = 'claude-native';
   try {
@@ -211,8 +212,11 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
         }, wf.primarySessionId);
       }
     } else if (provider === 'antigravity-cli') {
+      const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
+      const accessMode = clusterId ? clusterStore.getMemberAccessMode(clusterId, workflowId) : undefined;
       if (!expectedSessionId || !cwd) result = { ok: false, error: 'No saved Gemini session; run a turn first.' };
       else if (wf.config.incognito) result = { ok: false, error: 'Gemini compact is unavailable in Incognito.' };
+      else if (isIsolatedAccessMode(accessMode) && (accessMode !== 'researcher' || autoDetail)) result = { ok: false, error: 'Gemini compact is unavailable for this isolated worker.' };
       else if (!ownsBusy(wf, busyToken) || wf.primarySessionId !== expectedSessionId || wf.primary.provider !== provider) result = { ok: false, error: 'compaction cancelled before dispatch' };
       else {
         const chat = isChatWorkflow(wf.config);
@@ -221,20 +225,24 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
           cwd: chat ? antigravityChatWorkspace(workflowId) : cwd, workflowId,
           skipPermissions: wf.primary.skipPermissions, resumeSessionId: expectedSessionId,
           interactionMode: 'agent', antigravityInteractive: true, antigravityChatWorkspace: chat,
+          clusterId, clusterAccessMode: accessMode,
+          clusterWebAccess: clusterId ? clusterStore.getMemberWebAccess(clusterId, workflowId) : undefined,
         });
         registerAntigravityCompact(workflowId, process);
-        result = await new Promise((resolve) => {
-          const timer = setTimeout(() => process.kill(), 120_000);
-          process.once('error', (error: string) => { clearTimeout(timer); resolve({ ok: false, error }); });
-          process.once('result', (outcome: Parameters<ProviderEvents['result']>[0]) => {
-            clearTimeout(timer);
-            const contextPercent = typeof outcome.lastPromptTokens === 'number' && outcome.modelContextWindow
-              ? Math.max(0, Math.min(100, Math.round(outcome.lastPromptTokens / outcome.modelContextWindow * 100))) : undefined;
-            resolve({ ok: true, contextPercent });
+        try {
+          result = await new Promise((resolve) => {
+            const timer = setTimeout(() => process.kill(), 120_000);
+            process.once('error', (error: string) => { clearTimeout(timer); resolve({ ok: false, error }); });
+            process.once('result', (outcome: Parameters<ProviderEvents['result']>[0]) => {
+              clearTimeout(timer);
+              const geminiContext = promptContextEstimate(outcome.lastPromptTokens, outcome.modelContextWindow, Date.now()) ?? undefined;
+              resolve({ ok: true, geminiContext, geminiText: outcome.text.trim().slice(0, 2000) });
+            });
+            process.spawn('/compact');
           });
-          process.spawn('/compact');
-        });
-        clearAntigravityCompact(workflowId, process);
+        } finally {
+          clearAntigravityCompact(workflowId, process);
+        }
       }
     } else {
       compactedVia = 'claude-native';
@@ -276,10 +284,14 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
     if (autoDetail) onSuccess?.();
     else resetAutoCompactionCycle(wf);
   }
-  if (result.ok && owned && autoDetail) {
+  if (result.ok && owned && autoDetail && provider !== 'antigravity-cli') {
     if (provider === 'codex') resetCodexContextAfterCompact(workflowId, wf);
     else wf.lastContextPercent = 0;
     wf.lastContextBudgetPct = undefined;
+  }
+  if (result.ok && owned && result.geminiContext) {
+    wf.lastContextPercent = result.geminiContext.percentOfWindow;
+    broadcastTransient(workflowId, { type: 'context_usage', workflowId, ...result.geminiContext });
   }
   if (result.ok) {
     const foldedNote = typeof result.foldedTurns === 'number' ? ` (${result.foldedTurns} turn(s) folded)` : '';
@@ -287,7 +299,7 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
       type: 'system_notice',
       workflowId,
       content: provider === 'antigravity-cli'
-        ? `${tag} Compaction sent to Gemini. ${result.contextPercent === undefined ? 'Gemini did not report a new context size' : `context ${typeof beforeContext === 'number' ? `${beforeContext}% → ` : ''}${result.contextPercent}%`}.`
+        ? `${tag} ${result.geminiText || 'Compaction sent to Gemini.'} ${result.geminiContext === undefined ? 'Gemini did not report a new context size' : `context ${typeof beforeContext === 'number' ? `${beforeContext}% → ` : ''}${result.geminiContext.percentOfWindow}%`}.`
         : provider === 'cursor'
         ? `${tag} Conversation compressed — Cursor summarized older context in place. The same ACP session continues with a smaller retained history.`
         : provider === 'codex'

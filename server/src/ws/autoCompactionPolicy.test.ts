@@ -75,6 +75,43 @@ test('only fresh supported turn measurements can trigger threshold policy', () =
   assert.equal(freshAutoCompactionPercent('claude','native',{error:'cancelled',lastPromptTokens:800,modelContextWindow:1000}),undefined);
 });
 
+test('Gemini auto-compacts from fresh retained context once per threshold crossing', async () => {
+  let attempts = 0;
+  initTurnEngine({ previewAutoDetect: {} as never, handleCreateWorkflow: async () => {}, handleHandoffRequest: async () => {}, handleCompactWorkflow: async (_ws, _session, _msg, guard, _detail, onSuccess) => {
+    assert.ok(await guard!(() => 99));
+    attempts++;
+    onSuccess?.();
+  } });
+  const wf = { ...workflow(), primary: { provider: 'antigravity-cli' } } as WorkflowState;
+  const token = claimBusy(wf);
+  releaseBusy(wf, token);
+  const run = (tokens: number) => {
+    const percent = freshAutoCompactionPercent('antigravity-cli', '', { lastPromptTokens: tokens, modelContextWindow: 1000 })!;
+    return maybeAutoCompactPolicy('fixture', wf, '', wf.config.autoCompaction!, { ...reading, provider: 'antigravity-cli', percent }, token, fakeSocket, fakeSession);
+  };
+  assert.equal(await run(700), false);
+  assert.equal(await run(830), true);
+  assert.equal(await run(840), false);
+  assert.equal(await run(700), false);
+  assert.equal(await run(820), true);
+  assert.equal(attempts, 2);
+});
+
+test('automatic compaction does not dispatch an isolated Gemini researcher', async () => {
+  const { createCluster } = await import('../clusterStore.js');
+  const id = 'b85ed748-e108-43fd-bdb8-f35393332fb3';
+  const cwd = mkdtempSync(join(fakeHome, 'research-'));
+  await createCluster({ cwd, memberWorkflowIds: [id, '16ef5d55-acc5-444e-9a79-40c53d9fd24b'], memberAccessModes: { [id]: 'researcher' } });
+  const wf = { ...workflow(), primary: { provider: 'antigravity-cli' } } as WorkflowState;
+  const token = claimBusy(wf);
+  releaseBusy(wf, token);
+  initTurnEngine({
+    previewAutoDetect: {} as never, handleCreateWorkflow: async () => {}, handleHandoffRequest: async () => {},
+    handleCompactWorkflow: async () => { assert.fail('automatic compaction must not dispatch a fenced Gemini session'); },
+  });
+  assert.equal(await maybeAutoCompactPolicy(id, wf, cwd, wf.config.autoCompaction!, { ...reading, provider: 'antigravity-cli' }, token, fakeSocket, fakeSession), false);
+});
+
 test('unknown fold readings cannot trigger a history mutation', async () => {
   const { maybeAutoFold } = await import('./turnEngine.js');
   const wf = {busy:false,config:{kind:'workflow',claudeTransport:'native',autoFold:{enabled:true,foldAt:60}},primary:{provider:'claude'},lastContextBudgetPct:NaN} as unknown as WorkflowState;
