@@ -296,6 +296,8 @@ export const providers: Section[] = [
   <p>
   Closing or handing off the tab ends background hooks and background Bash
   commands that are still running, together with the processes they started.
+  When a hook or shell command times out, Arco ends its running process tree,
+  including background Git Bash processes it can still identify.
   </p>
   <p>
   Hooks and the Bash tool run in <Code>/bin/sh</Code> on Linux and macOS and

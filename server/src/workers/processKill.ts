@@ -167,28 +167,41 @@ export function _shellTreeTagForTest(child: ChildProcess): string | undefined {
   return msysTrees.get(child)?.tag;
 }
 
-// Prints, one per line, the Windows process id (or, outside Windows, the
-// process id) of every MSYS process whose environment holds the tag. Bash
-// built-ins only, so it starts nothing per process.
-// Test observations on stderr contain process IDs and readability only.
+// Print only the process IDs of matching entries. A readable MSYS /proc
+// entry can still fail when opened. Put both virtual-file reads in a
+// subshell so a failed probe cannot discard the rest of the scan.
+// Diagnostic output contains only process IDs, stages and exit status.
 export const MSYS_TREE_SWEEP = [
   'tag=$1',
-  'if [ -n "$2" ]; then exec 3>&2; fi',
-  'for d in /proc/[0-9]*; do',
-  '  if [ -n "$2" ]; then',
-  '    readable=no; [ -r "$d/environ" ] && readable=yes',
-  '    printf \'entry %s readable=%s\\n\' "${d#/proc/}" "$readable" >&3',
+  'observe=$2',
+  'platform=$3',
+  'proc=${4:-/proc}',
+  'if [ -n "$observe" ]; then exec 3>&2; fi',
+  'for d in "$proc"/[0-9]*; do',
+  '  entry=${d##*/}',
+  '  [[ "$entry" =~ ^[1-9][0-9]*$ ]] || continue',
+  '  if (',
+  '    [ -r "$d/environ" ] || exit 0',
+  `    if [ -n "$observe" ]; then printf 'probe %s stage=environ\\n' "$entry" >&3; fi`,
+  '    hit=',
+  `    while IFS= read -r -d '' e || [ -n "$e" ]; do`,
+  '      if [ "$e" = "' + PROCESS_TREE_ENV + '=$tag" ]; then hit=1; break; fi',
+  '    done < "$d/environ" || exit "$?"',
+  '    [ -n "$hit" ] || exit 0',
+  '    pid=$entry',
+  '    if [ "$platform" = win32 ]; then',
+  `      if [ -n "$observe" ]; then printf 'probe %s stage=winpid\\n' "$entry" >&3; fi`,
+  '      pid=',
+  '      IFS= read -r pid < "$d/winpid" || [ -n "$pid" ] || exit 1',
+  '      [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 1',
+  '    fi',
+  `    printf '%s\\n' "$pid"`,
+  '  ); then',
+  '    :',
+  '  else',
+  '    status=$?',
+  `    if [ -n "$observe" ]; then printf 'probe-failed %s status=%s\\n' "$entry" "$status" >&3; fi`,
   '  fi',
-  '  [ -r "$d/environ" ] || continue',
-  '  hit=',
-  '  while IFS= read -r -d \'\' e || [ -n "$e" ]; do',
-  '    if [ "$e" = "' + PROCESS_TREE_ENV + '=$tag" ]; then hit=1; break; fi',
-  '  done < "$d/environ"',
-  '  [ -n "$hit" ] || continue',
-  '  w=',
-  '  [ -r "$d/winpid" ] && read -r w < "$d/winpid"',
-  '  if [ -n "$2" ]; then printf \'match %s pid=%s\\n\' "${d#/proc/}" "$w" >&3; fi',
-  '  printf \'%s\\n\' "${w:-${d#/proc/}}"',
   'done 2>/dev/null',
   '',
 ].join('\n');
@@ -221,8 +234,10 @@ export async function msysTreeSweepRetrying(
     let seen: MsysSweepObservation | undefined;
     const found = await sweep(bash, tag, platform, (r) => { seen = r; });
     const failed = !seen || seen.error !== undefined || seen.code !== 0;
-    if (failed || found.length === 0) {
-      const last = (seen?.stderr ?? '').trim().split(/\r?\n/).slice(-3).join(' | ');
+    const diagnostics = (seen?.stderr ?? '').trim().split(/\r?\n/);
+    const failedProbes = diagnostics.filter(line => line.startsWith('probe-failed '));
+    if (failed || found.length === 0 || failedProbes.length) {
+      const last = (failed || found.length === 0 ? diagnostics : failedProbes).slice(-3).join(' | ');
       console.log(`[arco] msys tree sweep attempt ${attempt}: code=${seen?.code} signal=${seen?.signal} error=${seen?.error ?? 'none'} found=${found.length} ${Date.now() - started}ms${last ? ` stderr: ${last}` : ''}`);
     }
     if (!failed || seen?.error === 'sweep timed out' || attempt >= 2) return found;
@@ -262,8 +277,7 @@ export function msysTreeSweep(
     }, SWEEP_TIMEOUT_MS);
     let sweeper: ChildProcess | undefined;
     try {
-      const args = ['-c', MSYS_TREE_SWEEP, 'arco-sweep', tag];
-      if (observe) args.push('observe');
+      const args = ['-c', MSYS_TREE_SWEEP, 'arco-sweep', tag, observe ? 'observe' : '', platform];
       const plan = shellSpawnPlan({ file: bash, args, msys: true }, { env, stdio: ['ignore', 'pipe', observe ? 'pipe' : 'ignore'] }, platform);
       // The sweep itself must not carry a tag, or it would list itself.
       if (plan.options.env) delete (plan.options.env as NodeJS.ProcessEnv)[PROCESS_TREE_ENV];

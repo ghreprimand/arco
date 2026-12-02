@@ -12,13 +12,26 @@ const {getCatalog}=await import('./claude-native/catalog.js');
 const {getCodexCatalog}=await import('./codex-appserver/catalog.js');
 const {getCursorCatalog}=await import('./cursor/catalog.js');
 test.after(()=>{for(const key of keys){if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];}rmSync(sandbox,{recursive:true,force:true});});
-for(const [name,read] of [['Native',()=>getCatalog(true)],['Codex',()=>getCodexCatalog(true,sandbox)],['Cursor',()=>getCursorCatalog(true)]] as const){
-  test(`${name} concurrent unavailable catalog reads both resolve to the same fallback`,async()=>{
-    const results=await Promise.allSettled([read(),read()]);
-    assert.deepEqual(results.map(r=>r.status),['fulfilled','fulfilled']);
-    if(results[0].status==='fulfilled'&&results[1].status==='fulfilled'){
-      assert.deepEqual(results[0].value,results[1].value);
-      assert.equal(results[0].value.fresh,false);
-    }
+test('Native catalog requests without credentials return an empty unavailable catalog', async (t) => {
+  // An unauthenticated request returns immediately without a provider refresh.
+  // Its timestamp is local to that response, even during concurrent reads.
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => ++now);
+  const results = await Promise.all([getCatalog(true), getCatalog(true)]);
+  for (const snapshot of results) {
+    assert.deepEqual(snapshot.models, []);
+    assert.equal(snapshot.fresh, false);
+    assert.ok(Number.isFinite(snapshot.fetchedAt));
+  }
+});
+
+for (const [name, read] of [
+  ['Codex', () => getCodexCatalog(true, sandbox)],
+  ['Cursor', () => getCursorCatalog(true)],
+] as const) {
+  test(`${name} concurrent unavailable catalog reads both resolve to the same fallback`, async () => {
+    const [first, second] = await Promise.all([read(), read()]);
+    assert.deepEqual(first, second);
+    assert.equal(first.fresh, false);
   });
 }

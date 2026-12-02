@@ -2,8 +2,10 @@
 // and the tagged tree that the tree kill lists through /proc.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { spawn, spawnSync, type ChildProcess, type StdioOptions } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { commandShell } from '../commandShell.js';
 import { MSYS_TREE_SWEEP, PROCESS_TREE_ENV, _shellTreeTagForTest, msysQuote, msysTreeSweep, msysTreeSweepRetrying, shellSpawnPlan, spawnShellChild, windowsTreeKillArgsFor } from './processKill.js';
 
@@ -171,6 +173,37 @@ test('the sweep lists every process of a tagged tree, background jobs included',
     if (process.platform === 'win32' && child.pid) spawn('taskkill', windowsTreeKillArgsFor([child.pid, ...ready.values()]), { stdio: 'ignore' });
     else if (child.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
     child.stdin?.destroy();
+  }
+});
+
+test('a failed virtual-file read cannot hide the rest of a tagged Windows tree', { skip: !bash ? 'Bash is not installed here' : false }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'arco-msys-sweep-'));
+  try {
+    for (const [entry, tag, winpid] of [
+      ['100', 'wanted', '7400'],
+      ['110', 'wanted', '7401'],
+      ['120', 'wanted', '7500'],
+      ['130', 'other', '7600'],
+      ['140', 'wanted', ''],
+    ]) {
+      const dir = join(root, entry);
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'environ'), PROCESS_TREE_ENV + '=' + tag + '\0');
+      if (winpid) writeFileSync(join(dir, 'winpid'), winpid + '\n');
+    }
+    // Simulate an abnormal exit inside a readable proc entry. All of the
+    // other entries go through the same Bash script as an actual tree sweep.
+    const command = 'read() { if [ "$entry" = 110 ]; then exit 96; fi; builtin read "$@"; }\n' + MSYS_TREE_SWEEP;
+    const plan = shellSpawnPlan({ file: bash!, args: ['-c', command, 'sweep', 'wanted', 'observe', 'win32',
+      root.replace(/\\/g, '/')], msys: true }, {});
+    const result = spawnSync(plan.file, plan.args, { ...plan.options, encoding: 'utf8', timeout: 10_000 });
+    assert.equal(result.status, 0, JSON.stringify({ status: result.status, signal: result.signal, stderr: result.stderr }));
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/), ['7400', '7500'], result.stderr);
+    assert.match(result.stderr, /probe 110 stage=environ/);
+    assert.match(result.stderr, /probe-failed 110 status=96/);
+    assert.match(result.stderr, /probe 140 stage=winpid/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

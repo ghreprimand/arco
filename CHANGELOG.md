@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Keep terminating timed-out Windows Git Bash command and hook trees when a process lookup fails.
+
 - Settings offers the right GitHub CLI recovery: install and check when missing, log in when signed out, or diagnose and check an unknown status. Windows guidance distinguishes Git for Windows from GitHub CLI.
 
 - Add independent Claude Native sign-ins and select the account for each tab or cluster member.
