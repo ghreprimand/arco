@@ -46,6 +46,10 @@ export const maintenance: Section[] = [
   limited to the owner. The result stays visible until the dialog is closed.
   </p>
   <p>
+  Clicking a refused program or script filename in OUTPUTS explains why
+  Arco cannot open it. Use Download to save that file.
+  </p>
+  <p>
   OUTPUTS refreshes every few seconds and ARTIFACTS when its window regains
   focus or on REFRESH. Both update in place: the list, scroll position and an
   open preview stay, and a failed refresh keeps the last list. When the file in

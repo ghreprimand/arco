@@ -97,10 +97,10 @@ another tab was active.
 **OPEN** works only on the computer Arco runs on: the server resolves the
 registered output (never a path from the page), checks the file exists and hands
 it to the system opener (`xdg-open`, `open`, or the Windows shell handler with
-the path as one argument). Programs and scripts (for example `.exe`, `.bat`,
-`.ps1`, `.sh`, `.js`, `.jar`, `.lnk`, `.app`, `.desktop`) and files with no
-extension are refused with a message; **Download** stays available. In Docker or
-on a machine without a desktop, OPEN is hidden.
+the path as one argument). **OPEN** is hidden for programs, scripts and files
+with no extension. Clicking a refused filename such as `setup.exe` explains why
+Arco cannot open it and points to **Download**. **OPEN** is also hidden in Docker
+or on a machine without a desktop.
 
 Editor saves and exported variants appear under their producing workflow. A
 variant derived from a tracked output retains its origin association. Existing

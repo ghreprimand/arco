@@ -126,9 +126,14 @@ export function OutputsPanel({ cwd, workflowId, clusterId }: { cwd: string; work
   const refusedType = (o: WorkflowOutput) => { const ext = (o.name.split('.').pop() || '').toLowerCase(); return !o.name.includes('.') || refusedExt.includes(ext); };
   const canOpen = (o: WorkflowOutput) => !!o.path && !isGemini(o) && !o.inline && desktopOpen && !refusedType(o);
   async function openInDefaultApp(output: WorkflowOutput) {
-    if (output.missing) return;
+    if (!output.path || output.missing) return;
+    if (refusedType(output)) {
+      setNote('');
+      setError(`${output.name} can run code, so Arco does not open it. Use Download instead.`);
+      return;
+    }
+    if (!canOpen(output)) return;
     setError(''); setNote('');
-    if (refusedType(output)) { setError(`${output.name} can run code, so Arco does not open it. Use Download instead.`); return; }
     try {
       const res = await fetch('/api/outputs/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: output.cwd, workflowId: output.workflowId, id: output.id }) });
       const body = await res.json().catch(() => ({}));
@@ -136,7 +141,7 @@ export function OutputsPanel({ cwd, workflowId, clusterId }: { cwd: string; work
       setNote(`Opened ${output.name} in the default app.`);
     } catch (err) { setError(err instanceof Error ? err.message : 'The file could not be opened.'); }
   }
-  const activate = (o: WorkflowOutput) => { if (previewable(o)) open(o); else if (canOpen(o)) void openInDefaultApp(o); };
+  const activate = (o: WorkflowOutput) => { if (previewable(o)) open(o); else void openInDefaultApp(o); };
   async function finishTransfer() {
     if (!transfer?.destination || busy) return;
     setBusy(true); setTransferError('');

@@ -24,7 +24,7 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
   },
   'rightpanel.outputs.name': {
     title: 'Open an output',
-    body: <p>Click an output's name or image. Files with a preview open the viewer; types without one (PDF, office documents) open in the computer's default app. Programs and scripts are never opened from here; use <C>Download</C>.</p>,
+    body: <p>Click an output's name or image. Files with a preview open the viewer; types without one (PDF, office documents) open in the computer's default app. Clicking a refused program or script filename explains why Arco cannot open it. Use <C>Download</C> to save that file.</p>,
   },
   'architecture-review.candidates': {
     title: 'CANDIDATES',

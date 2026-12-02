@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Clicking a blocked filename in Workspace Outputs explains the refusal and points to Download.
+
 - Short tool names in AGENT > ACTIVITY leave more room for commands and output.
 
 - Gemini clarifications can pause the active turn for an answer in Agent tabs, saved Chats and regular cluster members. Versions shows the installed Antigravity CLI version and latest release side by side.
