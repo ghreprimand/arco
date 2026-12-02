@@ -205,6 +205,9 @@ test('every scratch creation response finishes its exact request, including inva
 });
 
 test('oversized replacement history creates a fresh member with newest whole turns and a persisted omission notice', async () => {
+  const { patchSettings } = await import('../settings.js');
+  await patchSettings({ enabledProviders: { 'antigravity-cli': true } } as never);
+  const { geminiSendValid } = await import('../geminiMembers.js');
   const store = await import('../clusterStore.js');
   const handlers = await import('./clusterHandlers.js');
   const { handleTranscriptWorkerPreview } = await import('./transcriptWorkerHandlers.js');
@@ -222,7 +225,14 @@ test('oversized replacement history creates a fresh member with newest whole tur
     workflowCwds.set(id, home); await initWorkflowStore(home, id); return id;
   };
   handlers.initClusterHandlers({ catalogModelKnown: async () => true, assertAllMembersClaudeOrCodex: async () => null,
-    handleUserMessage: async (_ws, _session, _id, content) => { seeds.push(content); },
+    handleUserMessage: async (_ws, _session, id, content, _clientId, _attachments, _interjection, _kind, _primitive, _skills, opts) => {
+      if (workflows.get(id)?.config.primaryProvider === 'antigravity-cli') {
+        assert.ok(opts);
+        assert.equal(opts.operatorInitiated, true);
+        assert.ok(geminiSendValid(opts.geminiSend, id, content));
+      }
+      seeds.push(content);
+    },
     handleRemoveWorkflow: id => { workflows.delete(id); },
     createBlankNativeWorkflow: async (_ws, _session, config) => tab(config as never),
   });
@@ -246,7 +256,7 @@ test('oversized replacement history creates a fresh member with newest whole tur
       assert.equal(preview.truncated, true);
       assert.ok(preview.bytes <= (mode === 'full' ? 512 : 128) * 1024);
       await handlers.handleClusterMemberReplace(ws, session, { type: 'cluster_member_replace', clusterId: cluster.clusterId, workflowId: source,
-        ...(mode === 'full' ? { includeHistory: true } : { historyMode: mode, historyTurns: 10, historyToken: preview.token }),
+        ...(mode === 'full' ? { includeHistory: true } : { provider: 'antigravity-cli', model: 'gemini-fixture', historyMode: mode, historyTurns: 10, historyToken: preview.token }),
       });
       const replaced = messages.findLast(message => message.type === 'cluster_member_replaced' && message.oldWorkflowId === source);
       assert.ok(replaced, JSON.stringify(messages.filter(message => message.type === 'error')));

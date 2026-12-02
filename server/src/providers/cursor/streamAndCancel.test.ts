@@ -123,6 +123,7 @@ test('Antigravity refuses noninteractive, non-Gemini and Arco-home launches', as
  };
  assert.match(await failure({ ...base, antigravityInteractive:false }), /interactive/);
  assert.match(await failure({ ...base, model:'claude-fixture' }), /Gemini/);
+ assert.match(await failure({ ...base, antigravityHandoffWriter: true, sandbox: 'read-only', resumeSessionId: 'earlier' }), /handoff/);
  assert.match(await failure(base), /Arco home/);
 });
 
@@ -151,5 +152,10 @@ test('Antigravity passes scoped MCP servers to new and resumed ACP sessions', as
  const priorPath=process.env.PATH,priorHome=process.env.ARCO_HOME;process.env.PATH=fixturePath;process.env.ARCO_HOME=root;
  t.after(()=>{process.env.PATH=priorPath;process.env.ARCO_HOME=priorHome;removeFixture(rmSync, dir);});
  for(const resumeSessionId of [undefined,'previous']){const proc=AntigravityProvider.create('fixture',{provider:'antigravity-cli',model:'gemini-fixture',effort:'low',cwd:dir,workflowId:'mcp-fixture',interactionMode:'agent',antigravityInteractive:true,resumeSessionId} as WorkerConfig);const done=new Promise<void>((resolve,reject)=>{proc.once('result',()=>resolve());proc.once('error',reject)});proc.spawn('hello');await done;}
- const rows=readFileSync(capture,'utf8').trim().split('\n').map(line => JSON.parse(line));assert.deepEqual(rows.map((r:any)=>r.method),['session/new','session/load']);for(const row of rows){assert.equal(row.params.mcpServers.length,1);assert.equal(row.params.mcpServers[0].type,'http');assert.match(row.params.mcpServers[0].url,/\/mcp\/[0-9a-f]{32}$/);}
+ const writer = AntigravityProvider.create('writer', { provider: 'antigravity-cli', model: 'gemini-fixture', effort: 'low',
+   cwd: dir, workflowId: 'writer-fixture', sandbox: 'read-only', antigravityHandoffWriter: true });
+ const written = new Promise<void>((resolve, reject) => { writer.once('result', resolve); writer.once('error', reject); });
+ writer.spawn('Summarize the supplied transcript.'); await written;
+ const rows=readFileSync(capture,'utf8').trim().split('\n').map(line => JSON.parse(line));const summary = rows.pop(); assert.equal(summary.method, 'session/new'); assert.deepEqual(summary.params.mcpServers, []); assert.notEqual(summary.params.cwd, dir);
+ assert.deepEqual(rows.map((r:any)=>r.method),['session/new','session/load']);for(const row of rows){assert.equal(row.params.mcpServers.length,1);assert.equal(row.params.mcpServers[0].type,'http');assert.match(row.params.mcpServers[0].url,/\/mcp\/[0-9a-f]{32}$/);}
 });

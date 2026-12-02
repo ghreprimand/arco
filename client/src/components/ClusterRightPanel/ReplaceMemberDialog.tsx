@@ -155,8 +155,7 @@ export function ReplaceMemberDialog({
     setModel(first);
     setEffort('medium');
     setAccount(next === 'codex' ? codexAccounts[0]?.id : undefined);
-    // A Gemini replacement starts fresh; its first message is reviewed and sent.
-    if (next === 'antigravity-cli') setHistoryMode('none');
+    // Switching providers keeps the chosen history for the new session.
   };
 
   const pickAccess = (next: ClusterMemberAccessMode) => {
@@ -224,7 +223,7 @@ export function ReplaceMemberDialog({
           ))}
         </select>
       </label>
-      {provider === 'antigravity-cli' && <div role="note" style={{ fontSize: '10px', lineHeight: 1.4, color: 'var(--color-fg-muted)' }}>{GEMINI_MEMBER_CHOICE_NOTE} A Gemini replacement starts with no history.</div>}
+      {provider === 'antigravity-cli' && <div role="note" style={{ fontSize: '10px', lineHeight: 1.4, color: 'var(--color-fg-muted)' }}>{GEMINI_MEMBER_CHOICE_NOTE}</div>}
       <label
         className="display-font"
         data-help="cluster.replace.model"
@@ -376,7 +375,7 @@ export function ReplaceMemberDialog({
       >
         HISTORY
         <select aria-label="Replacement history" data-help="cluster.replace.history" value={historyMode}
-          disabled={accessMode === 'isolated' || provider === 'antigravity-cli'} onChange={event => setHistoryMode(event.target.value as typeof historyMode)} style={menuStyle}>
+          disabled={accessMode === 'isolated'} onChange={event => setHistoryMode(event.target.value as typeof historyMode)} style={menuStyle}>
           <option value="none">NO HISTORY</option>
           <option value="recent">RECENT HISTORY</option>
           <option value="full">FULL HISTORY</option>

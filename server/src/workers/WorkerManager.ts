@@ -132,6 +132,7 @@ export class WorkerManager {
       sandbox?: WorkerConfig['sandbox'];
       interactionMode?: WorkerConfig['interactionMode'];
       antigravityInteractive?: boolean;
+      antigravityHandoffWriter?: boolean;
       antigravityChatWorkspace?: boolean;
       disableProviderHooks?: boolean;
       // Chat-only web-tool arming; ignored by agent-mode spawns.
@@ -292,6 +293,7 @@ export class WorkerManager {
       sandbox: options?.sandbox,
       interactionMode: options?.interactionMode,
       antigravityInteractive: options?.antigravityInteractive,
+      antigravityHandoffWriter: options?.antigravityHandoffWriter,
       antigravityChatWorkspace: options?.antigravityChatWorkspace,
       disableProviderHooks: options?.disableProviderHooks,
       chatWebAccess: options?.chatWebAccess,

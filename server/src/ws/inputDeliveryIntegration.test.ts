@@ -281,7 +281,8 @@ test('Gemini NUDGE requires a single-use ticket for the exact text', async()=>{
  const store=await import('../clusterStore.js');const gemini=await import('../geminiMembers.js');
  try{
   f.wf.config.primaryModel='gemini-test';f.wf.primary.model='gemini-test';
-  await store.createCluster({cwd:f.cwd,memberWorkflowIds:[f.id,randomUUID()]});
+  const cluster = await store.createCluster({cwd:f.cwd,memberWorkflowIds:[f.id,randomUUID()]});
+  await store.setMemberRole(cluster.clusterId, f.id, 'Fixture verifier');
   const skill=join(root,'state','skills','nudge-fixture');mkdirSync(skill,{recursive:true});writeFileSync(join(skill,'SKILL.md'),'---\nname: Nudge Skill\ndescription: Example skill\n---\nUse it.\n');
   const firstNudge=await gemini.geminiNudgeText(f.id,'(nudge) READ MAIL');assert.match(firstNudge,/current plan and your mail with peer_read/);assert.match(firstNudge,/name="Nudge Skill"[^>]*SKILL\.md/);
   f.wf.primarySessionId='existing';const nextNudge=await gemini.geminiNudgeText(f.id,'(nudge) READ MAIL');assert.match(nextNudge,/current plan and your mail with peer_read/);assert.doesNotMatch(nextNudge,/Nudge Skill/);f.wf.primarySessionId=undefined;
@@ -301,6 +302,14 @@ test('Gemini NUDGE requires a single-use ticket for the exact text', async()=>{
   f.pending[0].finish('done');await run;
   await engine.handleUserMessage(f.ws,f.session,f.id,'(nudge) READ MAIL','again',undefined,false,undefined,undefined,undefined,{automaticKind:'nudge',operatorInitiated:true,operatorAction:true,geminiSend:ticket});
   assert.equal(f.pending.length,1,'a used ticket cannot start a second turn');assert.equal(errors(),5);
+  f.wf.primarySessionId=undefined;
+  const seed='Selected history from REPLACE';
+  run=engine.handleUserMessage(f.ws,f.session,f.id,seed,undefined,undefined,false,undefined,undefined,undefined,
+    {operatorInitiated:true,geminiSend:gemini.issueGeminiSend(f.id,seed)});
+  await f.wait(2);
+  assert.match(f.pending[1].spec.task,/Your role in this cluster: Fixture verifier/);
+  assert.ok(f.pending[1].spec.task.endsWith(seed));
+  f.pending[1].finish('received');await run;
  }finally{if(f.wf.busy)engine.revokeBusy(f.wf);for(const pending of f.pending)pending.finish('cleanup');await run;await f.close();}
 });
 
@@ -314,6 +323,7 @@ test('ordinary Gemini pickup respects Pause and sends an admitted wake without o
     const cluster = await store.createCluster({ cwd: f.cwd, memberWorkflowIds: [f.id, randomUUID()] });
     assert.equal(await prepareGeminiPickup(f.id, 'Queued assignment', 'rule'), undefined);
     await store.setAutoPickup(cluster.clusterId, { mode: 'rule' });
+    await store.setMemberRole(cluster.clusterId, f.id, 'Pickup verifier');
     const pickup = await prepareGeminiPickup(f.id, 'Queued assignment', 'rule');
     assert.ok(pickup);
     await store.setAutoPickup(cluster.clusterId, { mode: 'rule', paused: true });
@@ -328,6 +338,7 @@ test('ordinary Gemini pickup respects Pause and sends an admitted wake without o
     await f.wait(1);
     assert.match(f.pending[0].spec.task, /peer_read/);
     assert.match(f.pending[0].spec.task, /Queued assignment/);
+    assert.equal(f.pending[0].spec.task.split('Your role in this cluster: Pickup verifier').length - 1, 1);
     assert.equal(f.pending[0].options.antigravityInteractive, true);
     f.pending[0].finish('done');
     await run;

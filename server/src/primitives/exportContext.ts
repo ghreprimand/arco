@@ -59,6 +59,7 @@ export interface SummarizerConfig {
 }
 
 export interface ExportContext {
+  allowGeminiHandoffWriter?: boolean;
   // workflowId = where events stamp + artifact lives. For Handoff this is
   // the workflow being rotated; for Spawn this is the newly-created workflow.
   workflowId: string;
@@ -549,6 +550,7 @@ function runFreshSummarizer(
         // workflowId — would otherwise run the summary INSIDE the operator's live
         // Cursor session. See providers/index.ts (Phase 5 routing).
         sandbox: 'read-only',
+        antigravityHandoffWriter: args.summarizer.provider === 'antigravity-cli' && ctx.allowGeminiHandoffWriter === true,
         // docs/PROVIDERS.md - fresh-summarizer output becomes the
         // *input* to the next worker; forced normal regardless of source
         // tab's outputStyle.

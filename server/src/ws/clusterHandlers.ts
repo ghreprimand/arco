@@ -1,3 +1,4 @@
+import { issueGeminiSend } from '../geminiMembers.js';
 import { allowedWorkflowEfforts } from '../effortValidation.js';
 import * as directorContinue from '../directorContinue.js';
 import { buildReplacementHistory, replacementHistoryNotice } from '../replacementHistory.js';
@@ -14,7 +15,6 @@ import { isClusterOpen, workspaceAdoptFormerMembers, workspaceCloseCluster, work
 import { assertSkillUnion } from '../clusterSkills.js';
 import {
   isClusterMemberProvider,
-  isOperatorSendOnlyProvider,
   isIsolatedAccessMode,
   isClusterMemberAccessMode,
   isClusterEfficiencyLevel,
@@ -110,7 +110,7 @@ async function isolatedProviderRefusal(provider: ClusterMemberProvider, transpor
 }
 
 export interface ClusterHandlerDeps {
-  handleUserMessage: (ws: WebSocket, session: Session, workflowId: string, content: string, clientMessageId: string | undefined, attachments: string[] | undefined, interjection: boolean, kind: 'steer' | 'follow-up' | 'interrupt' | undefined, primitive: 'docs' | 'git' | 'plan-review' | undefined) => Promise<void>;
+  handleUserMessage: typeof import('./turnEngine.js').handleUserMessage;
   handleRemoveWorkflow: (workflowId: string) => void;
   createBlankNativeWorkflow: (ws: WebSocket, session: Session, config: WorkflowConfig, options?: { clusterMemberPending?: boolean }) => Promise<string>;
   assertAllMembersClaudeOrCodex: (memberIds: string[]) => Promise<string | null>;
@@ -2253,12 +2253,6 @@ export async function handleClusterMemberReplace(
     }
   }
 
-  // A Gemini replacement starts fresh; its first NUDGE carries its role and
-  // cluster instructions (geminiMembers.ts).
-  if (historyMode !== 'none' && isOperatorSendOnlyProvider(providerResolution.provider)) {
-    send(ws, { type: 'error', message: 'cluster_member_replace rejected: A Gemini replacement starts fresh; its first NUDGE carries its role and cluster instructions.' });
-    return;
-  }
   let historySeed = '', historyNotice: string | undefined;
   if (historyMode !== 'none') {
     const turns = msg.historyTurns ?? 10;
@@ -2389,6 +2383,10 @@ export async function handleClusterMemberReplace(
       false,
       undefined,
       undefined,
+      undefined,
+      providerResolution.provider === 'antigravity-cli'
+        ? { operatorInitiated: true, geminiSend: issueGeminiSend(newWorkflowId, historySeed) }
+        : undefined,
     );
   }
 }

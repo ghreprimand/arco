@@ -1,3 +1,4 @@
+import { geminiClusterInstructions } from '../geminiMembers.js';
 import { allowedWorkflowEfforts, normalizedWorkflowEffort } from '../effortValidation.js';
 import * as directorContinue from '../directorContinue.js';
 import { runningCodexLateCommands } from '../providers/codex-appserver/index.js';
@@ -81,6 +82,7 @@ import {
 } from '../settings.js';
 import {
   appendHistoryEntry,
+  clearProviderCliSessions,
   readMeta,
   workflowConfigFromMeta,
   writeMeta,
@@ -138,6 +140,7 @@ export async function handleHandoffRequest(
   ws: WebSocket,
   session: Session,
   msg: import('@arco/shared').HandoffRequestMessage,
+  operatorRequested = false,
 ): Promise<{ artifactName: string } | void> {
   const wf = workflows.get(msg.workflowId);
   if (!wf) {
@@ -152,6 +155,14 @@ export async function handleHandoffRequest(
   // worker with project tools against the ~/.arco/chats persistence cwd.
   if (isChatWorkflow(wf.config)) {
     send(ws, { type: 'error', message: 'Handoff is not available in Chat tabs.' });
+    return;
+  }
+  const involvesGemini = [wf.primary.provider, msg.newPrimary?.provider, msg.summarizer?.provider].includes('antigravity-cli');
+  const clusterId = clusterStore.getClusterIdForWorkflow(msg.workflowId);
+  const geminiHandoffAllowed = operatorRequested && !isComputer(wf) && (!clusterId ||
+    (clusterStore.getMemberAccessMode(clusterId, msg.workflowId) === 'standard' && !clusterStore.getClusterCached(clusterId)?.research));
+  if (involvesGemini && !geminiHandoffAllowed) {
+    send(ws, { type: 'error', workflowId: msg.workflowId, message: 'Gemini HANDOFF requires an operator request in an Agent tab or a standard member outside Research.' });
     return;
   }
   if (wf.busy) {
@@ -340,7 +351,12 @@ export async function handleHandoffRequest(
   // operator's "original worker" choice by having the same model reread the
   // transcript through the summarizer path, with the configured summarizer as
   // a fallback when the transcript is too large for that model.
-  if (effectiveMode === 'original-worker' && !resumable) {
+  if (effectiveMode === 'original-worker' && wf.primary.provider === 'antigravity-cli') {
+    effectiveMode = 'fresh-summarizer';
+    translatedSummarizer = { provider: wf.primary.provider, model: wf.primary.model, effort: msg.summarizer?.effort ?? 'medium' };
+    send(ws, { type: 'system_notice', workflowId: msg.workflowId,
+      content: 'Gemini writes the handoff with the same model in a fresh reply-only session using the saved transcript.' });
+  } else if (effectiveMode === 'original-worker' && !resumable) {
     // Overflow heuristic: the summarizer must re-read roughly the whole
     // conversation. If live context is already near full, a same-sized local
     // model can't fit the transcript back into its own window. lastContextPercent
@@ -398,6 +414,7 @@ export async function handleHandoffRequest(
   if (!handoffOwned()) return;
   const handle = runExportContext(
     {
+      allowGeminiHandoffWriter: geminiHandoffAllowed,
       workflowId: msg.workflowId,
       cwd,
       manager: wf.manager,
@@ -569,21 +586,14 @@ export async function handleHandoffRequest(
   handoffBody = await appendHandoffNotice(cwd, msg.workflowId, handle.artifactName, handoffBody, handoffSourceKey);
   if (!handoffOwned()) return;
   if (wf.primary.provider === 'antigravity-cli') {
-    const handoffPath = `.arco/workflows/${msg.workflowId}/handoffs/${handle.artifactName}`;
-    send(ws, {
-      type: 'handoff_complete', workflowId: msg.workflowId, handoffId: handle.handoffId,
-      archived: { sessionId: oldSessionId ?? '', turnCount },
-      draft: `Read the handoff document at ${handoffPath} and continue.`,
-      completedAt: Date.now(),
-    });
-    resetCompactions(msg.workflowId, wf);
-    wf.calibration = undefined;
-    wf.lastContextPercent = 0;
-    resetAutoCompactionCycle(wf);
-    releaseHandoffBusy();
-    return { artifactName: handle.artifactName };
+    // A failed opening turn must not resume an archived Gemini session after restart.
+    await clearProviderCliSessions(cwd, msg.workflowId, wf.primary.provider);
+    if (!handoffOwned()) return;
   }
-  const seedPrompt = `[HANDOFF — new session initialized for this tab. Read the document below carefully. Then in 2-3 sentences: (1) state where the project stands right now, and (2) what you believe the most useful next step is. Await the operator's instruction before beginning any work.]\n\n${handoffBody}`;
+  const geminiRole = wf.primary.provider === 'antigravity-cli' && clusterId
+    ? await geminiClusterInstructions(clusterId, msg.workflowId) : '';
+  if (!handoffOwned()) return;
+  const seedPrompt = `[HANDOFF — new session initialized for this tab. Read the document below carefully. Then in 2-3 sentences: (1) state where the project stands right now, and (2) what you believe the most useful next step is. Await the operator's instruction before beginning any work.]\n\n${geminiRole ? geminiRole + '\n\n' : ''}${handoffBody}`;
   send(ws, {
     type: 'user_message_echo',
     workflowId: msg.workflowId,
@@ -683,6 +693,7 @@ export async function handleHandoffRequest(
     {
       primary: wf.primary,
       prompt: seedPrompt,
+      ...(wf.primary.provider === 'antigravity-cli' ? { interactionMode: 'agent', antigravityInteractive: operatorRequested } as const : {}),
       resumeSessionId: undefined,
       disableRssGuard: wf.disableRssGuard,
       appendSystemPrompt: prewarmAppend,
@@ -726,13 +737,22 @@ export async function handleHandoffRequest(
     });
   });
 
+  let openingError: string | undefined;
   try {
-    await primaryTurn.settled;
+    openingError = (await primaryTurn.settled).error;
   } catch (err) {
+    openingError = err instanceof Error ? err.message : String(err);
     console.error(`[arco] handoff ${handle.handoffId} pre-warm settle error:`, err);
   }
 
   if (!handoffOwned()) return;
+  if (openingError && wf.primary.provider === 'antigravity-cli') {
+    const error = `Handoff saved as ${handle.artifactName}. Gemini could not finish the opening turn: ${openingError}`;
+    send(ws, { type: 'handoff_artifact_ready', workflowId: msg.workflowId, handoffId: handle.handoffId,
+      artifactName: handle.artifactName, error, completedAt: Date.now() });
+    send(ws, { type: 'system_notice', workflowId: msg.workflowId, content: error });
+    return;
+  }
   send(ws, {
     type: 'handoff_complete',
     workflowId: msg.workflowId,

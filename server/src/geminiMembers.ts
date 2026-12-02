@@ -1,5 +1,5 @@
 // Gemini member turns require a single-use ticket for the exact input.
-// Operator input and an admitted AUTO-PICKUP wake can obtain one.
+// Operator input, previewed replacement history and an admitted AUTO-PICKUP wake can obtain one.
 import { createHash, randomUUID } from 'node:crypto';
 import { buildMessageGuardPolicy } from '@arco/shared';
 import * as clusterStore from './clusterStore.js';
@@ -44,7 +44,7 @@ function prune(now: number): void {
   for (const [id, t] of tickets) if (t.expiresAt <= now) tickets.delete(id);
 }
 
-// Issued by the server for Gemini operator input or an eligible AUTO-PICKUP wake.
+// Issued by the server for Gemini operator input, previewed replacement history or an eligible AUTO-PICKUP wake.
 export function issueGeminiSend(workflowId: string, content: string, now = Date.now()): string {
   prune(now);
   const id = randomUUID();

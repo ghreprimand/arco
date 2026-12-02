@@ -2287,7 +2287,7 @@ export const clusters: Section[] = [
   Use COMPACT in the member&apos;s conversation to send <Code>/compact</Code>. AUTO-COMPACTION sends the same command when a finished Gemini turn reports context at or above the worker or cluster threshold. Isolated Gemini researchers use manual COMPACT. Off leaves the provider&apos;s usual automatic compaction enabled.
   </p>
   <p>
-  Gemini members are not isolated outside research. A Gemini Research Director is allowed, and on Linux a Gemini researcher runs in the worker sandbox with the separate Gemini for research sign-in. A Gemini replacement starts with no history.
+  Gemini members are not isolated outside research. A Gemini Research Director is allowed, and on Linux a Gemini researcher runs in the worker sandbox with the separate Gemini for research sign-in. REPLACE defaults to NO HISTORY. Select RECENT HISTORY or FULL HISTORY to send the previewed turns to the new Gemini member. The first turn includes its role.
   </p>
   </>
   ),

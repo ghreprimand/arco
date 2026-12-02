@@ -872,7 +872,7 @@ The membership fence (`assertAllMembersClaudeOrCodex` in `server/src/index.ts`, 
 
 ### Cluster-attached plan + role hints
 
-The shared plan and role supply context to standard members. Native and CLI transports use system blocks or string-form folds; Antigravity CLI receives a visible plan reminder and its first NUDGE includes its role.
+The shared plan and role supply context to standard members. Native and CLI transports use system blocks or string-form folds; Antigravity CLI receives a visible plan reminder and the first turn of a standard member includes its role.
 
 **Shared cluster plan.** One plan per cluster: a normal plan file `<cwd>/.arco/plans/<planId>.md` whose id is stored in the cluster's `meta.json` (`server/src/clusterPlanBridge.ts`). Three operator entry points:
 

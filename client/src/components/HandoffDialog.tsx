@@ -162,7 +162,7 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
           <ModePill
             active={mode === 'original-worker'}
             label="ORIGINAL WORKER"
-            hint="Claude and Codex resume the live session without project tools. Claude CLI administrator-managed hooks can still run. Local providers re-read the transcript and may fall back to the configured summarizer."
+            hint="Claude and Codex resume the live session without project tools. Gemini uses the same model in a fresh reply-only session to summarize the saved transcript. Claude CLI administrator-managed hooks can still run. Local providers re-read the transcript and may fall back to the configured summarizer."
             onClick={() => setMode('original-worker')}
           />
           <ModePill
@@ -273,7 +273,7 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
           className="display-font"
           style={{ fontSize: '9px', color: 'var(--color-fg-muted)', marginBottom: '10px', letterSpacing: '0.5px', lineHeight: 1.5 }}
         >
-          Swap provider / model / effort for the post-handoff session. Antigravity waits for you to review and send the draft.
+          Swap provider / model / effort for the post-handoff session. The new session receives the handoff document as its opening turn.
         </div>
 
         <Field label="PROVIDER" helpKey="handoff.provider">

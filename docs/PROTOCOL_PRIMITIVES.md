@@ -564,7 +564,7 @@ Fires after the new session is pre-warmed and the old session is archived in `me
     sessionId: string,
     turnCount: number,
   },
-  draft?: string,                   // Antigravity CLI only: composer text that points the agent at the saved handoff document
+  draft?: string,                   // older saved events only: text staged in the composer
   newSessionId?: string,            // optional for providers without native session ids
   completedAt: number,
 }

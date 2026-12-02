@@ -133,9 +133,25 @@ for (const provider of ['cursor', 'codex'] as const) test(`${provider} cached pr
  } finally { await disposeProviderResources(f.id); await f.close(); }
 });
 
-test('handoff to Antigravity saves a document and waits for the draft to be sent', async()=>{
- const { readFileSync }=await import('node:fs');const f=await fixture();let spawns=0;f.wf.manager.spawn=async(spec:any)=>{spawns++;return result(spec.id,'fixture brief');};
- try{await handleHandoffRequest(f.ws,f.session,{type:'handoff_request',workflowId:f.id,mode:'quick',newPrimary:{provider:'antigravity-cli',model:'gemini-fixture',effort:'low'}} as any);
- const complete=f.messages.find(m=>m.type==='handoff_complete');assert.ok(complete);assert.equal(spawns,0);assert.equal(f.wf.primary.provider,'antigravity-cli');assert.match(complete.draft,/^Read the handoff document at \.arco\/workflows\//);const file=complete.draft.match(/at (.+) and continue/)[1];assert.ok(readFileSync(join(f.cwd,file),'utf8').includes('fixture task'));assert.equal(f.messages.some(m=>m.type==='user_message_echo'),false);assert.equal(f.wf.busy,false);
- }finally{await f.close();}
+test('an operator handoff to Gemini sends the saved document as a fresh interactive turn', async () => {
+ const f = await fixture();
+ const sends: Array<{ prompt: string; interactive: boolean; resume?: string }> = [];
+ f.wf.manager.spawn = async (spec: any, _event: unknown, options: any) => {
+   sends.push({ prompt: spec.task, interactive: options.antigravityInteractive, resume: options.resumeSessionId });
+   return result(spec.id, 'fixture reply');
+ };
+ try {
+   const request = { type: 'handoff_request', workflowId: f.id, mode: 'quick',
+     newPrimary: { provider: 'antigravity-cli', model: 'gemini-fixture', effort: 'low' } } as const;
+   await handleHandoffRequest(f.ws, f.session, request);
+   assert.equal(sends.length, 0);
+   await handleHandoffRequest(f.ws, f.session, request, true);
+   assert.equal(sends.length, 1);
+   assert.equal(sends[0].interactive, true);
+   assert.equal(sends[0].resume, undefined);
+   assert.match(sends[0].prompt, /fixture task/);
+   assert.equal(f.messages.find(m => m.type === 'user_message_echo')?.content, sends[0].prompt);
+   assert.ok(f.messages.some(m => m.type === 'handoff_complete' && !m.draft));
+   assert.equal(f.wf.busy, false);
+ } finally { await f.close(); }
 });

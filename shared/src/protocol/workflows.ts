@@ -517,6 +517,7 @@ export type FileContextReference =
 export interface WorkerConfig {
   // Server-only authorization for an operator-initiated interactive ACP turn.
   antigravityInteractive?: boolean;
+  antigravityHandoffWriter?: boolean;
   antigravityChatWorkspace?: boolean;
   // Server-local primary replay context. These fields are not worker settings.
   priorFiles?: FileContextReference[];

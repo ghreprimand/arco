@@ -997,7 +997,7 @@ wss.on('connection', (ws: WebSocket) => {
         });
         break;
       case 'handoff_request':
-        handleHandoffRequest(ws, session, msg).catch((err) => {
+        handleHandoffRequest(ws, session, msg, true).catch((err) => {
           console.error('[arco] handoff_request handler failed:', err);
         });
         break;

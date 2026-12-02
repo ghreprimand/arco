@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { resolve as resolvePath } from 'node:path';
 import { findDiagnosticExecutable } from '../../diagnostics/executableLookup.js';
 import { loadResearch, researcherFor } from '../../research/researchState.js';
@@ -11,7 +14,7 @@ import { ensureClusterLoopbackMcp, closeClusterLoopbackMcp } from '../../mcp/clu
 import { prepareProviderAttachments } from '../providerFileContent.js';
 import { collectGeminiArtifacts } from './artifacts.js';
 import { noteAntigravityTurnSuccess, noteAntigravitySignInRequired } from './status.js';
-import { lstat, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, sep } from 'node:path';
 import { arcoHome } from '../../arcoHome.js';
 import { isIncognitoChatCwd, antigravityChatWorkspace } from '../../chatMode.js';
@@ -39,6 +42,25 @@ export class AntigravitySubagentNotice {
 }
 
 export function permittedAgyModel(id: string): boolean { return /^gemini-[a-z0-9.-]+$/.test(id); }
+
+// ACP applies a selected custom agent to session/new. Loading an old session
+// restores its original tools. Summaries therefore use a fresh private
+// workspace, a unique reply-only agent, and the bounded transcript as input.
+async function createHandoffWriter() {
+  const cwd = await mkdtemp(join(tmpdir(), 'arco-handoff-'));
+  const name = 'handoff-' + randomUUID();
+  const dir = join(cwd, '.agents', 'agents');
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, name + '.md'), [
+      '---', 'name: ' + name, 'description: Write a handoff document.',
+      'mainAgent: true', 'subagent: false', 'tools: [send_message]',
+      'inheritMcp: false', 'inheritCustomizations: false', 'commandExecutionPolicy: "off"',
+      '---', 'Write the document from the supplied conversation and return it as text.',
+    ].join('\n'), { mode: 0o600 });
+    return { cwd, name };
+  } catch (error) { await rm(cwd, { recursive: true, force: true }); throw error; }
+}
 
 class AntigravityTurn extends EventEmitter implements ProviderProcess {
   private proc: ChildProcess | null = null;
@@ -76,7 +98,7 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
   // per turn. A researcher's session lives in its fenced home and is skipped.
   private async collectArtifacts(): Promise<void> {
     const workflowId = this.config.workflowId, storeCwd = this.config.persistenceCwd ?? this.config.cwd;
-    if (this.artifactsCollected || !this.sessionId || !workflowId || !storeCwd || this.config.clusterAccessMode === 'researcher') return;
+    if (this.config.antigravityHandoffWriter || this.artifactsCollected || !this.sessionId || !workflowId || !storeCwd || this.config.clusterAccessMode === 'researcher') return;
     this.artifactsCollected = true;
     try {
       await collectGeminiArtifacts({ sessionId: this.sessionId, storeCwd, workflowId });
@@ -102,7 +124,11 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
   }
   private async run(prompt: string): Promise<void> {
     const workflowId = this.config.workflowId;
-    if (!workflowId || this.config.antigravityInteractive !== true || this.config.interactionMode !== 'agent' || this.config.sandbox || this.config.voiceOperator) throw new Error('Antigravity runs only on an interactive message the operator sent.');
+    const writer = this.config.antigravityHandoffWriter === true;
+    const authorized = writer
+      ? this.config.sandbox === 'read-only' && !this.config.resumeSessionId && !this.config.clusterId && !this.config.clusterAccessMode
+      : this.config.antigravityInteractive === true && this.config.interactionMode === 'agent' && !this.config.sandbox;
+    if (!workflowId || !authorized || this.config.voiceOperator || this.config.incognito) throw new Error('Antigravity runs only on an interactive message the operator sent or a requested handoff.');
     if (!permittedAgyModel(this.config.model)) throw new Error('Antigravity requires a Gemini model.');
     const subagentNotice = new AntigravitySubagentNotice(await probeVersion('agy'));
     if (this.finished) return;
@@ -130,9 +156,14 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
       if (this.config.antigravityChatWorkspace && !managedChat) throw new Error('The Antigravity Chat working folder does not match this Chat.');
       this.startedAt = Date.now();
     }
+    const writerWorkspace = writer ? await createHandoffWriter() : undefined;
+    if (writerWorkspace) cwd = writerWorkspace.cwd;
+    const removeWriter = () => writerWorkspace && rm(writerWorkspace.cwd, { recursive: true, force: true }).catch(() => {});
+    if (this.finished) { await removeWriter(); await fenced?.close(); return; }
     const proc = fenced
       ? spawn(fenced.command.file, fenced.command.args, { cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
-      : (() => { const agy = resolveCommand('agy', ['acp'], { fresh: true }); return spawn(agy.command, agy.args, { cwd, ...(agy.env ? { env: agy.env } : {}), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' }); })();
+      : (() => { const agy = resolveCommand('agy', writerWorkspace ? ['acp', '--agent', writerWorkspace.name] : ['acp'], { fresh: true }); return spawn(agy.command, agy.args, { cwd, ...(agy.env ? { env: agy.env } : {}), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' }); })();
+    if (writerWorkspace) proc.once('close', () => { void removeWriter(); });
     if (fenced) { const launch = fenced; proc.once('close', () => { void launch.close().catch(() => this.emit('system_notice', 'Worker isolation cleanup failed.')); }); }
     this.proc = proc;
     proc.once('error', error => this.fail(error));
@@ -141,6 +172,7 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
     if (!proc.stdin || !proc.stdout) throw new Error('Antigravity ACP streams unavailable.');
     const rpc = this.rpc = new AcpJsonRpcClient(proc.stdin, proc.stdout);
     rpc.onRequest = async (request: IncomingRequest) => {
+      if (writer && request.method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
       if (request.method === 'session/request_permission') return requestAcpPermission(workflowId, request.params as Record<string, unknown>, this.config.skipPermissions === true);
       throw new AcpReplyError(-32601, `Method not supported: ${request.method}`);
     };
@@ -158,7 +190,7 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
       }
     });
     await rpc.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'Arco', version: '1' } });
-    const bridge = fenced ? { name: 'arco-cluster', url: fenced.mailUrl } : await ensureClusterLoopbackMcp({
+    const bridge = writer ? undefined : fenced ? { name: 'arco-cluster', url: fenced.mailUrl } : await ensureClusterLoopbackMcp({
       workflowId, clusterId: this.config.clusterId ?? '', cwd,
       arcoPort: parseInt(process.env.ARCO_PORT || '3001', 10),
       taskBoardAttached: this.config.clusterTaskBoardAttached === true,
@@ -169,7 +201,7 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
       readOnly: this.config.sandbox === 'read-only',
     });
     if (this.finished) { closeClusterLoopbackMcp(workflowId); return; }
-    const args = { cwd, mcpServers: [{ type: 'http', name: bridge.name, url: bridge.url, headers: [] }] };
+    const args = { cwd, mcpServers: bridge ? [{ type: 'http', name: bridge.name, url: bridge.url, headers: [] }] : [] };
     const result = await rpc.request<{ sessionId: string; configOptions?: Array<{ id: string; options?: Array<{ value: string }> }> }>(this.config.resumeSessionId ? 'session/load' : 'session/new', this.config.resumeSessionId ? { ...args, sessionId: this.config.resumeSessionId } : args);
     const mode = result.configOptions?.find(x => x.id === 'mode');
     if (mode?.options?.some(x => x.value === 'default')) await rpc.request('session/set_config_option', { sessionId: result.sessionId, configId: 'mode', value: 'default' });

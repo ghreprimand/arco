@@ -415,7 +415,7 @@ export async function applyAction(
         type: 'handoff_request',
         workflowId: action.workflowId,
         mode: 'quick',
-      }).catch((err) =>
+      }, true).catch((err) =>
         console.error(`[hub-link] handoff failed for ${action.workflowId.slice(0, 8)}:`, err),
       );
       return { ...base, ok: true, applied: 'handoff' };
