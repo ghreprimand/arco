@@ -1247,7 +1247,7 @@ State is not persisted (proposals are fetched from the server on subscribe). The
 
 `client/src/layout/layoutRange.ts` turns the window width and Settings > Appearance > Layout into the layout to draw. The width is `innerWidth` divided by the interface scale (`--ui-scale`, set by `applyUiScale`, which dispatches `arco:ui-scale`), so 1920 px at 150% counts as 1280.
 
-Automatic picks by window width: Narrow under 1500, Compact from 1500, Standard from 2000 (interface pixels: window width divided by the text size). Standard, Compact and Narrow stay fixed at every width. The top-bar layout switch cycles all four choices and shows the active layout and current interface width.
+Automatic picks by window width: Narrow under 1200, Compact from 1200, Standard from 1380 (interface pixels: browser viewport width divided by the Arco text scale). At default browser zoom, a maximized 1920 by 1080 display window uses Standard at 100% or 125% OS scaling with 100% or 110% Arco text size. Standard, Compact and Narrow stay fixed at every width. The top-bar layout switch cycles all four choices and shows the active layout and current interface width.
 
 `useLayout()` re-reads on `resize`, `arco:ui-scale`, `arco:layout-mode` (fired by `setLayoutMode`) and the `storage` event. The mode is kept in `localStorage` (`arco.layoutMode`), never per project.
 

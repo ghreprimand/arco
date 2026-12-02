@@ -3,13 +3,20 @@ import test from 'node:test';
 import { isMobilePath, manifestHrefFor, isPhoneWidth, layoutRange, rangeWidthKey, readLayoutMode, readRangeFraction, writeRangeFraction } from './layoutRange';
 
 test('Automatic uses the agreed interface pixel boundaries', () => {
-  assert.equal(layoutRange(1499, 1, 'auto'), 'narrow');
-  assert.equal(layoutRange(1500, 1, 'auto'), 'medium');
-  assert.equal(layoutRange(1999, 1, 'auto'), 'medium');
-  assert.equal(layoutRange(2000, 1, 'auto'), 'standard');
-  assert.equal(layoutRange(1920, 1.2, 'auto'), 'medium');
-  assert.equal(layoutRange(1920, 1.5, 'auto'), 'narrow');
-  assert.equal(layoutRange(1920, 0, 'auto'), 'medium');
+  assert.equal(layoutRange(1199, 1, 'auto'), 'narrow');
+  assert.equal(layoutRange(1200, 1, 'auto'), 'medium');
+  assert.equal(layoutRange(1379, 1, 'auto'), 'medium');
+  assert.equal(layoutRange(1380, 1, 'auto'), 'standard');
+  assert.equal(layoutRange(1920, 1.5, 'auto'), 'medium');
+  assert.equal(layoutRange(1920, 0, 'auto'), 'standard');
+});
+
+test('a maximized 1920 by 1080 display uses Standard at the supported OS and text scales', () => {
+  // At default browser zoom, 125% OS scaling gives a 1536-CSS-pixel viewport.
+  for (const width of [1920, 1536]) {
+    assert.equal(layoutRange(width, 1, 'auto'), 'standard');
+    assert.equal(layoutRange(width, 1.1, 'auto'), 'standard');
+  }
 });
 
 test('fixed layouts apply at every width', () => {

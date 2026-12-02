@@ -667,8 +667,8 @@ export const workspace: Section[] = [
         <p>
           <strong>Layout</strong> (Settings, Appearance) offers Automatic,
           Standard, Compact and Narrow. Automatic picks by window width: Narrow
-          under 1500, Compact from 1500, Standard from 2000 (interface pixels:
-          window width divided by the text size). Fixed choices apply at every width.
+          under 1200, Compact from 1200, Standard from 1380 (interface pixels:
+          browser viewport width divided by the Arco text scale). Fixed choices apply at every width.
           The top-bar layout switch cycles the choices and shows the current layout.
         </p>
         <Table

@@ -1,3 +1,4 @@
+import { AUTOMATIC_LAYOUT_DESCRIPTION } from '../../layout/layoutRange';
 import { C } from './shared';
 import type { HelpEntry } from './shared';
 
@@ -164,7 +165,7 @@ export const settingsHelp: Record<string, HelpEntry> = {
   },
   'settings.layout': {
     title: 'Layout',
-    body: <p>Automatic picks by window width: Narrow under 1500, Compact from 1500, Standard from 2000 (interface pixels: window width divided by the text size). Standard, Compact and Narrow stay fixed at every width. The top-bar layout switch and command palette make the same choice. Saved in this browser only.</p>,
+    body: <p>{AUTOMATIC_LAYOUT_DESCRIPTION} Standard, Compact and Narrow stay fixed at every width. The top-bar layout switch and command palette make the same choice. Saved in this browser only.</p>,
     manualSection: 'window-layout',
   },
   'settings.message-box-size': {

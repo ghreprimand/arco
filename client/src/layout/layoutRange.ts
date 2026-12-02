@@ -2,8 +2,7 @@
 // browser, so a laptop and a desktop each keep their own; nothing is stored
 // per project. See docs/CLIENT.md "Layout ranges".
 //
-// Automatic selects Narrow under 1500 interface pixels, Compact from 1500,
-// and Standard from 2000. Fixed modes apply at every width.
+// Automatic uses the effective interface width. Fixed modes apply at every width.
 
 import { useEffect, useState } from 'react';
 
@@ -13,8 +12,8 @@ export type LayoutRange = 'standard' | 'narrow' | 'medium';
 export const LAYOUT_MODE_KEY = 'arco.layoutMode';
 export const LAYOUT_MODE_EVENT = 'arco:layout-mode';
 export const UI_SCALE_EVENT = 'arco:ui-scale';
-export const COMPACT_FROM = 1500;
-export const STANDARD_FROM = 2000;
+export const COMPACT_FROM = 1200;
+export const STANDARD_FROM = 1380;
 // The mobile view (docs/CLIENT.md "Mobile view") is the separate /mobile
 // address: one conversation at a time, a directory of tabs and full-screen
 // panels, drawn from the same stores and theme as the desktop workbench.
@@ -52,7 +51,7 @@ export function isPhoneWidth(width: number, height = Infinity, coarsePointer = f
 function coarsePointer(): boolean {
   try { return typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches; } catch { return false; }
 }
-export const AUTOMATIC_LAYOUT_DESCRIPTION = 'Automatic picks by window width: Narrow under 1500, Compact from 1500, Standard from 2000 (interface pixels: window width divided by the text size).';
+export const AUTOMATIC_LAYOUT_DESCRIPTION = `Automatic picks by window width: Narrow under ${COMPACT_FROM}, Compact from ${COMPACT_FROM}, Standard from ${STANDARD_FROM} (interface pixels: browser viewport width divided by the Arco text scale).`;
 
 export const LAYOUT_MODES: Array<{ id: LayoutMode; label: string; hint: string }> = [
   { id: 'auto', label: 'Automatic', hint: AUTOMATIC_LAYOUT_DESCRIPTION },

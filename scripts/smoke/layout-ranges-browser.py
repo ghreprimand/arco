@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Window-size layout (Settings > Appearance > Layout) against the built client
 and a temporary server, with a synthetic cluster served by a fixture API and
-WebSocket. Automatic switches at 1500 and 2000 interface pixels; fixed
+WebSocket. Automatic switches at 1200 and 1380 interface pixels; fixed
 layouts apply at every width, the interface scale counts, the
 choice survives a reload, the narrow rail and strip open their panels, the
 composer tools that do not fit move into MORE, the cluster settings fold, and
@@ -226,7 +226,7 @@ async def run(base):
         try:
             # Automatic (default) follows the agreed interface-width boundaries.
             context, page, errors = await open_page(browser, base, 1280)
-            for width, name in [(1499, 'narrow'), (1500, 'medium'), (1999, 'medium'), (2000, 'standard'), (1920, 'medium')]:
+            for width, name in [(1199, 'narrow'), (1200, 'medium'), (1379, 'medium'), (1380, 'standard'), (1920, 'standard')]:
                 await expect_range(page, name, width)
 
             # Compact at a laptop width forces the optional tools into MORE.
@@ -338,7 +338,7 @@ async def run(base):
             # The interface scale counts at both thresholds.
             context, page, errors = await open_page(browser, base, 1920, scale=1.5)
             await page.wait_for_function("() => document.documentElement.style.getPropertyValue('--ui-scale').trim() === '1.5'", timeout=10000)
-            for width, name in [(2249, 'narrow'), (2250, 'medium'), (2999, 'medium'), (3000, 'standard')]:
+            for width, name in [(1799, 'narrow'), (1800, 'medium'), (2069, 'medium'), (2070, 'standard')]:
                 await expect_range(page, name, width)
             assert not errors, errors
             await context.unroute_all(behavior='wait')
@@ -346,7 +346,7 @@ async def run(base):
             # The top-bar chip cycles and settings track the same saved choice.
             context, page, errors = await open_page(browser, base, 1920, no_director=True)
             chip = page.get_by_test_id('header-layout')
-            await expect(chip).to_have_text('AUTO: COMPACT')
+            await expect(chip).to_have_text('AUTO: STANDARD')
             await expect(page.get_by_test_id('plan-line-members')).to_be_visible()
             await expect(page.locator('[data-help="cluster.no-plan-hint"]')).to_contain_text('Set a director in')
             await page.get_by_label('Online', exact=True).first.wait_for(timeout=10000)
@@ -354,13 +354,13 @@ async def run(base):
             if art: await page.screenshot(path=str(Path(art) / 'layout-no-director-1920.png'), animations='disabled')
             await page.get_by_test_id('plan-line-members').click()
             await expect(page.get_by_text('SAVED CLUSTERS', exact=True)).to_be_visible()
-            await page.set_viewport_size({'width': 1280, 'height': 800})
+            await page.set_viewport_size({'width': 1199, 'height': 800})
             await page.get_by_test_id('member-list-open').click()
             await page.get_by_test_id('member-list-slide-out').get_by_test_id('plan-line-members').click()
             await expect(page.get_by_test_id('right-panel-slide-out').get_by_text('SAVED CLUSTERS', exact=True)).to_be_visible()
             await page.keyboard.press('Escape')
             await page.set_viewport_size({'width': 1920, 'height': 800})
-            for label in ('STANDARD', 'COMPACT', 'NARROW', 'AUTO: COMPACT'):
+            for label in ('STANDARD', 'COMPACT', 'NARROW', 'AUTO: STANDARD'):
                 await chip.click()
                 await expect(chip).to_have_text(label)
             await palette(page, 'Open Settings')
@@ -372,12 +372,12 @@ async def run(base):
             await context.unroute_all(behavior='wait')
             await context.close()
             # Inspect five-member layouts and the whole top bar at representative sizes.
-            for width, height, scale in [(1280, 800, 1.1), (1600, 1000, 1.1)]:
+            for width, height, scale in [(1280, 800, 1.1), (1536, 864, 1.1)]:
                 context, page, errors = await open_page(browser, base, width, scale=scale, height=height)
                 chip = page.get_by_test_id('header-layout')
                 await page.get_by_label('Online', exact=True).first.wait_for(timeout=10000)
                 await expect(chip).to_be_visible()
-                expected = 'NARROW' if width / scale < 1500 else 'COMPACT' if width / scale < 2000 else 'STANDARD'
+                expected = 'NARROW' if width / scale < 1200 else 'COMPACT' if width / scale < 1380 else 'STANDARD'
                 await expect(chip).to_have_text('AUTO' if width / scale < 1100 else 'AUTO: ' + expected)
                 dimensions = await page.evaluate("""() => {
                   const word = document.querySelector('[data-help="header.arco-mark"]').getBoundingClientRect();
