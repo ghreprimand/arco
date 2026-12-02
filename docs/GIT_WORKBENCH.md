@@ -1,7 +1,7 @@
 # Git workbench
 
 The GitHub browser needs GitHub CLI (`gh`) in the Arco server environment;
-Git alone is not sufficient. A missing CLI, a signed-out CLI and a failed
+Git alone is not sufficient. Recommended on Windows: install Git for Windows for local repositories and Git Bash, and GitHub CLI (gh) to connect Arco to GitHub. In Settings, a missing CLI offers installation and CHECK CONNECTION, a signed-out CLI offers LOG IN, and an unknown status offers diagnostic guidance and CHECK CONNECTION. A missing CLI, a signed-out CLI and a failed
 status check have distinct messages. Install or repair the CLI as indicated,
 then use CHECK CONNECTION. If the check fails, run `gh auth status` in the
 server environment for details.

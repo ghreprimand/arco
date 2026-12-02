@@ -2,6 +2,7 @@ import { codexProfileHomeLabel } from '../utils/codexAccountHome';
 import { NativeSubagentDefaults } from './NativeSubagentControls';
 import { ProvidersPopover } from './ProvidersPopover';
 import { PreviewPortsSection } from './settings/PreviewPortsSection';
+import { GitHubAuthRow } from './settings/GitHubAuthRow';
 import { readSavedSettings } from '../utils/settingsRequests';
 import { NotificationChannelsSettings } from './NotificationChannelsSettings';
 import { UtilityAgentPicker } from './UtilityAgentPicker';
@@ -1284,8 +1285,7 @@ export function SettingsPanel({ onClose }: Props) {
               variant="strata"
             />
             </>)}
-            <ProviderRow
-              label="GITHUB (gh CLI)"
+            <GitHubAuthRow
               status={authStatus?.github}
               loginPending={loginPending === 'github'}
               onLogin={() => startLogin('github')}

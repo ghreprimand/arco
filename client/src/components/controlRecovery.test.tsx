@@ -153,3 +153,40 @@ test('Windows tree reveal normalizes separators and retains drive and directory 
   assert.equal(canRevealInTree(String.raw`D:\projects\fixture\notes.md`, root), false);
   assert.equal(canRevealInTree(String.raw`C:\projects\fixture\.arco\notes.md`, root), false);
 });
+
+test('GitHub Settings offers install and check until the CLI is ready to sign in', async () => {
+  const f = await fixture();
+  const { GitHubAuthRow } = await import('./settings/GitHubAuthRow');
+  let logins = 0;
+  let calls = 0;
+  const missing = { loggedIn: false, githubState: 'missing' as const, error: 'GitHub CLI is not installed.' };
+  const signedOut = { loggedIn: false, githubState: 'signed-out' as const, error: 'GitHub CLI is not signed in.' };
+  try {
+    useAppStore.setState({ authStatus: { github: missing } } as never);
+    globalThis.fetch = async (input, options) => {
+      assert.equal(String(input), '/api/connections/check?provider=github');
+      assert.equal(options?.method, 'POST');
+      calls++;
+      return Response.json({ provider: 'github', status: signedOut });
+    };
+    await f.render(createElement(GitHubAuthRow, { status: missing, loginPending: false, onLogin: () => { logins++; } }));
+    assert.ok(document.querySelector('a[href="https://cli.github.com/"]'));
+    assert.doesNotMatch(document.body.textContent!, /LOG IN/);
+    assert.match(document.body.textContent!, /Git Bash/);
+    await f.click('CHECK CONNECTION');
+    assert.equal(calls, 1);
+    assert.equal(useAppStore.getState().authStatus?.github.githubState, 'signed-out');
+    await f.render(createElement(GitHubAuthRow, { status: signedOut, loginPending: false, onLogin: () => { logins++; } }));
+    await f.click('LOG IN');
+    assert.equal(logins, 1);
+    await f.render(createElement(GitHubAuthRow, { status: { loggedIn: false, githubState: 'probe-failed' }, loginPending: false, onLogin: () => { logins++; } }));
+    assert.equal((document.body.textContent!.match(/gh auth status/g) || []).length, 1);
+    assert.doesNotMatch(document.body.textContent!, /LOG IN/);
+    await f.render(createElement(GitHubAuthRow, { status: { loggedIn: false, githubState: 'probe-failed', error: 'Run gh auth status in the Arco server environment, then check again.' }, loginPending: false, onLogin: () => { logins++; } }));
+    assert.equal((document.body.textContent!.match(/gh auth status/g) || []).length, 1);
+    await f.render(createElement(GitHubAuthRow, { status: { loggedIn: true }, loginPending: false, onLogin: () => { logins++; } }));
+    assert.match(document.body.textContent!, /LIVE/);
+    assert.match(document.body.textContent!, /Recommended on Windows: install Git for Windows/);
+    assert.doesNotMatch(document.body.textContent!, /CHECK CONNECTION|LOG IN/);
+  } finally { await f.close(); }
+});

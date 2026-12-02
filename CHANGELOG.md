@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Settings offers the right GitHub CLI recovery: install and check when missing, log in when signed out, or diagnose and check an unknown status. Windows guidance distinguishes Git for Windows from GitHub CLI.
+
 - Add independent Claude Native sign-ins and select the account for each tab or cluster member.
 
 - The built-in code-review skill reviews a chosen change against its spec and project standards without changing files. The domain-modeling templates clarify related glossary terms and replaced decisions.

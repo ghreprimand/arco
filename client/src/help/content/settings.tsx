@@ -316,7 +316,7 @@ export const settingsHelp: Record<string, HelpEntry> = {
         <p>
           Antigravity CLI LOG IN runs agy's own account-wide sign-in and accepts its code or return URL; a successful login updates the status. The sign-in rows show provider status and sign-in controls. Claude
           Native, Claude CLI, Codex profiles and Cursor use separate sign-ins.
-          GitHub sign-in is also available in Connections. Cursor LOG IN runs
+          GitHub CLI sign-in is also available in Connections. In Settings, install a missing GitHub CLI and select CHECK CONNECTION; use LOG IN when it is signed out. If its status is unknown, run gh auth status in the server environment and check again. Recommended on Windows: install Git for Windows for local repositories and Git Bash, and GitHub CLI (gh) to connect Arco to GitHub. Cursor LOG IN runs
           the same sign-in as Connections under its row: open the link, and the
           row turns LIVE on its own. PREFER A TERMINAL? shows the command; on
           Linux it stores the sign-in where Arco reads it. If the Cursor row

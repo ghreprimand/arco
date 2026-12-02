@@ -463,7 +463,7 @@ export const powerFeatures: Section[] = [
   <li>Log in with <Code>gh auth login</Code> in a terminal first. The browser uses your local <Code>gh</Code> login.</li>
   <li>Choose <Code>GITHUB</Code> in the header TOOLS menu to open it.</li>
   </ol>
-  <p>If GitHub CLI is missing, install it in the Arco server environment, then use <Code>CHECK CONNECTION</Code>. If the status cannot be checked, run <Code>gh auth status</Code> there and check again. Git alone does not provide GitHub CLI.</p>
+  <p>If GitHub CLI is missing, install it in the Arco server environment, then use <Code>CHECK CONNECTION</Code>. If the status cannot be checked, run <Code>gh auth status</Code> there and check again. In Settings, LOG IN appears when GitHub CLI is signed out. Recommended on Windows: install Git for Windows for local repositories and Git Bash, and GitHub CLI (gh) to connect Arco to GitHub.</p>
   <p>The browser supports:</p>
   <ul>
   <li>Browsing your repos and orgs.</li>
