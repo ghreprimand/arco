@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- AUTO-PICKUP holds a member after its provider rejects the conversation as too large. Mail stays unread and other members can still wake. Pickup can resume after HANDOFF, FOLD, REPLACE or a successful turn.
+
 - REPLACE can send recent or full history to a Gemini member. HANDOFF starts the new Gemini session with the saved document. Gemini can also write a handoff from the saved transcript.
 - Rule-based and Smart AUTO-PICKUP can wake ordinary Gemini cluster members for eligible incoming mail. Research continues to use NUDGE.
 

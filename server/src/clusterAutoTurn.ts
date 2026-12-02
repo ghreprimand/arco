@@ -109,6 +109,21 @@ const ruleGuard = new RulePickupGuard(
   (cluster, content) => { atomicWriteFileSync(join(clusterStore.clusterDir(cluster), 'rule-pickup-ledger.json'), content, { mode: 0o600 }); },
 );
 const pendingChecks = new Set<string>();
+// Members whose last turn ended in a terminal request_too_large. Automatic
+// pickup stops waking them (their mail stays unread) until a turn succeeds or
+// the member is dropped; a wake only adds to a history that is already too big.
+const tooLargeMembers = new Set<string>();
+export const MEMBER_BLOCKED_NOTICE = 'Its conversation is too large for the provider. Hand off or replace this member, then NUDGE it; its mail is kept.';
+// Provider rejections that repeat for as long as the stored conversation stays
+// the same size: Anthropic's request_too_large (413), its total-text-bytes
+// limit (400 invalid_request_error), and context-window overflows.
+const OVERSIZE_ERROR = /request_too_large|too many total text bytes|prompt is too long|context[ _]length|exceeds? the (?:maximum )?context/i;
+export function isOversizeError(error: string): boolean { return OVERSIZE_ERROR.test(error); }
+export function noteTurnOutcome(workflowId: string, error?: string | null): void {
+  if (error && isOversizeError(error)) tooLargeMembers.add(workflowId);
+  else if (!error) tooLargeMembers.delete(workflowId);
+}
+export function isMemberBlocked(workflowId: string): boolean { return tooLargeMembers.has(workflowId); }
 export function resumeRulePickup(clusterId: string): void { ruleGuard.resume(clusterId); }
 export function resetRulePickup(clusterId: string): void { ruleGuard.reset(clusterId); }
 export function interruptRulePickup(clusterId: string, member?: string): void { if (clusterStore.isAutoTurnOnMailboxEnabled(clusterId)) { try { ruleGuard.interrupt(clusterId, member); } catch (error) { console.error('[arco] Rule-based pickup ledger unavailable:', error); } } }
@@ -274,6 +289,7 @@ export function clearAutoTurnDepth(workflowId: string): void {
 export function dropMember(workflowId: string): void {
   memberState.delete(workflowId);
   pendingDepth.delete(workflowId);
+  tooLargeMembers.delete(workflowId);
 }
 
 // Chain depth the resume sweeps use for a member's pending mail.
@@ -314,7 +330,7 @@ function emitSkip(
   recipientWfid: string,
   senderWfid: string,
   chainDepth: number,
-  reason: 'rate_capped' | 'depth_capped' | 'cooldown' | 'recipient_busy' | 'disabled' | 'ack_only' | 'budget_paused' | 'member_capped' | 'pair_paused' | 'operator_send_only' | 'gemini_mail',
+  reason: 'rate_capped' | 'depth_capped' | 'cooldown' | 'recipient_busy' | 'disabled' | 'ack_only' | 'budget_paused' | 'member_capped' | 'pair_paused' | 'operator_send_only' | 'gemini_mail' | 'member_blocked',
   now: number,
   notice?: string,
 ): void {
@@ -387,6 +403,11 @@ function fireRulePickup(opts: { clusterId: string; senderWfid: string; recipient
 
   if (isGeminiMember(recipientWfid) && !geminiPickupAllowed(recipientWfid)) {
     emitSkip(clusterId, recipientWfid, senderWfid, incomingChainDepth, 'operator_send_only', now, GEMINI_AUTO_PICKUP_SKIP);
+    return;
+  }
+
+  if (isMemberBlocked(recipientWfid)) {
+    emitSkip(clusterId, recipientWfid, senderWfid, incomingChainDepth, 'member_blocked', now, MEMBER_BLOCKED_NOTICE);
     return;
   }
 
@@ -495,7 +516,8 @@ export function smartChainDepthLimit(configured: number): number {
   return process.env.ARCO_CLUSTER_AUTO_TURN_MAX_CHAIN_DEPTH ? AUTO_TURN_MAX_CHAIN_DEPTH : configured;
 }
 
-export function sharedGuardProblem(clusterId: string, recipientWfid: string, incomingChainDepth: number, now = Date.now(), depthLimit = AUTO_TURN_MAX_CHAIN_DEPTH): 'depth_capped' | 'cooldown' | 'rate_capped' | null {
+export function sharedGuardProblem(clusterId: string, recipientWfid: string, incomingChainDepth: number, now = Date.now(), depthLimit = AUTO_TURN_MAX_CHAIN_DEPTH): 'depth_capped' | 'cooldown' | 'rate_capped' | 'member_blocked' | null {
+  if (isMemberBlocked(recipientWfid)) return 'member_blocked';
   if (incomingChainDepth >= depthLimit) return 'depth_capped';
   const ms = getMemberState(recipientWfid);
   if (ms.lastFiredAt !== undefined && now - ms.lastFiredAt < AUTO_TURN_COOLDOWN_MS) return 'cooldown';

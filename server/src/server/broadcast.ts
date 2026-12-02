@@ -444,6 +444,10 @@ function observeTurnBoundary(workflowId: string, wf: WorkflowState, message: Ser
   // attention.ts sees every message (questions, gates and errors too) and
   // ignores a repeated start or end itself.
   attention.observeAttention(workflowId, message, { name: wf.config.name ?? '', incognito: !!wf.config.incognito });
+  // A finished handoff or fold leaves a smaller conversation in the same member: automatic pickup may resume.
+  if (message.type === 'handoff_complete' || message.type === 'context_folded') clusterAutoTurn.noteTurnOutcome(workflowId, null);
+  // A terminal request_too_large stops automatic pickup for this member before its turn-end sweep.
+  if (message.type === 'error' && typeof message.message === 'string' && clusterAutoTurn.isOversizeError(message.message)) clusterAutoTurn.noteTurnOutcome(workflowId, message.message);
   if (message.type === 'primary_turn_started') {
     if (turnBoundaryState.get(workflowId) === 'open') return;
     turnBoundaryState.set(workflowId, 'open');

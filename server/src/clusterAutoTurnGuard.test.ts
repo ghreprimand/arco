@@ -71,3 +71,22 @@ test('operator pause holds Rule-based mail and resume keeps the budget while wak
   await smart.applyAutoPickup(cluster.clusterId, { mode: 'off' }, () => true);
   assert.equal(store.isAutoPickupPaused(cluster.clusterId), false);
 });
+
+test('a member whose turn ended in an oversize rejection is not woken again, keeps its mail, and others still wake', async () => {
+  const sender = randomUUID(), stuck = randomUUID(), healthy = randomUUID();
+  const cluster = await store.createCluster({ cwd: await fs.mkdtemp(join(root, 'project-')), memberWorkflowIds: [sender, stuck, healthy] });
+  await store.setAutoTurnOnMailbox(cluster.clusterId, true);
+  const woken: string[] = []; const reasons: string[] = [];
+  detector.configure({ broadcastWorkflow: (_id, msg) => { if (msg.type === 'cluster_auto_turn_fired' && !msg.fired) reasons.push(msg.reason); }, dispatchAutoTurn: (id) => { woken.push(id); }, isBusy: () => false });
+  detector.noteTurnOutcome(stuck, 'claude-native: too many total text bytes: 35694378 > 32000000');
+  for (const to of [stuck, healthy]) {
+    await mailbox.enqueue(to, { msgId: randomUUID(), fromWorkflowId: sender, fromDisplayName: 'Builder', toWorkflowId: to, content: 'Please check the failing test.', createdAt: new Date().toISOString(), delivered: false });
+    detector.onPeerMessageSent({ clusterId: cluster.clusterId, senderWfid: sender, recipientWfid: to, incomingChainDepth: 0 });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.deepEqual(woken, [healthy]); assert.ok(reasons.includes('member_blocked'));
+  assert.equal((await mailbox.peek(stuck)).length, 1);
+  assert.equal(detector.sharedGuardProblem(cluster.clusterId, stuck, 0), 'member_blocked');
+  detector.noteTurnOutcome(stuck, null);
+  assert.equal(detector.sharedGuardProblem(cluster.clusterId, stuck, 0), null);
+});

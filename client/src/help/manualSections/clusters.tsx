@@ -1357,6 +1357,7 @@ export const clusters: Section[] = [
   the time left at PAUSE. A spent Rule-based
   budget needs the separate RESET BUDGET action after resuming.
   </p>
+  <p>If a provider rejects a member&apos;s conversation as too large, AUTO-PICKUP holds that member&apos;s unread mail. Other members can still wake. Pickup can resume after a completed HANDOFF, FOLD where available, REPLACE or a successful turn.</p>
   <p><strong>Modes</strong></p>
   <ul>
   <li>

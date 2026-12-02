@@ -299,7 +299,7 @@ export async function evaluateOnce(clusterId: string, workflowId: string): Promi
 }
 
 // Conditions that pass with time; a wake blocked by one stays owed.
-const TRANSIENT = new Set(['busy', 'cooldown', 'rate_capped', 'limit_wakes_member_hour']);
+const TRANSIENT = new Set(['busy', 'cooldown', 'rate_capped', 'limit_wakes_member_hour', 'member_blocked']);
 
 async function gateAndRecord(proposal: ObservedDecision, arm: { sessionId: string; mode: 'smart-observe' | 'smart-auto' }): Promise<ObservedDecision> {
   const result = await gateWake(proposal, arm);

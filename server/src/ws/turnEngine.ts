@@ -36,6 +36,7 @@ import { createCheckpoint } from '../gitSnapshots.js';
 import { summarizeTurnChanges, timelyCheckpoint, shouldCaptureTurn } from '../turnChanges.js';
 import { isManagedBakeoffWorktree } from '../gitBakeoff.js';
 import * as clusterMailbox from '../clusterMailbox.js';
+import * as clusterAutoTurn from '../clusterAutoTurn.js';
 import { consumeGeminiSend, geminiClusterInstructions, geminiPickupAllowed, geminiSendValid, GEMINI_OPERATOR_ONLY_REFUSAL, isGeminiMember } from '../geminiMembers.js';
 import { setTurnOrigin } from '../clusterTurnOrigin.js';
 import * as clusterPlanBridge from '../clusterPlanBridge.js';
@@ -3023,6 +3024,7 @@ export async function handleUserMessage(
         }).catch((error) => console.warn('[arco] scratch reminder could not be cleared:', error));
       }
       lastTurnErrored = !!outcome.error;
+      clusterAutoTurn.noteTurnOutcome(workflowId, outcome.error);
       watchHadError ||= lastTurnErrored;
       if (firstIteration && opts?.backgroundEvent) opts.onBackgroundSettled?.(outcome.error ?? undefined);
       clearComputerBackgroundClaim(workflowId, busyToken);

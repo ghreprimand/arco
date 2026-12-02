@@ -1414,7 +1414,7 @@ export interface ClusterAutoTurnFiredMessage {
   workflowId: string;        // recipient (the workflow whose turn fires / would have fired)
   sender: string;            // sender workflowId of the triggering peer_message_sent
   chainDepth: number;        // depth this auto-turn lands at (sender's + 1 on fire; reported as-is on skip)
-  reason: 'mailbox_arrival' | 'rate_capped' | 'depth_capped' | 'cooldown' | 'recipient_busy' | 'disabled' | 'ack_only' | 'budget_paused' | 'member_capped' | 'pair_paused' | 'operator_send_only' | 'gemini_mail';
+  reason: 'mailbox_arrival' | 'rate_capped' | 'depth_capped' | 'cooldown' | 'recipient_busy' | 'disabled' | 'ack_only' | 'budget_paused' | 'member_capped' | 'pair_paused' | 'operator_send_only' | 'gemini_mail' | 'member_blocked';
   notice?: string;           // operator-facing pause notice
   fired: boolean;            // true → a turn was dispatched; false → guard refused
 }
