@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Pending questions remain directly accessible in the compact composer, and Claude Native account pickers use the selected theme.
+
 - Keep terminating timed-out Windows Git Bash command and hook trees when a process lookup fails.
 
 - Settings offers the right GitHub CLI recovery: install and check when missing, log in when signed out, or diagnose and check an unknown status. Windows guidance distinguishes Git for Windows from GitHub CLI.

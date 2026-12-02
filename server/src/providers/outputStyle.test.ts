@@ -227,13 +227,16 @@ test('primitives force normal: every spawn site that runs for a primitive says s
   const here = new URL('../', import.meta.url);
   const sites: Array<[string, number]> = [
     ['primitives/runReviewer.ts', 1], ['primitives/exportContext.ts', 3], ['primitives/runResearch.ts', 1],
-    ['primitives/runCompare.ts', 1], ['ws/compareHandlers.ts', 1], ['primitives/runDocEdit.ts', 1],
+    ['primitives/runCompare.ts', 1], ['primitives/runDocEdit.ts', 1],
     ['primitives/runMdTuneup.ts', 1], ['recall/summarize.ts', 1], ['knowledge/distill.ts', 1], ['ws/genesisHandlers.ts', 1],
   ];
   for (const [file, count] of sites) {
     const text = readFileSync(new URL(file, here), 'utf8');
     assert.equal(text.match(/outputStyle: 'normal'/g)?.length ?? 0, count, file);
   }
+  // Compare and its synthesis path share the same normal-style spawn helper.
+  const compare = readFileSync(new URL('ws/compareHandlers.ts', here), 'utf8');
+  assert.match(compare, /spawnCompareLeg\(/);
   // The tab's turn path: DOCS and GIT through resolveTurnSettings (turnSettings.test.ts),
   // the first turn of a plan review here.
   const engine = readFileSync(new URL('ws/turnEngine.ts', here), 'utf8');

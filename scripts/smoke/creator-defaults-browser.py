@@ -57,7 +57,7 @@ async def main():
           window.show=(defaults)=>{
             s.setState({connected:true,clusterCreationPending:false,creatorPrefill:{mode:'cluster',workDir:'/projects/fixture'},
               settings:{enabledProviders:{claude:true},...(defaults?{workflowDefaults:defaults}:{}),projectRoots:[]},
-              authStatus:{claude:{loggedIn:true,native:{credentialPresent:true}}}});
+              authStatus:{claude:{loggedIn:true,native:{state:'present',credentialsPresent:true,execution:'unverified',checkedAt:1,binding:{source:'claude-native',storeId:'claude.native'}}}}});
             root.render(React.createElement(WorkflowCreator,{key:++gen,onCreate:()=>{},onCreateCluster:p=>created.push(p)}));
           };
           show();

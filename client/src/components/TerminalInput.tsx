@@ -54,8 +54,8 @@ import { useLayout, useLayoutRange } from '../layout/layoutRange';
 import { ToolbarMore, useToolbarOverflow } from '../layout/ToolbarOverflow';
 import { useKeepInWindow } from '../layout/keepInWindow';
 
-// FILE, PLAN and BRIEF stay on the composer line in every layout.
-const TOOLBAR_KEEP: ReadonlySet<string> = new Set(['composer.attach', 'composer.upload-from-phone', 'composer.plan', 'composer.brief']);
+// FILE, PLAN, BRIEF and pending questions stay on the composer line in every layout.
+const TOOLBAR_KEEP: ReadonlySet<string> = new Set(['composer.attach', 'composer.upload-from-phone', 'composer.plan', 'composer.brief', 'composer.questions']);
 
 export interface Props {
   job: JobState;

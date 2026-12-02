@@ -119,7 +119,7 @@ async def main():
           window.s=s; window.created=[]; window.updates=[]; window.clusterPolicies=[]; window.guards=[];
           s.setState({connected:true,creatorPrefill:{mode:'cluster',workDir:cwd},settings:{...s.getState().settings,enabledProviders:{claude:true},
             claude:{transport:'native'},workflowDefaults:{primaryProvider:'claude',primaryModel:'sonnet',primaryEffort:'medium'},projectRoots:[]},
-            authStatus:{claude:{loggedIn:true,native:{credentialPresent:true}}}});
+            authStatus:{claude:{loggedIn:true,native:{state:'present',credentialsPresent:true,execution:'unverified',checkedAt:1,binding:{source:'claude-native',storeId:'claude.native'}}}}});
           for (const id of ['worker-a','worker-b']) s.getState().createJob(id,{name:id,workingDirectory:cwd,primaryProvider:'claude',primaryModel:'sonnet',primaryEffort:'medium',claudeTransport:'native'});
           const cluster={clusterId:'fixture-cluster',cwd,createdAt:'',taskBoardMode:'cluster',taskBoardAttached:true,progressTracking:'both',efficiencyLevel:'balanced',
             messageGuard:{mode:'warn',threshold:15},autoCompaction:{enabled:true,thresholdPercent:70},

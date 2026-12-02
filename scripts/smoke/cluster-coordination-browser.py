@@ -54,7 +54,7 @@ async def main():
           const {useAppStore:s}=await import('/src/stores/appStore.ts');
           const {resolveClusterMessageGuard}=await import('''+repr(fs_url(ROOT / 'shared/src/index.ts'))+''');
           window.s=s;window.created=[];window.edits=[];window.sent=[];
-          s.setState({connected:true,creatorPrefill:{mode:'cluster',workDir:'/projects/fixture'},settings:{...s.getState().settings,enabledProviders:{claude:true},workflowDefaults:{primaryProvider:'claude',primaryModel:'sonnet',primaryEffort:'medium'},projectRoots:[]},authStatus:{claude:{loggedIn:true,native:{credentialPresent:true}}}});
+          s.setState({connected:true,creatorPrefill:{mode:'cluster',workDir:'/projects/fixture'},settings:{...s.getState().settings,enabledProviders:{claude:true},workflowDefaults:{primaryProvider:'claude',primaryModel:'sonnet',primaryEffort:'medium'},projectRoots:[]},authStatus:{claude:{loggedIn:true,native:{state:'present',credentialsPresent:true,execution:'unverified',checkedAt:1,binding:{source:'claude-native',storeId:'claude.native'}}}}});
           for(const id of ['worker-a','worker-b'])s.getState().createJob(id,{name:id,workingDirectory:'/projects/fixture',primaryProvider:'claude',primaryModel:'sonnet',primaryEffort:'medium'});
           const root=createRoot(document.getElementById('fixture'));
           let gen=0;

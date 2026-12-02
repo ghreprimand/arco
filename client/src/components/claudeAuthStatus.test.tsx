@@ -134,3 +134,13 @@ test('both, neither, failed probes and stale state retain transport-specific mea
   assert.equal(claudeAuthPresentation({ loggedIn: false, probeFailed: true }, 'cli').attention, undefined);
   assert.equal(claudeAuthPresentation({ loggedIn: true }, 'cli').attention, undefined);
 });
+
+test('Native account picker uses theme colors when a caller supplies no styles', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { ClaudeNativeAccountPicker } = await import('./ClaudeNativeAccountPicker');
+  const html = renderToStaticMarkup(createElement(ClaudeNativeAccountPicker, { onChange: () => {} }));
+  assert.match(html, /color:var\(--color-fg-muted\)/);
+  assert.match(html, /background:var\(--color-bg-input\)/);
+  assert.match(html, /font-size:11px/);
+  assert.match(html, /color:var\(--color-fg\)/);
+});

@@ -134,7 +134,7 @@ async def main():
                 if kind != 'steer':
                     await page.get_by_role('button', name='PREVIEW', exact=True).click()
                     await expect(page.get_by_role('button', name='BACK TO LIST', exact=True)).to_be_visible()
-                await page.get_by_role('button', name='EDIT', exact=True).click()
+                await page.locator('button[data-help="composer.pending-edit"]').click()
                 await expect(draft).to_have_value('Unsent work\n\n' + content)
                 await expect(page.get_by_text('EDITING ' + kind.upper(), exact=True)).to_be_visible()
                 await expect(page.get_by_title('Inline "Restored rule" (project) into the next turn', exact=True)).to_be_visible()
@@ -158,7 +158,7 @@ async def main():
         }""")
         await draft.fill('Keep current draft')
         await page.locator('[data-help="composer.turn-messages"] button').first.click()
-        await page.get_by_role('button', name='EDIT', exact=True).click()
+        await page.locator('button[data-help="composer.pending-edit"]').click()
         await expect(page.get_by_text('Already sent, nothing to edit', exact=True)).to_be_visible()
         await expect(draft).to_have_value('Keep current draft')
         await page.keyboard.press('Escape')

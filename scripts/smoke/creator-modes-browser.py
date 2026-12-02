@@ -322,7 +322,7 @@ async def main():
 
         # Codex-only home, no saved provider: single and chat start on Codex.
         codex_only = "{claude:{loggedIn:false},codex:{loggedIn:true},ollama:{loggedIn:false,installedModels:[]},cursor:{loggedIn:false},llamacpp:{loggedIn:false}}"
-        picker = page.locator('[data-help="creator.provider"] select')
+        picker = page.locator('[data-help="creator.provider"] > select')
         problem = page.get_by_test_id('creator-provider-problem')
         for mode, button in [('single', 'LAUNCH WORKFLOW'), ('chat', 'START CHAT')]:
             await page.evaluate(f"show('{mode}', {{defaults:{{}}, auth:{codex_only}}})")
