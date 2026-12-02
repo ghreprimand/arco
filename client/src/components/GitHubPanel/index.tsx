@@ -116,12 +116,13 @@ export function GitHubPanel({ initialCwd }: GitHubPanelProps = {}) {
 function NotLoggedIn({ status }: { status?: import('@arco/shared').AuthStatus }) {
   const setShowSettings = useAppStore((s) => s.setShowSettings);
   const setShowGithub = useAppStore((s) => s.setShowGithub);
+  const recoveryButtonStyle = { ...mergeBtnStyle, background: 'var(--color-bg-dialog)', color: 'var(--color-control-fg)', border: '1px solid var(--color-control-fg)' };
   return (
-    <div data-help="header.github" style={{ padding: '40px 60px', textAlign: 'center', color: 'var(--color-accent-primary-dim)', fontFamily: 'var(--font-body)' }}>
+    <div data-help="header.github" data-testid="github-recovery" style={{ flex: 1, overflow: 'auto', padding: '40px 60px', textAlign: 'center', background: 'var(--color-bg-dialog)', color: 'var(--color-control-fg)', fontFamily: 'var(--font-body)' }}>
       <div style={{ fontSize: '14px', marginBottom: '14px' }}>{status?.error ?? (status ? 'GitHub CLI is not authenticated.' : 'Checking GitHub CLI status...')}</div>
-      {status?.githubState === 'missing' && <p><a href="https://cli.github.com/" target="_blank" rel="noreferrer">Install GitHub CLI</a></p>}
-      {status && <button onClick={() => void checkProviderStatus('github')} style={mergeBtnStyle}>CHECK CONNECTION</button>}{' '}
-      {status && !status.githubState?.match(/^(missing|probe-failed)$/) && <button onClick={() => { setShowGithub(false); setShowSettings(true); }} style={mergeBtnStyle}>OPEN SETTINGS TO LOG IN</button>}
+      {status?.githubState === 'missing' && <p><a href="https://cli.github.com/" target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>Install GitHub CLI</a></p>}
+      {status && <button onClick={() => void checkProviderStatus('github')} style={recoveryButtonStyle}>CHECK CONNECTION</button>}{' '}
+      {status && !status.githubState?.match(/^(missing|probe-failed)$/) && <button onClick={() => { setShowGithub(false); setShowSettings(true); }} style={recoveryButtonStyle}>OPEN SETTINGS TO LOG IN</button>}
     </div>
   );
 }

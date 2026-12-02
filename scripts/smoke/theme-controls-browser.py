@@ -235,8 +235,21 @@ async def main(theme, viewport):
 
         async def tap(selector):
             loc = page.locator(selector).first
-            if not await loc.count() or not await loc.is_visible():
+            if not await loc.count():
                 return False
+            if not await loc.is_visible():
+                # Composer tools that do not fit stay in the DOM but move to MORE.
+                help_key = await loc.get_attribute('data-help')
+                more = page.get_by_test_id('composer-more')
+                if not help_key or not await more.is_visible():
+                    return False
+                await more.click()
+                item = page.locator(f'[data-overflow-item="{help_key}"]')
+                if not await item.count():
+                    await page.keyboard.press('Escape')
+                    return False
+                await item.click()
+                return True
             try:
                 await loc.click(timeout=3000)
             except Exception as e:  # noqa: BLE001 - an obscured control is reported by the probe instead
@@ -696,6 +709,31 @@ async def walk(page, probe, tap, click_all, missing_openers, theme, viewport):
                               ('media-studio', 's.getState().setMediaStudio({open:true})', 's.getState().setMediaStudio({open:false})')]:
             await page.evaluate(on)
             await probe(name)
+            if name == 'github':
+                # Recovery must remain readable when a light palette is active;
+                # the surrounding GitHub browser retains its own background.
+                await page.evaluate('''async () => {
+                  const {applyTheme}=await import('/src/themes/apply.ts');
+                  const {getTheme}=await import('/src/themes/registry.ts');
+                  window.__githubAuth=s.getState().authStatus.github;
+                  s.setState(st=>({authStatus:{...st.authStatus,github:{loggedIn:false,githubState:'missing',error:'GitHub CLI was not found.'}}}));
+                  applyTheme(getTheme('braun'));
+                }''')
+                recovery = page.get_by_test_id('github-recovery')
+                await recovery.get_by_role('button', name='CHECK CONNECTION').wait_for()
+                ratios = await recovery.evaluate('''root => {
+                  const rgb=s=>s.match(/[\\d.]+/g).map(Number);
+                  const light=rgb=>rgb.map(c=>{c/=255;return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4}).reduce((v,c,i)=>v+c*[0.2126,0.7152,0.0722][i],0);
+                  const surface=rgb(getComputedStyle(root).backgroundColor).slice(0,3), bg=light(surface);
+                  return [...root.querySelectorAll('div,a,button')].map(e=>{const ink=rgb(getComputedStyle(e).color), alpha=ink[3]??1, fg=light(ink.slice(0,3).map((c,i)=>c*alpha+surface[i]*(1-alpha)));return (Math.max(fg,bg)+0.05)/(Math.min(fg,bg)+0.05)});
+                }''')
+                assert len(ratios) == 3 and min(ratios) >= 4.5, f'GitHub recovery contrast: {ratios}'
+                await page.evaluate('''async theme => {
+                  const {applyTheme}=await import('/src/themes/apply.ts');
+                  const {getTheme}=await import('/src/themes/registry.ts');
+                  s.setState(st=>({authStatus:{...st.authStatus,github:window.__githubAuth}}));
+                  applyTheme(getTheme(theme));
+                }''', theme)
             await page.evaluate(off)
 
         # Settings pages
