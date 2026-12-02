@@ -11,10 +11,10 @@ import { AiEditAffordance } from './editor/AiEditAffordance';
 type FilePayload =
   | { type: 'text'; content: string; size: number; resolvedPath?: string }
   | { type: 'image'; dataUrl: string; size: number; resolvedPath?: string }
-  | { type: 'audio' | 'video'; url: string; size: number; resolvedPath?: string }
-  | { type: 'binary'; size: number; resolvedPath?: string }
+  | { type: 'audio' | 'video' | 'pdf'; url: string; size: number; resolvedPath?: string; downloadUrl?: string }
+  | { type: 'binary'; size: number; resolvedPath?: string; downloadUrl?: string }
   | { type: 'too-large'; size: number; kind: 'text' | 'image'; resolvedPath?: string }
-  | { type: 'choices'; choices: Array<{ workflowId: string; name: string }> }
+  | { type: 'choices'; choices: Array<{ workflowId?: string; name: string; resolvedPath?: string; readUrl?: string }>; truncated?: boolean }
   | { type: 'error'; error: string };
 type ViewerPayload = FilePayload & { artifactOwner?: string };
 
@@ -28,7 +28,9 @@ interface Props {
   // artifacts dir if these are supplied. Lets chat-text filename clicks
   // (which guess at locations) recover when the agent wrote the file as an
   // artifact rather than into the cwd-relative slot we predicted.
-  fallback?: { cwd: string; workflowId: string };
+  // The viewing workflow authorizes the read; the source identifies the
+  // member whose message mentioned the file.
+  fallback?: { cwd: string; workflowId: string; sourceWorkflowId?: string };
   // A6 — supplied only by callers whose file is known to live under a real
   // workflow cwd (the FILES explorer). Presence enables the Edit/Lock toggle;
   // its cwd is what the server resolves the write against (path-escape guard).
@@ -90,7 +92,9 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
   const [payload, setPayload] = useState<ViewerPayload | null>(null);
   const [rawMode, setRawMode] = useState(false);
   const [artifactChoice, setArtifactChoice] = useState<string | null>(null);
-  useEffect(() => { setArtifactChoice(null); }, [path, fallback?.workflowId, fallback?.cwd]);
+  const [choiceUrl, setChoiceUrl] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState(false);
+  useEffect(() => { setArtifactChoice(null); setChoiceUrl(null); setMediaError(false); }, [path, fallback?.workflowId, fallback?.cwd, fallback?.sourceWorkflowId]);
   // A6 editing state. `editing` flips the buffer writable + reveals Save;
   // default is Locked (read-only). `buffer` holds the live edit; `loadedText`
   // is the last-saved/loaded baseline so the dirty flag is a simple compare.
@@ -115,9 +119,10 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
     if (fallback) {
       params.set('cwd', fallback.cwd);
       params.set('workflowId', fallback.workflowId);
+      if (fallback.sourceWorkflowId) params.set('sourceWorkflowId', fallback.sourceWorkflowId);
       if (artifactChoice) params.set('artifactOwner', artifactChoice);
     }
-    fetch(readUrl || `/api/file-content?${params.toString()}`)
+    fetch(choiceUrl || readUrl || `/api/file-content?${params.toString()}`)
       .then((r) => r.json() as Promise<ViewerPayload>)
       .then((p) => {
         if (cancelled) return;
@@ -129,7 +134,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
       })
       .catch((e) => { if (!cancelled) setPayload({ type: 'error', error: String(e) }); });
     return () => { cancelled = true; };
-  }, [path, fallback?.cwd, fallback?.workflowId, readUrl, initialEditing, artifactChoice, reloadToken]);
+  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl, initialEditing, artifactChoice, choiceUrl, reloadToken]);
 
   const dirty = editing && buffer !== loadedText;
 
@@ -306,7 +311,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
             flexShrink: 0,
           }}
         >
-          <div style={{ overflow: 'hidden' }}>
+          <div style={{ minWidth: 0, overflow: 'auto' }}>
             <div
               className="display-font glow-text-cyan"
               style={{ fontSize: '12px', letterSpacing: '1px' }}
@@ -318,9 +323,9 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
                 fontSize: '10px',
                 color: 'var(--color-fg-muted)',
                 marginTop: '2px',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
+                overflowWrap: 'anywhere',
+                whiteSpace: 'normal',
+                userSelect: 'text',
               }}
               title={shownPath}
             >
@@ -553,8 +558,11 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
             </div>
           )}
 
-          {payload?.type === 'audio' && <audio controls src={payload.url} />}
-          {payload?.type === 'video' && <video controls src={payload.url} style={{ maxWidth: '100%' }} />}
+          {payload?.type === 'audio' && <audio controls src={payload.url} onError={() => setMediaError(true)} style={{ maxWidth: '100%' }} />}
+          {payload?.type === 'video' && <video controls src={payload.url} onError={() => setMediaError(true)} style={{ maxWidth: '100%' }} />}
+          {payload?.type === 'pdf' && <iframe title={filename} src={payload.url} style={{ width: '100%', height: '70vh', border: 0 }} />}
+          {mediaError && <p style={infoStyle}>This browser cannot play this file. Download it to open it elsewhere.</p>}
+          {payload && 'downloadUrl' in payload && (payload.downloadUrl || ('url' in payload && payload.url)) && <p><a href={payload.downloadUrl || ('url' in payload ? payload.url : undefined)} download>DOWNLOAD FILE</a></p>}
           {payload?.type === 'binary' && (
             <div style={infoStyle}>
               Binary file ({formatSize(payload.size)}): no preview available.
@@ -569,16 +577,16 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
 
           {payload?.type === 'choices' && (
             <div style={infoStyle}>
-              <p>Several cluster members have this artifact. Choose one:</p>
+              <p>{payload.truncated ? 'Search reached its limit. Use a more specific path if the file is not listed.' : 'Several files match. Choose one:'}</p>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
                 {payload.choices.map((choice) => (
                   <button
-                    key={choice.workflowId}
+                    key={choice.readUrl || choice.workflowId || choice.resolvedPath}
                     type="button"
-                    onClick={() => { setPayload(null); setArtifactChoice(choice.workflowId); }}
+                    onClick={() => { setPayload(null); if (choice.readUrl) setChoiceUrl(choice.readUrl); else if (choice.workflowId) setArtifactChoice(choice.workflowId); }}
                     style={{ background: 'transparent', border: '1px solid var(--color-border-hairline)', borderRadius: '3px', color: 'var(--color-fg)', cursor: 'pointer', minHeight: '40px', padding: '8px 12px', textAlign: 'left' }}
                   >
-                    {choice.name} ({choice.workflowId.slice(0, 8)})
+                    {choice.name}{choice.workflowId ? ` (${choice.workflowId.slice(0, 8)})` : ''}{choice.resolvedPath && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>{choice.resolvedPath}</span>}
                   </button>
                 ))}
               </div>

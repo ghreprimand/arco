@@ -1886,6 +1886,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       );
       const isEarlierPageRow = typeof msg.timestamp === 'number' && msg.timestamp < oldestExistingTs;
       return {
+        ...(entry.kind === 'tool_use' && entry.filePath ? { writtenFilePaths: [...new Set([...(j.writtenFilePaths ?? []), entry.filePath])].slice(-1000) } : {}),
         sessionChat: capSessionChat(next, {
           preserveOldestCount: isEarlierPageRow ? LOADED_HISTORY_PIN : 0,
         }),
@@ -1973,6 +1974,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         // Older messages are rehydratable from the Claude transcript on the
         // disk if the operator picks RESUME on a long session.
         messages: j.messages.slice(-200),
+        ...(j.writtenFilePaths?.length ? { writtenFilePaths: j.writtenFilePaths } : {}),
         totalCost: j.totalCost,
         totalTokens: j.totalTokens,
         totalWorkers: j.totalWorkers,

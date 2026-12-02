@@ -158,27 +158,51 @@ A write failure answers `500 { error: 'Upload failed' }`. The route itself is no
 
 The client may follow up with an `upload_complete` WS message; the server echoes `file_uploaded` back to **that socket only** (not a workflow broadcast - uploads are unscoped).
 
-### `GET /api/file-content?path=<path>[&cwd=<cwd>][&workflowId=<wfid>][&artifactOwner=<wfid>]`
+### `GET /api/file-content?path=<path>[&cwd=<cwd>][&workflowId=<wfid>][&sourceWorkflowId=<wfid>]`
 
-JSON-wrapped file read for `FileViewerModal` (uploaded attachments, files clicked from a `ToolCallPill`, chat `[artifact:...]` popups). The body is discriminated by `type` (`readFileForExplorer` in `server/src/http/fileRead.ts`):
+Returns a file preview for conversation links, attachments and the file viewer.
+`workflowId` identifies the viewing workflow. Its server-side working directory
+takes precedence over `cwd`. When supplied, `sourceWorkflowId` must identify the
+viewer or a current member of the viewer's cluster. Relative targets start in
+that member's project or worktree. Registered Gemini session files still use
+the producing workflow's output manifest.
+
+An absolute target uses its exact path, including an authorized tracked output
+that was moved. Explicit project-relative paths beginning with `./` stay
+project-relative. For other relative paths, an unresolved path can match the
+same relative path under member artifact folders. Bare filenames can also
+match nested files. The search starts with the sender's project and artifacts
+when the sender is given, and searches current cluster artifacts if necessary.
+Without a sender, it checks the viewing project and current member artifacts.
+Recursive searches skip hidden and dependency folders and directory symlinks.
+They inspect at most 8,192 entries across the project and artifact search,
+descend at most 12 levels, consider at most 256 peer members and return up to
+32 choices. Use a more specific path if a search reached its limit.
 
 ```ts
-| { type: 'text',  content: string, size: number, resolvedPath: string, artifactOwner?: string }  // <= 2 MiB (MAX_TEXT_SIZE); NUL in first 8 KiB -> 'binary'
-| { type: 'image', dataUrl: string, size: number, resolvedPath: string, artifactOwner?: string }  // png/jpg/gif/webp/svg/bmp/ico, <= 10 MiB (MAX_IMAGE_SIZE)
-| { type: 'binary', size: number, resolvedPath: string, artifactOwner?: string }
-| { type: 'too-large', size: number, kind: 'text' | 'image', resolvedPath: string, artifactOwner?: string }
-| { type: 'choices', choices: Array<{ workflowId: string, name: string }> }     // 200: the name matches an artifact of more than one cluster member
-| { type: 'error', error: string }                                               // 403 or 404
+| { type: 'text', content: string, size: number, resolvedPath: string, artifactOwner?: string }
+| { type: 'image', dataUrl: string, size: number, resolvedPath: string, artifactOwner?: string }
+| { type: 'audio' | 'video' | 'pdf', url: string, downloadUrl: string, size: number, resolvedPath: string, artifactOwner?: string }
+| { type: 'binary', downloadUrl: string, size: number, resolvedPath: string, artifactOwner?: string }
+| { type: 'too-large', downloadUrl: string, size: number, kind: 'text' | 'image', resolvedPath: string, artifactOwner?: string }
+| { type: 'choices', truncated?: boolean, choices: Array<{ workflowId: string, name: string, resolvedPath: string, readUrl: string }> }
+| { type: 'error', error: string }
 ```
 
-`resolvedPath` is the file that was read. A success answers `200`. Failures answer `403` (the path is refused or outside every readable folder) or `404` (not found) with `{ type: 'error', error }`; a missing file is reported by the name that was asked for.
+Text previews are limited to 2 MiB and image previews to 10 MiB.
+`resolvedPath` is the authorized absolute path. For choices, use the selected
+`readUrl` to read that exact file. The legacy `artifactOwner=<wfid>` parameter
+still narrows a bare filename to that cluster member's artifacts. A refusal
+returns `403`. A miss returns `404` and names the requested path and the
+locations searched when available.
 
-Resolution (`resolveBrowserRead` in `server/src/http/readConfinement.ts`):
-1. With `cwd` and `workflowId`, an output the workflow tracked under that path is used first.
-2. A relative `path` resolves inside the workflow's project folder; an absolute `path` is used as given. Either must lie inside a readable root: the bound project folder (or, with no binding, the known project folders and the file-tree root), the uploads folder or the scratch folder. A file in a registered Git worktree of the project is also allowed.
-3. Only when the file does not exist, and `path` is a bare file name without a leading dot or a backslash, the workflow's own `artifacts/` folder is tried.
-
-If that fails with "not found" and `cwd` and `workflowId` name a conversation that is a cluster member, the server looks for the same bare name in the `artifacts/` folder of every member of that cluster. One match is returned with `artifactOwner` set to the member's display name. Several matches return `type: 'choices'`; the client then repeats the request with `artifactOwner=<workflowId of the chosen member>`. When nothing matches, the `404` error names the members that were searched: `File not found: <name>. Searched the project and artifacts of: <names>.`
+The returned `url` and `downloadUrl` use the same origin and require the same
+session and file access as the preview. Preview byte requests use `bytes=1`
+and a fixed audio, video or PDF media type. Downloads use `download=1` and
+attachment disposition. Both support GET, HEAD and single byte ranges,
+including suffix ranges. A valid partial response is `206`. An unsatisfiable
+range is `416`. Selection and byte requests recheck access and never substitute
+a different file with the same name.
 
 ### `GET /api/files?path=<dir>`
 

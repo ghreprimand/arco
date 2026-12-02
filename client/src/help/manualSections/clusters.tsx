@@ -704,10 +704,11 @@ export const clusters: Section[] = [
   decision or when the evidence is thin. The Director keeps the decision.
   Role hints guide the agent; they do not enforce file access.
   </p>
-  <p>A bare filename opened from a cluster conversation also searches the
-  members' artifact folders if the file is not found in the project or the
-  conversation's own artifacts. The viewer names the owner, asks which member
-  to open when several match, or names the folders searched.</p>
+  <p>Open a file link in a conversation or peer message to view its resolved
+  absolute path and content. If several files match, choose the path to open.
+  If none match, the viewer names the locations searched. Audio and video have
+  playback controls, and PDFs display in the viewer. Use DOWNLOAD FILE when
+  the browser cannot display the file.</p>
   <h4 className="manual-sub">Setting one</h4>
   <ol>
   <li>

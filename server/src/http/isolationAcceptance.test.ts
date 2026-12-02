@@ -381,7 +381,8 @@ test('legitimate reads keep working: a workflow artifact resolves through cwd + 
   assert.ok(found.resolvedPath && found.resolvedPath.includes('artifacts'), 'a bare artifact name resolves into the artifacts folder');
   const missing = await main.fileContent(`cwd=${q(main.project)}&workflowId=${id}&path=nothing-here.md`) as { type?: string; error?: string };
   assert.equal(missing.type, 'error');
-  assert.equal(missing.error, 'File not found: nothing-here.md', 'a missing file is named as asked, not by an invented path');
+  assert.ok(missing.error?.startsWith('File not found: nothing-here.md. Searched: '), missing.error);
+  assert.ok(missing.error?.includes(artifacts), missing.error);
   await socket.close();
 });
 

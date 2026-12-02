@@ -70,6 +70,10 @@ export function resolveChatFilePath(
   // same-named file of another session in the index must not stand in for it.
   if (/[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i.test(t)) return t;
 
+  // An explicit path identifies a particular file and must not be replaced by
+  // an unrelated indexed file with the same basename.
+  if (t.startsWith('/') || WINDOWS_ABSOLUTE_RE.test(t)) return t;
+
   if (index) {
     const stripped = t.startsWith('./') ? t.slice(2) : t;
     const tailHit = index.byTail.get(stripped.replace(/\\/g, '/'));
@@ -79,12 +83,11 @@ export function resolveChatFilePath(
     if (baseHit) return baseHit;
   }
 
-  if (t.startsWith('/') || WINDOWS_ABSOLUTE_RE.test(t)) return t;
   if (!cwd) return null;
   // Relative names are sent as written. The server resolves them against the
   // bound project folder and then the workflow's artifacts folder, and reports
   // the path it actually read; the viewer never shows a guessed join.
-  return t.startsWith('./') || t.startsWith('.\\') ? t.slice(2) : t;
+  return t;
 }
 
 const WINDOWS_ABSOLUTE_RE = /^(?:[A-Za-z]:[\\/]|\\\\)/;

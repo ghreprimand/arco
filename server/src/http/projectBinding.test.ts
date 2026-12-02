@@ -170,43 +170,71 @@ test('LA07: short parent spelling admits only the registered worktree, not a rep
 });
 
 
-test('cluster artifact fallback searches only member artifacts and refuses escaping links', async () => {
+test('conversation paths distinguish nested member artifacts and stay inside the viewing scope', async () => {
   const { workflowCwds } = await import('../server/state.js');
   const clusterStore = await import('../clusterStore.js');
-  const { clusterArtifactMatches } = await import('./readConfinement.js');
-  const root = join(home, 'cluster-artifact-project'); mkdirSync(root);
-  const [first, second, outsider] = ['cluster-first', 'cluster-second', 'cluster-outsider'];
-  for (const id of [first, second, outsider]) workflowCwds.set(id, root);
-  const cluster = await clusterStore.createCluster({ cwd: root, memberWorkflowIds: [first, second] });
-  const artifacts = (id: string) => join(root, '.arco', 'workflows', id, 'artifacts');
+  const { tryHandleFileContent } = await import('./fileContentRoute.js');
+  const root = realpathSync(home);
+  const project = join(root, 'shared-project'), worktree = join(root, 'peer-worktree');
+  const [viewer, sender, outsider] = ['cluster-first', 'cluster-second', 'cluster-outsider'];
+  const cluster = await clusterStore.createCluster({
+    cwd: project, memberWorkflowIds: [viewer, sender], memberCwds: { [sender]: worktree },
+  });
+  workflowCwds.set(viewer, project);
+  workflowCwds.set(outsider, project);
+  const artifacts = (cwd: string, id: string) => join(cwd, '.arco', 'workflows', id, 'artifacts');
+  const senderOutputs = artifacts(worktree, sender), outsiderOutputs = artifacts(project, outsider);
+  const open = (file: string, extra?: Record<string, string>) => request(tryHandleFileContent,
+    '/api/file-content?' + new URLSearchParams({ workflowId: viewer, cwd: project, path: file, ...extra }));
   try {
-    for (const id of [first, second, outsider]) mkdirSync(artifacts(id), { recursive: true });
-    writeFileSync(join(artifacts(second), 'report.md'), 'second');
-    writeFileSync(join(artifacts(outsider), 'report.md'), 'outsider');
-    const found = await clusterArtifactMatches(root, first, 'report.md');
-    assert.deepEqual(found?.searched.map((m) => m.workflowId), [first, second]);
-    assert.deepEqual(found?.matches.map((m) => m.workflowId), [second]);
-    writeFileSync(join(artifacts(first), 'report.md'), 'first');
-    assert.deepEqual((await clusterArtifactMatches(root, first, 'report.md'))?.matches.map((m) => m.workflowId), [first, second]);
-    assert.equal((await clusterArtifactMatches(root, first, 'missing.md'))?.matches.length, 0);
-    assert.equal(await clusterArtifactMatches(root, first, '../report.md'), null);
-    assert.equal(await clusterArtifactMatches(root, outsider, 'report.md'), null);
-    const otherRoot = join(home, 'cluster-peer-worktree'); mkdirSync(otherRoot);
-    workflowCwds.set(second, otherRoot);
-    const otherArtifacts = join(otherRoot, '.arco', 'workflows', second, 'artifacts');
-    mkdirSync(otherArtifacts, { recursive: true });
-    writeFileSync(join(otherArtifacts, 'worktree.md'), 'peer worktree');
-    assert.deepEqual((await clusterArtifactMatches(root, first, 'worktree.md'))?.matches.map((m) => m.workflowId), [second]);
-    workflowCwds.set(second, root);
+    for (const dir of [join(project, 'nested'), join(worktree, 'nested'), join(senderOutputs, 'one'), join(senderOutputs, 'two'), outsiderOutputs]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    const first = join(senderOutputs, 'one', 'report.md');
+    const second = join(senderOutputs, 'two', 'report.md');
+    const unrelated = join(outsiderOutputs, 'report.md');
+    writeFileSync(first, 'first artifact');
+    writeFileSync(second, 'second artifact');
+    writeFileSync(unrelated, 'unrelated artifact');
+    writeFileSync(join(project, 'nested', 'project.md'), 'nested project file');
+    writeFileSync(join(worktree, 'nested', 'project.md'), 'nested sender file');
+
+    assert.equal((await open('project.md')).result.content, 'nested project file');
+    assert.equal((await open('nested/project.md', { sourceWorkflowId: sender })).result.content, 'nested sender file');
+    assert.equal((await open('one/report.md', { sourceWorkflowId: sender })).result.resolvedPath, first);
+    assert.equal((await open(first)).result.content, 'first artifact');
+    assert.equal((await open(join(project, 'absent', 'report.md'))).status, 404);
+    assert.equal((await open('./report.md')).status, 404);
+
+    const { result } = await open('report.md');
+    assert.equal(result.type, 'choices');
+    assert.deepEqual(new Set(result.choices.map((item: { resolvedPath: string }) => item.resolvedPath)), new Set([first, second]));
+    assert.ok(result.choices.every((item: { workflowId: string }) => item.workflowId === sender));
+    const selected = result.choices.find((item: { resolvedPath: string }) => item.resolvedPath === second);
+    assert.equal((await request(tryHandleFileContent, selected.readUrl)).result.content, 'second artifact');
+    assert.equal((await open(unrelated)).status, 403);
+    assert.equal((await open('report.md', { sourceWorkflowId: outsider })).status, 403);
+
+    const missing = await open('nothing.md');
+    assert.equal(missing.status, 404);
+    assert.ok(missing.result.error.startsWith('File not found: nothing.md.'));
+    assert.ok(missing.result.error.includes(senderOutputs));
+    assert.ok(!missing.result.error.includes(outsiderOutputs));
+
+    rmSync(second);
+    assert.equal((await request(tryHandleFileContent, selected.readUrl)).status, 404, 'a vanished choice cannot select its namesake');
+    assert.equal((await open('report.md', { artifactOwner: sender })).result.content, 'first artifact');
     try {
-      symlinkSync(join(artifacts(outsider), 'report.md'), join(artifacts(second), 'escape.md'));
-      assert.equal((await clusterArtifactMatches(root, first, 'escape.md'))?.matches.length, 0);
-    } catch (error) {
-      if (!['EPERM', 'ENOTSUP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      const link = join(senderOutputs, 'escape.md');
+      symlinkSync(unrelated, link);
+      assert.equal((await open(link)).status, 403);
+      assert.equal((await open('escape.md')).status, 404);
+    } catch (err) {
+      if (!['EPERM', 'ENOTSUP'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
     }
   } finally {
     await clusterStore.deleteCluster(cluster.clusterId);
-    for (const id of [first, second, outsider]) workflowCwds.delete(id);
+    for (const id of [viewer, outsider]) workflowCwds.delete(id);
   }
 });
 

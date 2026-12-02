@@ -18,10 +18,18 @@ for (const [i, id] of ids.entries()) {
   writeFileSync(path.join(root, 'artifacts', `output-${i}.txt`), `Synthetic ${i}`);
 }
 const { tryHandleOutputRoutes } = await import('./outputRoutes.js');
-const { createCluster } = await import('../clusterStore.js');
+const { tryHandleFileContent } = await import('./fileContentRoute.js');
+const { createCluster, deleteCluster } = await import('../clusterStore.js');
 const { workflows, workflowCwds } = await import('../server/state.js');
 const { tryHandleImageWriteRoutes } = await import('./imageWriteRoutes.js');
-const server = createServer((req, res) => { void (async () => { if (await tryHandleOutputRoutes(req, res)) return; if (await tryHandleImageWriteRoutes(req, res)) return; res.writeHead(404); res.end(); })(); });
+const server = createServer((req, res) => {
+  void (async () => {
+    if (await tryHandleOutputRoutes(req, res)) return;
+    if (await tryHandleImageWriteRoutes(req, res)) return;
+    if (await tryHandleFileContent(req, res)) return;
+    res.writeHead(404); res.end();
+  })();
+});
 await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 after(async () => { await new Promise<void>(resolve => server.close(() => resolve())); rmSync(sandbox, { recursive: true, force: true }); });
@@ -162,4 +170,64 @@ test('outputs say which KEEP mark covers an artifact, and UNKEEP clears it', asy
   assert.equal(await keptBy(), '.');
   await removeKeep(dir, { all: true });
   assert.equal(await keptBy(), undefined);
+});
+
+test('conversation preview seeks in authorized media and PDFs and checks access again for download', async () => {
+  const viewer = 'conversation-viewer', producer = 'conversation-producer';
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, producer], memberCwds: { [producer]: otherProject } });
+  workflowCwds.set(viewer, project);
+  workflowCwds.set(producer, otherProject);
+  const dir = path.join(otherProject, '.arco', 'workflows', producer, 'artifacts');
+  mkdirSync(dir, { recursive: true });
+  const open = async (name: string) => {
+    const response = await fetch(`${base}/api/file-content?` + new URLSearchParams({
+      path: name, workflowId: viewer, sourceWorkflowId: producer, cwd: project,
+    }));
+    assert.equal(response.status, 200);
+    return response.json() as Promise<{ type: string; url: string; resolvedPath: string; downloadUrl: string; size: number }>;
+  };
+  const content = 'synthetic-file-content';
+  const previewFiles = [
+    { file: 'sound.wav', type: 'audio', mime: 'audio/wav' },
+    { file: 'video.webm', type: 'video', mime: 'video/webm' },
+    { file: 'document.pdf', type: 'pdf', mime: 'application/pdf' },
+  ];
+  try {
+    for (const { file, type, mime } of previewFiles) {
+      const full = path.join(dir, file);
+      writeFileSync(full, content);
+      const preview = await open(file);
+      assert.equal(preview.type, type);
+      assert.equal(preview.resolvedPath, full);
+      const response = await fetch(base + preview.url, { headers: { Range: 'bytes=-7' } });
+      assert.equal(response.status, 206);
+      assert.equal(response.headers.get('content-range'), `bytes ${content.length - 7}-${content.length - 1}/${content.length}`);
+      assert.equal(response.headers.get('content-type'), mime);
+      assert.match(response.headers.get('content-disposition') ?? '', /^inline/);
+      assert.equal(await response.text(), 'content');
+    }
+    const pdf = await open('document.pdf');
+    const headers = await fetch(base + pdf.url, { method: 'HEAD' });
+    assert.equal(headers.status, 200);
+    assert.equal(Number(headers.headers.get('content-length')), content.length);
+    assert.equal(await headers.text(), '');
+    const unusable = await fetch(base + pdf.url, { headers: { Range: 'bytes=200-' } });
+    assert.equal(unusable.status, 416);
+    assert.equal(unusable.headers.get('content-range'), `bytes */${content.length}`);
+
+    const bytes = Buffer.from([0, 1, 2, 3]);
+    writeFileSync(path.join(dir, 'archive.bin'), bytes);
+    const binary = await open('archive.bin');
+    assert.equal(binary.type, 'binary');
+    const download = await fetch(base + binary.downloadUrl);
+    assert.match(download.headers.get('content-disposition') ?? '', /^attachment/);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+    await deleteCluster(cluster.clusterId);
+    assert.equal((await fetch(base + pdf.url)).status, 403);
+    assert.equal((await fetch(base + binary.downloadUrl)).status, 403);
+  } finally {
+    workflowCwds.delete(viewer);
+    workflowCwds.delete(producer);
+    await deleteCluster(cluster.clusterId);
+  }
 });

@@ -9,7 +9,7 @@ const empty = (): WrittenFilesIndex => ({ byBasename: new Map(), byTail: new Map
 
 test('relative names are sent as written, never joined onto the project folder', () => {
   assert.equal(resolveChatFilePath('audit.md', '/work/proj'), 'audit.md');
-  assert.equal(resolveChatFilePath('./notes/a.md', '/work/proj'), 'notes/a.md');
+  assert.equal(resolveChatFilePath('./notes/a.md', '/work/proj'), './notes/a.md');
   assert.equal(resolveChatFilePath('audit.md', undefined), null);
 });
 

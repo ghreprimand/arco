@@ -34,3 +34,9 @@ test('a Gemini session link is not replaced by a same-named file from the writte
   const index = { byBasename: new Map([['review.html', other]]), byTail: new Map([['review.html', other]]) };
   assert.equal(resolveChatFilePath(chatLinkTarget(link), '/projects/fixture', index), '/srv/fixture-profile/.gemini/antigravity-cli/brain/0f0e0d0c-0b0a-4908-8706-050403020100/review.html');
 });
+
+
+test('an absolute path is not replaced by an unrelated indexed basename', () => {
+  const index = { byBasename: new Map([['report.md', '/other/report.md']]), byTail: new Map([['report.md', '/other/report.md']]) };
+  assert.equal(resolveChatFilePath('/actual/report.md', '/project', index), '/actual/report.md');
+});

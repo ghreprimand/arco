@@ -4,7 +4,7 @@ import type { HelpEntry } from './shared';
 export const clusterHelp: Record<string, HelpEntry> = {
   'cluster.peer-message': {
     title: 'Read peer mail',
-    body: <p>The card shows a short preview. Open it to read the full available message, sender, recipient and time. Older sent messages may contain only a saved preview. Close the dialog to return to the conversation.</p>,
+    body: <p>The card shows a short preview. Open it to read the full available message, sender, recipient and time. Older sent messages may contain only a saved preview. Open a file link to see the resolved path and preview the file. Choose a path if several match, or use DOWNLOAD FILE when the browser cannot display it. Close the dialog to return to the conversation.</p>,
     manualSection: 'cluster-peer-messaging',
   },
   'cluster.skills': {

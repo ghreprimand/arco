@@ -1,7 +1,6 @@
 import { openCheckedFile } from '../checkedFile.js';
 import { constants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
-import { pipeline } from 'node:stream/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WorkflowOutput } from '@arco/shared';
 import { getClusterCached, displayNameFor } from '../clusterStore.js';
@@ -10,7 +9,8 @@ import { outputDirectory, readOutputIndex } from '../outputStore.js';
 import { keepCovering, readKeep } from '../keepStore.js';
 import path from 'node:path';
 import { openGeminiArtifact } from '../providers/antigravity/artifacts.js';
-import { readExplorerHandle, readGeminiPreview } from '../http/fileRead.js';
+import { readExplorerHandle, readGeminiPreview } from './fileRead.js';
+import { sendFileBytes } from './fileBytes.js';
 import { REFUSED_EXTENSIONS, desktopOpenAvailable, isLoopbackAddress, launchOpener, openerCommand, refusalFor } from './outputOpen.js';
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', opus: 'audio/ogg', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
 function json(res: ServerResponse, status: number, body: unknown): true { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); return true; }
@@ -65,11 +65,7 @@ export async function tryHandleOutputRoutes(req: IncomingMessage, res: ServerRes
         const ext = name.split('.').pop()?.toLowerCase() || '';
         // Active formats and unknown binaries are downloads, never executable previews.
         const preview = url.searchParams.get('download') !== '1' && !!MIME[ext];
-        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
-        const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
-        if (range && (start > end || start >= info.size)) { res.writeHead(416, { 'Content-Range': `bytes */${info.size}` }); res.end(); return true; }
-        res.writeHead(range ? 206 : 200, { 'Content-Type': preview ? MIME[ext] : 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'", 'Content-Disposition': `${preview ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`, 'Accept-Ranges': 'bytes', 'Content-Length': range ? end - start + 1 : info.size, ...(range ? { 'Content-Range': `bytes ${start}-${end}/${info.size}` } : {}) });
-        if (info.size) await pipeline(handle.createReadStream({ autoClose: false, emitClose: false, start, end }), res); else res.end();
+        await sendFileBytes(req, res, handle, info.size, name, preview ? MIME[ext] : undefined);
         return true;
       } finally { await handle.close(); }
     }

@@ -137,23 +137,36 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   const writtenFiles = useMemo(() => {
     const byBasename = new Map<string, string>();
     const byTail = new Map<string, string>();
+    const ambiguousBasenames = new Set<string>();
+    const ambiguousTails = new Set<string>();
+    const addUnique = (map: Map<string, string>, ambiguous: Set<string>, key: string, value: string) => {
+      if (ambiguous.has(key)) return;
+      const previous = map.get(key);
+      if (previous && previous !== value) { map.delete(key); ambiguous.add(key); }
+      else map.set(key, value);
+    };
+    for (const fp of job.writtenFilePaths ?? []) {
+      const base = fp.split(/[\\/]/).pop() || '';
+      if (base) { addUnique(byBasename, ambiguousBasenames, base, fp); addUnique(byTail, ambiguousTails, base, fp); }
+    }
     for (const m of displayMessages) {
       const fp = m.toolUse?.filePath;
       if (typeof fp !== 'string' || !fp) continue;
       const base = fp.split(/[\\/]/).pop() || '';
-      if (base) byBasename.set(base, fp);
+      if (base) addUnique(byBasename, ambiguousBasenames, base, fp);
       // Index "trailing-N-segments" → full path so a chat reference like
       // `reports/audit.md` resolves even when the recorded path is absolute.
       const segs = fp.split(/[\\/]/).filter(Boolean);
       for (let i = 1; i <= Math.min(segs.length, 4); i++) {
-        byTail.set(segs.slice(-i).join('/'), fp);
+        addUnique(byTail, ambiguousTails, segs.slice(-i).join('/'), fp);
       }
     }
     for (const o of artifactFiles) {
-      if (!byBasename.has(o.name)) byBasename.set(o.name, o.path);
+      addUnique(byBasename, ambiguousBasenames, o.name, o.path);
+      addUnique(byTail, ambiguousTails, o.name, o.path);
     }
     return { byBasename, byTail };
-  }, [displayMessages, artifactFiles]);
+  }, [displayMessages, artifactFiles, job.writtenFilePaths]);
 
   // §10.7 follow-up — transcript peer→task bridge. The MAILBOX modal's → TASK
   // only catches the undelivered window; once a peer message is delivered it

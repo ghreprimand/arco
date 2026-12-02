@@ -249,6 +249,8 @@ interface Props {
   message: ChatMessageType;
   jobId?: string;
   jobCwd?: string;
+  sourceWorkflowId?: string;
+  onOpenFile?: (path: string) => void;
   // Built once per workflow in ChatPanel from every Read/Write/Edit tool call.
   // Powers chat-text filename clicks: when an agent writes a Write to
   // `<cwd>/reports/audit.md` and then says "I wrote `audit.md`", the resolver
@@ -273,7 +275,7 @@ interface Props {
   onRetryMessage?: (text: string, attachments?: string[]) => void;
 }
 
-function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued, onMakeTask, presentation = 'workbench', retryText, retryAttachments, onEditMessage, onRetryMessage }: Props) {
+function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile, writtenFiles, onCancelQueued, onMakeTask, presentation = 'workbench', retryText, retryAttachments, onEditMessage, onRetryMessage }: Props) {
   const isAntigravity = useAppStore(s => !!jobId && s.jobs[jobId]?.config.primaryProvider === 'antigravity-cli');
   const latestSeedId = useAppStore(s => jobId ? latestHandoffSeed(s.jobs[jobId]?.messages ?? [])?.id : undefined);
   const batchQuestionClosed = useAppStore((s) => {
@@ -334,7 +336,7 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
   // visual variant; deliberately not collapsed into the existing tool-call
   // pill rendering (per Phase 2 brief).
   if (message.role === 'peer-sent' || message.role === 'peer-received') {
-    return <PeerMessageBlock message={message} jobId={jobId} onMakeTask={onMakeTask} />;
+    return <PeerMessageBlock message={message} jobId={jobId} jobCwd={jobCwd} onMakeTask={onMakeTask} />;
   }
 
   // docs/PROVIDERS.md - ctx_action ledger divider. Synthetic
@@ -431,7 +433,7 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
     return cleanPrimaryText(message.content);
   }, [isAssistant, message.content]);
   const displayContent = cleaned ? cleaned.text : message.content;
-  const renderSystemMarkdown = isSystem && hasMarkdownFileRef(displayContent);
+  const renderSystemMarkdown = (isSystem || isUser) && hasMarkdownFileRef(displayContent);
 
   // Filename auto-link: any markdown heading / inline `code` / `[link]` / image
   // whose text resolves to a project file opens FileViewerModal.
@@ -443,7 +445,7 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
   const fileLinkDownRef = useRef<{ x: number; y: number } | null>(null);
   const markdownComponents = useMemo<Components>(() => {
     const FileLink = ({ filePath, children }: { filePath: string; children: React.ReactNode }) => {
-      // Plain inline span — no role="button"/tabIndex. Browsers treat
+      // The previous implementation used a plain inline span — no role="button"/tabIndex. Browsers treat
       // role="button" elements as interactive widgets and exclude them when
       // building a text selection across mixed inline content, which made
       // file-link pills the only thing in the chat that wouldn't highlight
@@ -451,7 +453,8 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
       // we detect click vs drag via mousedown/mouseup coordinate delta, not
       // via accessibility roles. (Lost keyboard activation of the modal —
       // worth it; the modal is reachable other ways and the loss is small.)
-      const open = () => setViewerPath(filePath);
+      // The link role now restores keyboard access while retaining drag detection.
+      const open = () => onOpenFile ? onOpenFile(filePath) : setViewerPath(filePath);
       const handleMouseDown = (e: React.MouseEvent<HTMLSpanElement>) => {
         fileLinkDownRef.current = { x: e.clientX, y: e.clientY };
       };
@@ -467,6 +470,9 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
       };
       return (
         <span
+          role="link"
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}
           onMouseDown={handleMouseDown}
           onMouseUp={handleMouseUp}
           title={filePath}
@@ -480,16 +486,16 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
         </span>
       );
     };
-    // strict = inside a sentence: only files the agent wrote or the workflow's
+    // Previously strict = inside a sentence: only files the agent wrote or the workflow's
     // artifacts folder; otherwise (a whole line) any filename resolves.
-    const resolveText = (name: string, strict: boolean): string | null => {
-      if (strict) {
-        if (!writtenFiles) return null;
-        const s = name.startsWith('./') ? name.slice(2) : name;
-        if (!writtenFiles.byTail.has(s) && !writtenFiles.byBasename.has(s.split(/[\\/]/).pop() || '')) return null;
-      }
-      return resolveChatFilePath(name, jobCwd, writtenFiles);
+    // The server now checks all filename mentions and resolves ambiguity.
+    const resolveMention = (name: string): string | null => {
+      // Only an unambiguous bare-name index entry is evidence; explicit paths
+      // and Markdown destinations always reach the server as written.
+      const evidence = !/[\\/]/.test(name) ? writtenFiles : undefined;
+      return resolveChatFilePath(name, jobCwd, evidence);
     };
+    const resolveText = (name: string): string | null => resolveMention(name);
     const renderTextLink = (filePath: string, label: React.ReactNode, key: string) => (
       <FileLink key={key} filePath={filePath}>{label}</FileLink>
     );
@@ -497,7 +503,7 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
       (Tag: 'h1' | 'h2' | 'h3'): Components[typeof Tag] =>
       ({ node: _node, children, ...props }) => {
         const text = nodeToText(children);
-        const resolved = looksLikeFilename(text) ? resolveChatFilePath(text, jobCwd, writtenFiles) : null;
+        const resolved = looksLikeFilename(text) ? resolveMention(text) : null;
         return (
           <Tag {...props}>
             {resolved ? <FileLink filePath={resolved}>{children}</FileLink> : children}
@@ -510,7 +516,7 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
       ),
       a: ({ node: _node, href, children, ...props }) => {
         // Markdown encodes local URL characters, including spaces in a checkout name.
-        const resolved = href ? resolveChatFilePath(chatLinkTarget(href), jobCwd, writtenFiles) : null;
+        const resolved = href ? resolveChatFilePath(chatLinkTarget(href), jobCwd) : null;
         if (resolved) return <FileLink filePath={resolved}>{children}</FileLink>;
         // A refused or emptied link stays text: an empty href would open the
         // Arco page itself, and a local path outside the viewer is never opened.
@@ -532,19 +538,19 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
           return <code className={className} {...props}>{children}</code>;
         }
         const text = nodeToText(children);
-        const resolved = looksLikeFilename(text) ? resolveChatFilePath(text, jobCwd, writtenFiles) : null;
+        const resolved = looksLikeFilename(text) ? resolveMention(text) : null;
         if (resolved) {
           return <code {...props}><FileLink filePath={resolved}>{children}</FileLink></code>;
         }
         return <code {...props}>{children}</code>;
       },
       img: ({ node: _node, src, alt, ...props }) => {
-        const resolved = typeof src === 'string' ? resolveChatFilePath(src, jobCwd, writtenFiles) : null;
+        const resolved = typeof src === 'string' ? resolveChatFilePath(src, jobCwd) : null;
         if (resolved) {
           return (
             <button
               type="button"
-              onClick={() => setViewerPath(resolved)}
+              onClick={() => onOpenFile ? onOpenFile(resolved) : setViewerPath(resolved)}
               title={resolved}
               style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}
             >
@@ -555,7 +561,7 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
         return <img {...props} src={src} alt={alt} />;
       },
     };
-  }, [jobCwd, writtenFiles, jobId]);
+  }, [jobCwd, writtenFiles, jobId, onOpenFile]);
 
   const operatorLabel = useOperatorLabel();
   if (isSystem && /^\[SKILL\] (Applied|Loaded): /.test(message.content)) {
@@ -767,7 +773,7 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
           // but still need bare URLs to be clickable. Linkify emits a mix
           // of strings and <a> tags — inline inside the pre-wrap container
           // so newlines/whitespace are preserved untouched.
-          linkifyText(displayContent)
+          linkTextFiles(linkifyText(displayContent), (name) => resolveChatFilePath(name, jobCwd, !/[\\/]/.test(name) ? writtenFiles : undefined), (path, label, key) => <span key={key} role="link" tabIndex={0} title={path} onClick={() => setViewerPath(path)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setViewerPath(path); } }} style={{ cursor: 'pointer', textDecoration: 'underline dotted' }}>{label}</span>)
         )}
         {isUser && message.attachments && message.attachments.length > 0 && (
           <div
@@ -795,7 +801,7 @@ function ChatMessageInner({ message, jobId, jobCwd, writtenFiles, onCancelQueued
         <FileViewerModal
           path={viewerPath}
           onClose={() => setViewerPath(null)}
-          fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId } : undefined}
+          fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId } : undefined}
         />
       )}
     </div>
@@ -908,7 +914,7 @@ function hashSenderColor(senderWorkflowId: string | undefined): string {
   return PEER_COLORS[Math.abs(h) % PEER_COLORS.length];
 }
 
-function PeerMessageBlock({ message, jobId, onMakeTask }: { message: ChatMessageType; jobId?: string; onMakeTask?: (content: string, fromWorkflowId: string) => void }) {
+function PeerMessageBlock({ message, jobId, jobCwd, onMakeTask }: { message: ChatMessageType; jobId?: string; jobCwd?: string; onMakeTask?: (content: string, fromWorkflowId: string) => void }) {
   const selected = useMessageSelectionStore((s) => !!jobId && (s.selected[jobId]?.includes(message.id) ?? false));
   // Mobile view: a long press selects the message; there is no selection box.
   const phone = usePhoneLayout();
@@ -916,6 +922,7 @@ function PeerMessageBlock({ message, jobId, onMakeTask }: { message: ChatMessage
   const pressProps = useLongPressSelect(phone && !!jobId && true, selecting, () => { if (jobId) useMessageSelectionStore.getState().toggle(jobId, message.id); });
   const isSent = message.role === 'peer-sent';
   const [open, setOpen] = useState(false);
+  const [peerViewer, setPeerViewer] = useState<string | null>(null);
   const openButton = useRef<HTMLButtonElement>(null);
   const senderColor = hashSenderColor(message.senderWorkflowId);
   const arrow = isSent ? '→' : '←';
@@ -1011,8 +1018,10 @@ function PeerMessageBlock({ message, jobId, onMakeTask }: { message: ChatMessage
       <p>From: {isSent ? selfLabel : senderLabel}<br />To: {isSent ? senderLabel : selfLabel}<br />
         {message.timestamp ? `Sent: ${new Date(message.timestamp).toLocaleString()}` : 'Time unavailable'}</p>
       {isSent && message.peerFullContent === undefined && <p>Only the saved preview is available for this older sent message.</p>}
-      <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{isSent ? (message.peerFullContent ?? message.content) : message.content}</div>
+      <ChatMessageInner message={{ ...message, role: 'assistant', content: isSent ? (message.peerFullContent ?? message.content) : message.content }} jobId={jobId} jobCwd={jobCwd} onOpenFile={(path) => { setOpen(false); setPeerViewer(path); }} />
     </DialogShell>}
+    {peerViewer && <FileViewerModal path={peerViewer} onClose={() => { setPeerViewer(null); setOpen(true); }}
+      fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId: isSent ? jobId : message.senderWorkflowId } : undefined} />}
   </>);
 }
 

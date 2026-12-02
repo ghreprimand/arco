@@ -109,3 +109,10 @@ test('held command completion shows its exit and elapsed time in ACTIVITY live a
     assert.match(html, /62s/);
   }
 });
+
+test('tool file paths remain available for conversation links after persistence', () => {
+  const f = fixture();
+  useAppStore.getState().upsertSessionChat(f.id, { kind: 'tool_use', tool: 'Read', toolUseId: 'path-fixture', input: {}, filePath: '/projects/fixture/nested/report.txt', timestamp: 2000 });
+  const snapshot = useAppStore.persist.getOptions().partialize!(useAppStore.getState()) as { jobs: Record<string, { writtenFilePaths?: string[] }> };
+  assert.deepEqual(snapshot.jobs[f.id].writtenFilePaths, ['/projects/fixture/nested/report.txt']);
+});

@@ -102,3 +102,61 @@ test('Escape closes the viewer and leaves a panel underneath open', async () => 
     }
   }
 });
+
+
+test('the viewer offers distinct paths and loads the chosen PDF with its authorized URL', async () => {
+  const Component = await viewer();
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'http://localhost' });
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  const install = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  for (const key of ['window', 'document', 'HTMLElement', 'Event', 'navigator']) install(key, (dom.window as any)[key]);
+  install('IS_REACT_ACT_ENVIRONMENT', true);
+  const requests: string[] = [];
+  install('fetch', async (url: string) => {
+    requests.push(String(url));
+    return Response.json(requests.length === 1 ? { type: 'choices', choices: [
+      { workflowId: 'member-one', name: 'Member', resolvedPath: '/project/a/report.pdf', readUrl: '/api/file-content?choice=a' },
+      { workflowId: 'member-one', name: 'Member', resolvedPath: '/project/b/report.pdf', readUrl: '/api/file-content?choice=b' },
+    ] } : { type: 'pdf', size: 123, resolvedPath: '/project/b/report.pdf', url: '/api/stream?choice=b', downloadUrl: '/api/stream?choice=b&download=1' });
+  });
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  try {
+    await act(async () => root.render(React.createElement(Component, { path: 'report.pdf', fallback: { cwd: '/project', workflowId: 'viewer', sourceWorkflowId: 'source' }, onClose() {} })));
+    assert.match(requests[0], /workflowId=viewer/);
+    assert.match(requests[0], /sourceWorkflowId=source/);
+    const choices = [...dom.window.document.querySelectorAll('button')].filter(button => button.textContent?.includes('/project/'));
+    assert.equal(choices.length, 2);
+    await act(async () => choices[1].click());
+    assert.equal(requests[1], '/api/file-content?choice=b');
+    assert.equal(dom.window.document.querySelector('iframe')?.getAttribute('src'), '/api/stream?choice=b');
+    assert.match(dom.window.document.body.textContent || '', /\/project\/b\/report\.pdf/);
+    assert.equal(dom.window.document.querySelector('a[download]')?.getAttribute('href'), '/api/stream?choice=b&download=1');
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const key of ['window', 'document', 'HTMLElement', 'Event', 'navigator', 'IS_REACT_ACT_ENVIRONMENT', 'fetch']) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]); else delete (globalThis as any)[key];
+    }
+  }
+});
+
+test('a truncated search warns even when it found one path', async () => {
+  const Component = await viewer();
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'http://localhost' });
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  const install = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  for (const key of ['window', 'document', 'HTMLElement', 'Event', 'navigator']) install(key, (dom.window as any)[key]);
+  install('IS_REACT_ACT_ENVIRONMENT', true);
+  install('fetch', async () => Response.json({ type: 'choices', truncated: true, choices: [{ name: 'Project', resolvedPath: '/project/a.txt', readUrl: '/api/file-content?choice=a' }] }));
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  try {
+    await act(async () => root.render(React.createElement(Component, { path: 'a.txt', onClose() {} })));
+    assert.match(dom.window.document.body.textContent || '', /Search reached its limit/);
+    assert.match(dom.window.document.body.textContent || '', /\/project\/a\.txt/);
+  } finally {
+    await act(async () => root.unmount()); dom.window.close();
+    for (const key of ['window', 'document', 'HTMLElement', 'Event', 'navigator', 'IS_REACT_ACT_ENVIRONMENT', 'fetch']) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]); else delete (globalThis as any)[key];
+    }
+  }
+});

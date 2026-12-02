@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Conversation file links retain their targets and member context. The file viewer shows the resolved path, previews audio, video and PDF files, and offers matching paths and downloads.
+
 - Pending questions remain directly accessible in the compact composer, and Claude Native account pickers use the selected theme.
 
 - Keep terminating timed-out Windows Git Bash command and hook trees when a process lookup fails.
