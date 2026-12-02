@@ -908,6 +908,8 @@ The 42 named theme IDs are: abyssal, amber-crt, arch, arrakis, aurora, bloodmoon
 
 The GitHub Code view decodes README and file contents as UTF-8. Tree, README and file reads are cancelled and ignored after selection changes. Relative document links separate decoded repository paths from URL fragments; opening the file scrolls to its section.
 
+In AGENT > ACTIVITY, each tool name takes the width of its text up to 45% of the row. Longer names and statuses wrap. The command and output share the remaining space with the timestamp.
+
 In CONFIG, the codebase memory index draft resets when the member changes. Expanded review rows load their report when completion arrives and clear a previous read error on success.
 
 | Tab | Component | Data source |

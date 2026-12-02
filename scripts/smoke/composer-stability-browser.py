@@ -179,6 +179,14 @@ async def main():
           createRoot(host).render(React.createElement(ActivityTab,{job}));
         }""")
         await expect(page.locator('#activity-fixture [data-testid="activity-time"]')).to_have_text(await page.evaluate('new Date(1730000000000).toLocaleTimeString()'))
+        # The command starts beside a short tool name at the row's normal gap.
+        gap = await page.locator('#activity-fixture [data-testid="activity-time"]').evaluate("""time => {
+          const [label, command] = time.parentElement.children;
+          const text = document.createRange();
+          text.selectNodeContents(label);
+          return command.getBoundingClientRect().left - text.getBoundingClientRect().right;
+        }""")
+        assert gap <= 10, f'Short tool name left {gap}px before its input'
         assert not errors, errors
         await browser.close()
         print('PASS: composer remains stable during changing turn steps')
