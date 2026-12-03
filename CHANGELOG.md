@@ -5,6 +5,7 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Audio previews fit their controls, and video previews scale proportionally within a larger resizable viewer.
 - Conversation file links retain their targets and member context. The file viewer shows the resolved path, previews audio, video and PDF files, and offers matching paths and downloads.
 
 - Pending questions remain directly accessible in the compact composer, and Claude Native account pickers use the selected theme.

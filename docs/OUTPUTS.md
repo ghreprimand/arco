@@ -6,8 +6,10 @@ preview, copy or move them within approved folders.
 File links in conversations open the destination in the file viewer, including
 links in peer messages. The viewer shows the resolved absolute path and offers
 a choice when more than one file matches. Audio and video use playback controls;
-PDFs display in the viewer. Use **DOWNLOAD FILE** when a browser cannot display
-a file. Missing files report where Arco looked.
+PDFs display in the viewer. On desktop, audio opens in a compact viewer and
+video fits a larger viewing area without cropping. Resizing and **Reset size**
+use separate saved sizes for audio, video and documents. Use **DOWNLOAD FILE**
+when a browser cannot display a file. Missing files report where Arco looked.
 
 Open **Workspace > Files > Outputs** in a workflow or cluster. Outputs stays
 available after a generated-file preview is dismissed. **View in Outputs** on an

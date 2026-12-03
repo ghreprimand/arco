@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { contentSurfaceSize, WorkSurfaceControls } from './workSurface/WorkSurfaceControls';
+import { usePhoneLayout } from '../layout/layoutRange';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
@@ -89,6 +90,7 @@ function classifyFile(path: string, content: string): { kind: RenderKind; lang?:
 
 export function FileViewerModal({ path, onClose, fallback, editContext, startLine, readUrl, saveRequest, initialEditing = false, notice, onReload, reloadToken, onSaved }: Props) {
   const surface = useRef<HTMLDivElement>(null);
+  const phone = usePhoneLayout();
   const [payload, setPayload] = useState<ViewerPayload | null>(null);
   const [rawMode, setRawMode] = useState(false);
   const [artifactChoice, setArtifactChoice] = useState<string | null>(null);
@@ -269,6 +271,13 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
   }, [payload, classification, rawMode, editing]);
 
   const canFormat = classification && classification.kind !== 'plain';
+  const mediaKind = !phone && (payload?.type === 'audio' || payload?.type === 'video') ? payload.type : null;
+  const surfaceKind = mediaKind || 'document';
+  const mediaSize: React.CSSProperties = mediaKind === 'audio'
+    ? { width: 'min(calc(96vw / var(--ui-scale, 1)), 38em)', height: 'auto' }
+    : mediaKind === 'video'
+      ? { width: 'min(calc(90vw / var(--ui-scale, 1)), 100em)', height: 'calc(85vh / var(--ui-scale, 1))' }
+      : {};
 
   return createPortal(
     <div
@@ -287,11 +296,13 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
       <div
         onClick={(e) => e.stopPropagation()}
         className="glow-border"
+        key={surfaceKind}
         ref={surface}
         data-dialog-surface="viewer"
         style={{
           ...contentSurfaceSize,
           width: 'var(--file-viewer-width, min(calc(90vw / var(--ui-scale, 1)), 140em))',
+          ...mediaSize,
           background: 'var(--color-bg)',
           border: '1px solid var(--color-border-bright)',
           borderRadius: '6px',
@@ -333,7 +344,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
             </div>
           </div>
           <div style={{ display: 'flex', gap: '6px', flexShrink: 0, alignItems: 'center' }}>
-            <WorkSurfaceControls storageKey="file-viewer" surface={surface} />
+            <WorkSurfaceControls key={surfaceKind} storageKey={mediaKind ? `file-viewer-${mediaKind}` : 'file-viewer'} surface={surface} />
             {dirty && (
               <span
                 title="Unsaved edits"
@@ -507,7 +518,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
             )}
           </div>
         ) : (
-        <div ref={scrollBodyRef} className="arco-file-body" style={{ flex: 1, overflow: 'auto', padding: '14px 18px' }}>
+        <div ref={scrollBodyRef} className="arco-file-body" style={{ flex: mediaKind === 'audio' ? '0 1 auto' : 1, minHeight: 0, overflow: 'auto', padding: '14px 18px', ...(mediaKind === 'video' ? { display: 'flex', flexDirection: 'column' } : {}) }}>
           {payload === null && (
             <div style={{ color: 'var(--color-fg-muted)', fontSize: '12px', fontStyle: 'italic' }}>
               Loading…
@@ -559,7 +570,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
           )}
 
           {payload?.type === 'audio' && <audio controls src={payload.url} onError={() => setMediaError(true)} style={{ maxWidth: '100%' }} />}
-          {payload?.type === 'video' && <video controls src={payload.url} onError={() => setMediaError(true)} style={{ maxWidth: '100%' }} />}
+          {payload?.type === 'video' && <video controls src={payload.url} onError={() => setMediaError(true)} style={mediaKind === 'video' ? { width: '100%', height: '100%', minHeight: 0, flex: '1 1 0', objectFit: 'contain', alignSelf: 'center' } : { maxWidth: '100%' }} />}
           {payload?.type === 'pdf' && <iframe title={filename} src={payload.url} style={{ width: '100%', height: '70vh', border: 0 }} />}
           {mediaError && <p style={infoStyle}>This browser cannot play this file. Download it to open it elsewhere.</p>}
           {payload && 'downloadUrl' in payload && (payload.downloadUrl || ('url' in payload && payload.url)) && <p><a href={payload.downloadUrl || ('url' in payload ? payload.url : undefined)} download>DOWNLOAD FILE</a></p>}

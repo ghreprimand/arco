@@ -21,7 +21,7 @@ async function viewer() {
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path.endsWith('CodeEditor')
         ? `const React = require('react'); exports.CodeEditor = React.forwardRef((p, ref) => React.createElement('textarea', {value:p.value, readOnly:p.readOnly, onInput:e=>p.onChange(e.target.value)}));`
         : args.path.endsWith('WorkSurfaceControls')
-          ? `exports.contentSurfaceSize = {}; exports.WorkSurfaceControls = () => null;`
+          ? `const React = require("react"); exports.contentSurfaceSize = {}; exports.WorkSurfaceControls = p => React.createElement("span", {"data-size-key": p.storageKey});`
           : `exports.AiEditAffordance = () => null;` }));
     } }],
   });
@@ -159,4 +159,46 @@ test('a truncated search warns even when it found one path', async () => {
       if (previous[key]) Object.defineProperty(globalThis, key, previous[key]); else delete (globalThis as any)[key];
     }
   }
+});
+
+async function mediaViewer(type: 'audio' | 'video', check: (document: Document) => void) {
+  const Component = await viewer();
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'http://localhost' });
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  const install = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  for (const key of ['window', 'document', 'HTMLElement', 'Event', 'navigator']) install(key, (dom.window as any)[key]);
+  install('IS_REACT_ACT_ENVIRONMENT', true);
+  install('fetch', async () => Response.json({ type, url: '/media', size: 10, resolvedPath: '/fixture/media' }));
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  try {
+    await act(async () => { root.render(React.createElement(Component, { path: 'media', onClose() {} })); });
+    check(dom.window.document);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const key of ['window', 'document', 'HTMLElement', 'Event', 'navigator', 'IS_REACT_ACT_ENVIRONMENT', 'fetch']) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else delete (globalThis as any)[key];
+    }
+  }
+}
+
+test('audio viewer fits its controls and keeps its own size setting', async () => {
+  await mediaViewer('audio', doc => {
+    const surface = doc.querySelector<HTMLElement>('[data-dialog-surface="viewer"]')!;
+    assert.equal(surface.style.height, 'auto');
+    assert.ok(surface.querySelector('audio[controls]'));
+    assert.ok(surface.querySelector('[data-size-key="file-viewer-audio"]'));
+  });
+});
+
+test('video fills its available area without cropping and keeps its own size setting', async () => {
+  await mediaViewer('video', doc => {
+    const surface = doc.querySelector<HTMLElement>('[data-dialog-surface="viewer"]')!;
+    const video = surface.querySelector<HTMLVideoElement>('video[controls]')!;
+    assert.equal(video.style.width, '100%');
+    assert.equal(video.style.height, '100%');
+    assert.equal(video.style.objectFit, 'contain');
+    assert.ok(surface.querySelector('[data-size-key="file-viewer-video"]'));
+  });
 });
