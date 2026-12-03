@@ -6,7 +6,8 @@ preview, copy or move them within approved folders.
 File links in conversations open the destination in the file viewer, including
 links in peer messages. The viewer shows the resolved absolute path and offers
 a choice when more than one file matches. Audio and video use playback controls;
-PDFs display in the viewer. On desktop, audio opens in a compact viewer and
+PDFs display in the viewer with a height that accounts for interface text size.
+Peer messages keep their line breaks and file links. On desktop, audio opens in a compact viewer and
 video fits a larger viewing area without cropping. Resizing and **Reset size**
 use separate saved sizes for audio, video and documents. Use **DOWNLOAD FILE**
 when a browser cannot display a file. Missing files report where Arco looked.

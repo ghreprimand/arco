@@ -99,6 +99,7 @@ async def main():
         mail = page.get_by_role('dialog', name='Peer message', exact=True)
         await expect(mail).to_contain_text('Beta says the fix looks right')
         await expect(mail).to_contain_text('Received ending')
+        assert '\nReceived ending' in await mail.inner_text()
         await mail.get_by_role('button', name='CLOSE', exact=True).click()
 
         # FORWARD two messages to two members with a note.

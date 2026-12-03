@@ -571,7 +571,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
 
           {payload?.type === 'audio' && <audio controls src={payload.url} onError={() => setMediaError(true)} style={{ maxWidth: '100%' }} />}
           {payload?.type === 'video' && <video controls src={payload.url} onError={() => setMediaError(true)} style={mediaKind === 'video' ? { width: '100%', height: '100%', minHeight: 0, flex: '1 1 0', objectFit: 'contain', alignSelf: 'center' } : { maxWidth: '100%' }} />}
-          {payload?.type === 'pdf' && <iframe title={filename} src={payload.url} style={{ width: '100%', height: '70vh', border: 0 }} />}
+          {payload?.type === 'pdf' && <iframe title={filename} src={payload.url} style={{ width: '100%', height: 'calc(70vh / var(--ui-scale, 1))', border: 0 }} />}
           {mediaError && <p style={infoStyle}>This browser cannot play this file. Download it to open it elsewhere.</p>}
           {payload && 'downloadUrl' in payload && (payload.downloadUrl || ('url' in payload && payload.url)) && <p><a href={payload.downloadUrl || ('url' in payload ? payload.url : undefined)} download>DOWNLOAD FILE</a></p>}
           {payload?.type === 'binary' && (

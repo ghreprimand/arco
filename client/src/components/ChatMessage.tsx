@@ -251,6 +251,7 @@ interface Props {
   jobCwd?: string;
   sourceWorkflowId?: string;
   onOpenFile?: (path: string) => void;
+  preserveLineBreaks?: boolean;
   // Built once per workflow in ChatPanel from every Read/Write/Edit tool call.
   // Powers chat-text filename clicks: when an agent writes a Write to
   // `<cwd>/reports/audit.md` and then says "I wrote `audit.md`", the resolver
@@ -275,7 +276,7 @@ interface Props {
   onRetryMessage?: (text: string, attachments?: string[]) => void;
 }
 
-function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile, writtenFiles, onCancelQueued, onMakeTask, presentation = 'workbench', retryText, retryAttachments, onEditMessage, onRetryMessage }: Props) {
+function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile, preserveLineBreaks = false, writtenFiles, onCancelQueued, onMakeTask, presentation = 'workbench', retryText, retryAttachments, onEditMessage, onRetryMessage }: Props) {
   const isAntigravity = useAppStore(s => !!jobId && s.jobs[jobId]?.config.primaryProvider === 'antigravity-cli');
   const latestSeedId = useAppStore(s => jobId ? latestHandoffSeed(s.jobs[jobId]?.messages ?? [])?.id : undefined);
   const batchQuestionClosed = useAppStore((s) => {
@@ -712,7 +713,7 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
               ? 'var(--color-accent-secondary-dim)'
               : 'var(--color-accent-primary)',
           fontStyle: isSystem ? 'italic' : 'normal',
-          whiteSpace: isAssistant || renderSystemMarkdown ? 'normal' : 'pre-wrap',
+          whiteSpace: preserveLineBreaks ? 'pre-line' : isAssistant || renderSystemMarkdown ? 'normal' : 'pre-wrap',
           wordBreak: 'break-word',
           fontSize: isSystem ? '12px' : '14px',
           lineHeight: '1.7',
@@ -1018,7 +1019,7 @@ function PeerMessageBlock({ message, jobId, jobCwd, onMakeTask }: { message: Cha
       <p>From: {isSent ? selfLabel : senderLabel}<br />To: {isSent ? senderLabel : selfLabel}<br />
         {message.timestamp ? `Sent: ${new Date(message.timestamp).toLocaleString()}` : 'Time unavailable'}</p>
       {isSent && message.peerFullContent === undefined && <p>Only the saved preview is available for this older sent message.</p>}
-      <ChatMessageInner message={{ ...message, role: 'assistant', content: isSent ? (message.peerFullContent ?? message.content) : message.content }} jobId={jobId} jobCwd={jobCwd} onOpenFile={(path) => { setOpen(false); setPeerViewer(path); }} />
+      <ChatMessageInner message={{ ...message, role: 'assistant', content: isSent ? (message.peerFullContent ?? message.content) : message.content }} jobId={jobId} jobCwd={jobCwd} preserveLineBreaks onOpenFile={(path) => { setOpen(false); setPeerViewer(path); }} />
     </DialogShell>}
     {peerViewer && <FileViewerModal path={peerViewer} onClose={() => { setPeerViewer(null); setOpen(true); }}
       fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId: isSent ? jobId : message.senderWorkflowId } : undefined} />}
