@@ -239,7 +239,12 @@ running version. When a newer release is known it turns into an accent box with
 an up arrow and the new version, stays that way after the toast is dismissed,
 opens the update dialog on click, and shows UPDATING while an update runs.
 A release found by CHECK NOW appears in the version box; select UPDATE AND
-RESTART to open its confirmation.
+RESTART to open its confirmation. If Arco cannot determine the install mode,
+select **RETRY**. For an npm installation, finish active turns, run
+`arco update` from a separate terminal on the Arco host, and follow the restart
+instructions. For source or Docker installations, open **Update instructions**
+and follow the steps for the actual installation. Arco does not offer an automatic restart until the mode
+is known.
 
 ### Packaged install
 

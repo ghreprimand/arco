@@ -136,3 +136,96 @@ test('an open update confirmation closes when its offered version disappears or 
     dom.window.close();
   }
 });
+
+test('an unavailable install-mode lookup offers guidance and recovers on retry', async (t) => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' });
+  const saved = Object.getOwnPropertyDescriptors(globalThis);
+  const before = useAppUpdateStore.getState();
+  let calls = 0;
+  const values = { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (_url: string, options?: RequestInit) => {
+      calls++;
+      if (calls === 1) return new Promise<Response>((_resolve, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('timeout'))));
+      return Response.json({ mode: 'foreground', platform: 'linux', packaged: true, result: null });
+    },
+  };
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => root.render(createElement(UpdateAction, { latest: 'v0.2.0', url: null })));
+    assert.match(document.body.textContent!, /Checking how Arco is installed/);
+    assert.ok(document.querySelector('a[href$="OPERATIONS.md#updating-arco"]'));
+    assert.match(document.body.textContent!, /If installed with npm, finish active turns/);
+    assert.match(document.body.textContent!, /arco update/);
+    assert.doesNotMatch(document.body.textContent!, /UPDATE AND RESTART/);
+    await act(async () => t.mock.timers.tick(8000));
+    assert.match(document.body.textContent!, /Could not check how Arco is installed/);
+    await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'RETRY')!.click());
+    assert.match(document.body.textContent!, /arco update/);
+    assert.match(document.body.textContent!, /COPY COMMAND/);
+    assert.doesNotMatch(document.body.textContent!, /UPDATE AND RESTART/);
+    assert.equal(calls, 2);
+  } finally {
+    await act(async () => root.unmount());
+    useAppUpdateStore.setState(before, true);
+    for (const key of Object.keys(values)) {
+      if (saved[key]) Object.defineProperty(globalThis, key, saved[key]); else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
+
+test('an active update survives a dropped status and a slow completion across open controls', async (t) => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' });
+  const saved = Object.getOwnPropertyDescriptors(globalThis);
+  const before = useAppUpdateStore.getState();
+  let phase = 'initial';
+  const slowResolvers: ((response: Response) => void)[] = [];
+  const slowSignals: (AbortSignal | null | undefined)[] = [];
+  let slowCalls = 0;
+  const values = { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (_url: string, options?: RequestInit) => {
+      if (options?.method === 'POST') { phase = 'drop'; return Response.json({ attemptId: 'active' }); }
+      if (phase === 'drop') { phase = 'slow'; throw new Error('connection dropped'); }
+      if (phase === 'slow') {
+        slowCalls++; slowSignals.push(options?.signal);
+        return new Promise<Response>(resolve => { slowResolvers.push(resolve); });
+      }
+      return Response.json({ mode: 'service', packaged: true, result: phase === 'done' ? { outcome: 'failed', attemptId: 'active', message: 'Update failed safely.' } : null });
+    },
+  };
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  useAppUpdateStore.setState({ resultSurfaces: [], updating: false });
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => root.render(createElement(Fragment, null, createElement(UpdateAction, { key: 'first', latest: 'v0.2.0', url: null }))));
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-help="settings.update-action"] button')!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === 'UPDATE AND RESTART')!.click());
+    await act(async () => root.render(createElement(Fragment, null, createElement(UpdateAction, { key: 'first', latest: 'v0.2.0', url: null }), createElement(UpdateAction, { key: 'second', latest: 'v0.2.0', url: null }))));
+    assert.equal(document.querySelectorAll('[data-help="settings.update-action"]').length, 2);
+    assert.doesNotMatch(document.body.textContent!, /arco update|UPDATE AND RESTART/);
+    assert.match(document.body.textContent!, /reconnect after restart/);
+    await act(async () => t.mock.timers.tick(2000));
+    const existingCalls = slowCalls;
+    assert.ok(existingCalls > 0);
+    await act(async () => t.mock.timers.tick(2000));
+    assert.equal(slowCalls, existingCalls, 'the next poll does not replace an in-flight request');
+    assert.ok(slowSignals.every(signal => !signal?.aborted));
+    await act(async () => root.render(createElement(Fragment, null, createElement(UpdateAction, { key: 'second', latest: 'v0.2.0', url: null }))));
+    phase = 'done';
+    await act(async () => { for (const resolve of slowResolvers) resolve(Response.json({ mode: 'service', packaged: true, result: { outcome: 'failed', attemptId: 'active', message: 'Update failed safely.' } })); });
+    assert.match(document.body.textContent!, /Update failed safely/);
+    assert.equal(useAppUpdateStore.getState().updating, false);
+  } finally {
+    await act(async () => root.unmount());
+    useAppUpdateStore.setState(before, true);
+    for (const key of Object.keys(values)) {
+      if (saved[key]) Object.defineProperty(globalThis, key, saved[key]); else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});

@@ -8,6 +8,8 @@ type State = { mode: 'service' | 'foreground' | 'docker'; platform?: string; pac
 export function UpdateAction({ latest, url, autoConfirm = false }: { latest: string | null; url: string | null; autoConfirm?: boolean }) {
   const surface = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<State | null>(null);
+  const [lookup, setLookup] = useState<'checking' | 'failed'>('checking');
+  const [retry, setRetry] = useState(0);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
@@ -15,6 +17,7 @@ export function UpdateAction({ latest, url, autoConfirm = false }: { latest: str
   const [fallback, setFallback] = useState(false);
   const resultSurfaceId = useId();
   const ownsResult = useAppUpdateStore((s) => s.resultSurfaces[0] === resultSurfaceId);
+  const updating = useAppUpdateStore((s) => s.updating);
   const hasState = state !== null;
   useEffect(() => {
     if (!hasState) return;
@@ -44,27 +47,39 @@ export function UpdateAction({ latest, url, autoConfirm = false }: { latest: str
   }, [confirm, latest]);
   useEffect(() => {
     let live = true; let request = 0;
+    let controller: AbortController | undefined;
     const refresh = async () => {
+      if (controller) return;
       const sequence = ++request;
+      const current = new AbortController();
+      controller = current;
+      const timeout = setTimeout(() => current.abort(), 8000);
       try {
-        const response = await fetch('/api/update-manager');
-        if (!response.ok) return;
+        const response = await fetch('/api/update-manager', { signal: current.signal });
+        if (!response.ok) throw new Error('Install mode unavailable');
         const next = await response.json() as State;
-        if (!live || sequence !== request || !['service', 'foreground', 'docker'].includes(next.mode)) return;
+        if (!live || sequence !== request) return;
+        if (!next || !['service', 'foreground', 'docker'].includes(next.mode)) throw new Error('Install mode unavailable');
         setState(next);
         if (next.result?.outcome === 'running') { setResultMessage(''); setPending(true); }
         else if (next.result?.outcome === 'updated' || next.result?.outcome === 'failed' || next.result?.outcome === 'unchanged') {
           if (startedAttempt.current === null || (startedAttempt.current && next.result.attemptId !== startedAttempt.current)) return;
           if (next.result.outcome === 'updated' && startedAttempt.current) void checkBuild();
           startedAttempt.current = undefined;
+          useAppUpdateStore.getState().setUpdating(false);
           setPending(false); setMessage(''); setResultMessage(next.result.message || (next.result.outcome === 'updated' ? 'Update complete.' : next.result.outcome === 'unchanged' ? 'Already on the newest release.' : 'Update failed.'));
         } else setResultMessage('');
-      } catch { /* reconnect retries on the next poll */ }
+      } catch {
+        if (live && sequence === request) {
+          if (!pending && !useAppUpdateStore.getState().updating) setState(null);
+          setConfirm(null); setLookup('failed');
+        }
+      } finally { clearTimeout(timeout); if (controller === current) controller = undefined; }
     };
     void refresh();
     const timer = setInterval(() => { void refresh(); }, pending ? 2000 : 30_000);
-    return () => { live = false; clearInterval(timer); };
-  }, [pending]);
+    return () => { live = false; controller?.abort(); clearInterval(timer); };
+  }, [pending, retry]);
   const start = async () => {
     useAppUpdateStore.getState().showResultAt(resultSurfaceId, true);
     startedAttempt.current = null;
@@ -76,7 +91,15 @@ export function UpdateAction({ latest, url, autoConfirm = false }: { latest: str
       startedAttempt.current = typeof result.attemptId === 'string' ? result.attemptId : undefined;
     } catch (error) { startedAttempt.current = undefined; setPending(false); setFallback(true); setMessage(error instanceof Error ? error.message : 'Could not start update.'); }
   };
-  if (!state) return null;
+  if (pending || updating) return <div data-help="settings.update-action" style={{ marginTop: 8 }}>
+    <div role="status">{message || 'Update in progress. Arco will reconnect after restart.'}</div>
+  </div>;
+  if (!state) return <div data-help="settings.update-action" style={{ marginTop: 8 }}>
+    <div role="status">{lookup === 'checking' ? 'Checking how Arco is installed...' : 'Could not check how Arco is installed.'}</div>
+    <p>If installed with npm, finish active turns, then run <code>arco update</code> in a separate terminal on the Arco host and follow its restart instructions. For other installations, see Update instructions.</p>
+    <button type="button" onClick={() => { setLookup('checking'); setRetry(value => value + 1); }}>RETRY</button>{' '}
+    <a href="https://github.com/ghreprimand/arco/blob/main/docs/OPERATIONS.md#updating-arco" target="_blank" rel="noopener noreferrer">Update instructions</a>
+  </div>;
   const dockerTag = latest && /^v\d+\.\d+\.\d+$/.test(latest) ? latest : null;
   const command = state.mode === 'docker'
     ? dockerTag ? `git fetch --tags origin && git checkout --detach ${dockerTag} && docker compose up -d --build` : null

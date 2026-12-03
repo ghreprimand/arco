@@ -223,6 +223,13 @@ export const maintenance: Section[] = [
   lookup fails, Arco names the source and marks any previous result as stale.
   Use CHECK NOW to retry.
   </p>
+  <p>
+  If the install mode cannot be checked, use RETRY. For an npm install, finish
+  active turns, run <Code>arco update</Code> in a separate terminal on the Arco
+  host, then follow its restart instructions. For source or Docker, open Update
+  instructions and follow the steps for the actual installation.
+  The automatic restart action appears only after the mode is known.
+  </p>
   <Sub>Settings row and automatic checks</Sub>
   <p>
   Settings &gt; Advanced &gt; CLI and runtime versions includes an{' '}

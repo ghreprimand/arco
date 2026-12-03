@@ -471,7 +471,11 @@ export const headerHelp: Record<string, HelpEntry> = {
           appears here; select <C>UPDATE AND RESTART</C> to open confirmation.
           Packaged installs check npm. Source and Docker installs check GitHub.
           A failed check marks any previous release as stale. Use <C>CHECK NOW</C>{' '}
-          to retry. A package download failure leaves Arco running.
+          to retry. If the install mode cannot be checked, use RETRY or open
+          Update instructions for the actual installation. For an npm install,
+          finish active turns and run <C>arco update</C> in a separate terminal
+          on the Arco host; follow its restart instructions. A package download
+          failure leaves Arco running.
           With release checks off it shows the
           running version only.
         </p>
