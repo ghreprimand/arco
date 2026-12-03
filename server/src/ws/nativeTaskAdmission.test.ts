@@ -94,7 +94,16 @@ test('registered Native Task callback enforces queue, turn budget, fixed model a
   handleNativeChildMessage(ws,{...steer,content:'too late',clientMessageId:'late'});
   assert.equal(children[0].options.drainSteer()[0].content,'too late');
   let secondReady=false;
-  const pending=handler(args).then(h=>{secondReady=true;return h;});
+  let markSecondQueued;
+  const queued=new Promise(resolve=>{markSecondQueued=resolve;});
+  const pending=handler({...args,onQueued:markSecondQueued}).then(h=>{secondReady=true;return h;});
+  // Model validation awaits before reserving a place. Wait for this call to
+  // reach admission before asking a different call to prove the budget.
+  const queuedModel=await Promise.race([
+    queued,
+    pending.then(()=>assert.fail('Second Task started before reaching the queue')),
+  ]);
+  assert.equal(queuedModel,'haiku');
   await assert.rejects(handler(args),/limit of 2/);
   await new Promise(r=>setTimeout(r,10));assert.equal(secondReady,false);assert.equal(children.length,1);
   const finish=n=>{children[n].emit({type:'worker_text',text:'fixture answer'});children[n].emit({type:'worker_complete',costUsd:0,durationMs:1});children[n].resolve({id:children[n].spec.id,text:'fixture answer',costUsd:0,durationMs:1});};
