@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+## v0.2.5 - 2026-12-03
+
 - PDF previews respect the interface text size, and peer messages retain line breaks while keeping file links clickable.
 - Audio previews fit their controls, and video previews scale proportionally within a larger resizable viewer.
 - Conversation file links retain their targets and member context. The file viewer shows the resolved path, previews audio, video and PDF files, and offers matching paths and downloads.
