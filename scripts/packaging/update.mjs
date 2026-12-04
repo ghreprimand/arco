@@ -1,6 +1,6 @@
 // Package updates snapshot the installed tree before replacing files.
 import { spawnSync } from 'node:child_process';
-import { closeSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { npmCliPath } from './native-repair.mjs';
 import { linuxServiceState, readWindowsServicePid, runWindowsProbe, serviceAction, servicePaths } from './services.mjs';
@@ -29,7 +29,26 @@ export function globalPrefix(root, platform = process.platform) {
       ? dirname(parent)
       : null;
   if (!modules) throw new Error('This is not a global npm installation.');
+  if (platform !== 'win32' && basename(dirname(modules)) !== 'lib') throw new Error('This is not a global npm installation.');
   return platform === 'win32' ? dirname(modules) : dirname(dirname(modules));
+}
+
+// A global-looking folder alone also matches linked checkouts and some
+// project-owned npm layouts. Resolve the launcher belonging to this prefix.
+export function verifiedPackagePrefix(root, platform = process.platform) {
+  const prefix = globalPrefix(root, platform);
+  const path = realpathSync.native(root);
+  const norm = (value) => platform === 'win32' ? value.toLowerCase() : value;
+  const modules = platform === 'win32' ? join(prefix, 'node_modules') : join(prefix, 'lib', 'node_modules');
+  const expected = join(realpathSync.native(modules), 'arco-workbench');
+  if (norm(path) !== norm(expected) || lstatSync(root).isSymbolicLink()) throw new Error('The running package is not an owned global npm installation.');
+  const entry = join(path, 'scripts', 'packaging', 'arco.mjs');
+  const launcher = platform === 'win32' ? join(prefix, 'arco.cmd') : join(prefix, 'bin', 'arco');
+  const valid = platform === 'win32'
+    ? lstatSync(launcher).isFile() && readFileSync(launcher, 'utf8').includes('%dp0%\\node_modules\\arco-workbench\\scripts\\packaging\\arco.mjs')
+    : realpathSync.native(launcher) === entry;
+  if (!valid) throw new Error('The global launcher does not match the running package.');
+  return prefix;
 }
 export function writeUpdateResult(resultFile, attemptId, result, now = Date.now) {
   const attempt = JSON.parse(readFileSync(resultFile, 'utf8'));
@@ -125,6 +144,7 @@ export async function updatePackage(manifest, packageRoot, deps = {}) {
       if (order === 0) return { outcome: 'unchanged', message: 'Already on the newest release.' };
     }
     const archive = deps.target ?? stagePackage(call, manifest.name, version, scratch);
+    if (deps.prepare) await deps.prepare(archive, scratch, call, version);
     // Dependencies are not all bundled in the tarball. A full local snapshot
     // permits rollback even when the registry or the network is unavailable.
     cpSync(root, backup, { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
@@ -136,32 +156,46 @@ export async function updatePackage(manifest, packageRoot, deps = {}) {
     // canceled by another start or restart of the service while it waits.
     const linuxState = platform === 'linux' && managed ? deps.serviceState ?? (deps.service ? null : () => linuxServiceState()) : null;
     const before = linuxState ? await linuxState() : null;
-    if (managed) {
+    if (deps.lifecycle) {
+      await deps.lifecycle.stop();
+      stopped = true;
+    } else if (managed) {
       try { await service('stop'); }
       catch (error) { if (linuxState) throw await afterFailedStop(error, before, linuxState, service, deps); throw error; }
       stopped = true;
     }
-    if (platform === 'win32') {
+    if (platform === 'win32' && !deps.lifecycle?.ownsProcess) {
       const running = servicePid ? await waitForRecordedPid(servicePid, deps) : await windowsRunning();
       if (running) throw new Error(servicePid ? `The Arco service process ${servicePid} is still running. Stop it before updating on Windows.` : 'Stop all Arco processes before updating on Windows.');
     }
     installAttempted = true;
-    call('Package installation failed', ['install', '--global', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', prefix, archive]);
+    call('Package installation failed', ['install', '--global', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', prefix, archive],
+      deps.lifecycle ? { timeout: 120_000 } : {});
     // The new package may define the service differently. A fresh process loads
     // the new code to
     // rewrite an unmodified Arco-owned definition; a failure keeps the old one.
     let refreshNote = '';
     if (managed && (platform === 'win32' || platform === 'linux')) {
       const refresh = deps.refresh ?? (() => run(process.execPath, [join(root, 'scripts/packaging/arco.mjs'), 'service', 'refresh'], { windowsHide: true }));
-      try { const r = await refresh(); if (r?.error || (r?.status ?? 0) !== 0) refreshNote = ' The service definition was not refreshed; run arco service refresh.'; }
-      catch { refreshNote = ' The service definition was not refreshed; run arco service refresh.'; }
+      const refreshFailure = deps.lifecycle ? ' The service definition could not be refreshed.' : ' The service definition was not refreshed; run arco service refresh.';
+      try { const r = await refresh(); if (r?.error || (r?.status ?? 0) !== 0) refreshNote = refreshFailure; }
+      catch { refreshNote = refreshFailure; }
     }
-    if (stopped) { await service('start'); stopped = false; }
-    return { outcome: 'updated', message: `Updated${version ? ` to v${version}` : ` ${manifest.name}`}; ${managed ? 'service restarted' : 'restart Arco to use the update'}.${refreshNote}` };
+    if (stopped) {
+      if (deps.lifecycle) await deps.lifecycle.start(version);
+      else await service('start');
+      stopped = false;
+    }
+    const restartNote = deps.lifecycle ? 'Arco restarted' : managed ? 'service restarted' : 'restart Arco to use the update';
+    return { outcome: 'updated', message: `Updated${version ? ` to v${version}` : ` ${manifest.name}`}; ${restartNote}.${refreshNote}` };
   } catch (error) {
     const detail = String(error.message).replace(/[.\s]+$/, '');
     let damaged;
     if (installAttempted) {
+      if (deps.lifecycle?.canRestore?.() === false) {
+        preserve = true;
+        throw new Error(`Update failed: ${detail}. Arco could not confirm that the replacement stopped. Previous package snapshot: ${backup}`);
+      }
       // Keep both copies until a complete restoration is available. If the
       // copy fails, retain the snapshot and report its location for recovery.
       damaged = `${root}.arco-update-failed-${process.pid}`;
@@ -177,16 +211,21 @@ export async function updatePackage(manifest, packageRoot, deps = {}) {
       }
     }
     if (stopped) {
-      try { await service('start'); }
+      try {
+        if (deps.lifecycle) await deps.lifecycle.start(manifest.version);
+        else await service('start');
+      }
       catch {
         preserve = true;
         const recovery = installAttempted
           ? `The previous package was restored. Previous package snapshot: ${backup}`
           : 'The installed package was left unchanged.';
-        throw new Error(`Update failed: ${detail}. The service could not restart. Check the service and run arco service start after resolving the error. ${recovery}`);
+        throw new Error(deps.lifecycle
+          ? `Update failed: ${detail}. Arco could not restart even on the previous release. ${recovery}`
+          : `Update failed: ${detail}. The service could not restart. Check the service and run arco service start after resolving the error. ${recovery}`);
       }
     }
-    const recovery = installAttempted ? ' The previous package was restored.' + (stopped ? ' The service was restarted.' : '') : '';
+    const recovery = installAttempted ? ' The previous package was restored.' + (stopped ? (deps.lifecycle ? ' Arco restarted on the previous release.' : ' The service was restarted.') : '') : '';
     let cleanupNote = '';
     if (damaged) {
       try { rmSync(damaged, { recursive: true, force: true }); }

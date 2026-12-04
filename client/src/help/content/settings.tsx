@@ -606,7 +606,7 @@ export const settingsHelp: Record<string, HelpEntry> = {
   'settings.update-action': {
     title: 'Update Arco',
     manualSection: 'arco-updates',
-    body: <p>In a packaged user service on Linux, macOS or Windows, or a Linux source user service, confirm UPDATE AND RESTART to install the newest release. Packaged services download the archive before stopping running turns. After restart, a page without unsaved work reloads automatically when needed; otherwise RELOAD stays available. On Windows, an update stops only the matching service command and home configuration, and refuses to proceed if the stop cannot be verified. Other run modes show a command to copy and run in a terminal. If the install mode cannot be checked, use RETRY. For an npm install, finish active turns and run <code>arco update</code> in a separate terminal on the Arco host; follow the restart instructions. For other installs, open Update instructions.</p>,
+    body: <p>In a global npm install launched through arco start or the per-user service on Linux, macOS or Windows, confirm UPDATE AND RESTART to install the newest release. The updater stages and checks the package before stopping running turns. After restart, check the running version. A page without unsaved work reloads automatically when needed; otherwise RELOAD stays available. Linux source user services also offer the action. Other launch modes show a command to copy for the host. If Arco cannot check the install mode, use RETRY or open Update instructions.</p>,
   },
   'settings.update-result': {
     title: 'Update result',
@@ -616,7 +616,7 @@ export const settingsHelp: Record<string, HelpEntry> = {
   'settings.app-updates': {
     title: 'Arco releases',
     manualSection: 'arco-updates',
-    body: <p>Shows the running version and latest release. CHECK NOW refreshes release information. Packaged installs check npm. Source and Docker installs check GitHub. A failed check identifies the source and marks any previous release as stale. Use CHECK NOW to retry. Check for new releases controls the automatic check; ARCO_UPDATE_CHECK=0 overrides it. UPDATE AND RESTART is available in packaged user services on Linux, macOS and Windows and in Linux source user services after confirmation; other run modes show a copyable command. No update runs automatically.</p>,
+    body: <p>Shows the running version and latest release. CHECK NOW refreshes release information. Packaged installs check npm. Source and Docker installs check GitHub. A failed check identifies the source and marks any previous release as stale. Use CHECK NOW to retry. Check for new releases controls the automatic check; ARCO_UPDATE_CHECK=0 overrides it. UPDATE AND RESTART is available after confirmation for global npm installs using arco start or the per-user service on Linux, macOS and Windows, and for Linux source user services. No update runs automatically.</p>,
   },
   'settings.app-window-browser': {
     title: 'App window browser',

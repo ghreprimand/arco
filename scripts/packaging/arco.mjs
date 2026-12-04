@@ -158,13 +158,26 @@ async function main() {
     return;
   }
   if (command === 'package-update') {
-    const [expected, resultFile, task, attemptId] = args;
+    const [expected, resultFile, task, attemptId, runningPid, runningVersion, port, host] = args;
     if (!/^v\d+\.\d+\.\d+$/.test(expected || '') || !resultFile || basename(resultFile) !== 'update-result.json' || resolve(resultFile) !== resultFile || !/^[a-f0-9-]{36}$/.test(attemptId || '')) throw new Error('Invalid package update request.');
     const writeResult = (result) => writeUpdateResult(resultFile, attemptId, result);
     process.env.ARCO_HOME = dirname(resultFile);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
-      const result = await updatePackage(manifest, root, { expected });
+      const attempt = JSON.parse(readFileSync(resultFile, 'utf8'));
+      if (attempt.attemptId !== attemptId || attempt.outcome !== 'running' || attempt.target !== expected) throw new Error('The update request is no longer active.');
+      let result;
+      if (runningPid) {
+        if (attempt.fromVersion !== runningVersion || !port || !host) throw new Error('Invalid running installation details.');
+        process.env.ARCO_PORT = port;
+        process.env.ARCO_HOST = host;
+        const { updateRunningPackage } = await import('./update-process.mjs');
+        const checkStagedNative = (entry) => {
+          const probe = spawnSync(process.execPath, [entry, 'package-check-native'], { timeout: 15_000, stdio: 'ignore', windowsHide: true });
+          if (probe.error || probe.status !== 0) throw new Error('The installed release failed the native runtime check.');
+        };
+        result = await updateRunningPackage({ root, manifest, expected, pid: Number(runningPid), runningVersion,
+          managed: Boolean(task), checkNative: checkStagedNative, service: serviceAction });
+      } else result = await updatePackage(manifest, root, { expected });
       writeResult(result);
     } catch (error) {
       try { writeResult({ outcome: 'failed', message: error instanceof Error ? error.message : String(error) }); } catch { /* retain diagnostics if the result cannot be written */ }
@@ -177,6 +190,7 @@ async function main() {
     }
     return;
   }
+  if (command === 'package-check-native') { requireSupportedNode(); checkNative(); return; }
   if (command === 'update') { if (args.length) throw new Error('arco update takes no arguments.'); const result = await updatePackage(manifest, root); console.log(result.message); return; }
   throw new Error(`Unknown command: ${command}. Run arco --help.`);
 }

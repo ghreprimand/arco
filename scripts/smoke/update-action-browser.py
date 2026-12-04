@@ -134,9 +134,7 @@ async def main():
         await notice.get_by_role('button', name='UPDATE AND RESTART').click()
         await confirm.get_by_role('button', name='UPDATE AND RESTART').click()
         await expect(notice).to_contain_text('Could not start a separate updater')
-        await page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async value=>{window.copiedUpdate=value}}})")
-        await notice.get_by_role('button', name='COPY COMMAND').click()
-        assert await page.evaluate('window.copiedUpdate') == 'npm run arco:update'
+        await expect(notice.get_by_role('button', name='UPDATE AND RESTART')).to_be_enabled()
         manager['fail'] = False
         manager['result'] = {'outcome':'failed', 'message':'Previous fixture failure.', 'finishedAt':12344, 'attemptId':'old-attempt'}
         manager['slow'] = True
@@ -196,16 +194,15 @@ async def main():
         manager['mode'] = 'foreground'
         manager['packaged'] = True
         manager['platform'] = 'win32'
+        manager['canUpdate'] = True
         manager['result'] = None
         await page.reload()
         await page.evaluate("async()=>{const {useAppStore:s}=await import('/src/stores/appStore.ts');s.getState().setShowSettings(true);location.hash='settings/advanced/cli-versions'}")
         row = page.locator('[data-help="settings.app-updates"]')
-        await expect(row).to_contain_text('Stop Arco before updating, then run arco start.')
-        await page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async value=>{window.copiedUpdate=value}}})")
-        await row.get_by_role('button', name='COPY COMMAND').click()
-        assert await page.evaluate('window.copiedUpdate') == 'arco update'
+        await expect(row.get_by_role('button', name='UPDATE AND RESTART')).to_be_enabled()
         manager['packaged'] = False
         manager['mode'] = 'docker'
+        manager['canUpdate'] = False
         manager['result'] = {'outcome':'failed', 'message':'Fixture update failed and rolled back.', 'finishedAt':67890}
         await page.evaluate("async()=>{const {useAppStore:s}=await import('/src/stores/appStore.ts');s.getState().setShowSettings(false);location.hash=''}")
         await page.reload()
@@ -221,14 +218,13 @@ async def main():
         await page.locator('[data-help="settings.update-result"]').get_by_role('button', name='DISMISS').click()
         await page.evaluate("async()=>{const {useAppStore:s}=await import('/src/stores/appStore.ts');s.getState().setShowSettings(true);location.hash='settings/advanced/cli-versions'}")
         row = page.locator('[data-help="settings.app-updates"]')
-        await expect(row.get_by_role('button',name='COPY COMMAND')).to_be_visible()
         await page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async value=>{window.copiedUpdate=value}}})")
-        await row.get_by_role('button',name='COPY COMMAND').click()
+        await row.get_by_role('button', name='COPY COMMAND').click()
         assert await page.evaluate('window.copiedUpdate') == 'git fetch --tags origin && git checkout --detach v0.3.0 && docker compose up -d --build'
-        await row.get_by_role('button',name='COPY POWERSHELL COMMAND').click()
+        await row.get_by_role('button', name='COPY POWERSHELL COMMAND').click()
         assert await page.evaluate('window.copiedUpdate') == 'git fetch --tags origin; if ($LASTEXITCODE -eq 0) { git checkout --detach v0.3.0; if ($LASTEXITCODE -eq 0) { docker compose up -d --build } }'
         assert not errors, errors
         await browser.close()
-        print('PASS: service confirmation, release-only update request, reconnect result and foreground copy in toast and Settings; no live network.')
+        print('PASS: service and foreground availability, release-only update request and reconnect result; no live network.')
 
 asyncio.run(main())

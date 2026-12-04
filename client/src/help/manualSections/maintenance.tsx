@@ -224,11 +224,8 @@ export const maintenance: Section[] = [
   Use CHECK NOW to retry.
   </p>
   <p>
-  If the install mode cannot be checked, use RETRY. For an npm install, finish
-  active turns, run <Code>arco update</Code> in a separate terminal on the Arco
-  host, then follow its restart instructions. For source or Docker, open Update
-  instructions and follow the steps for the actual installation.
-  The automatic restart action appears only after the mode is known.
+  If the install mode cannot be checked, use RETRY or open Update instructions.
+  After reconnect, open the version box to check the running release.
   </p>
   <Sub>Settings row and automatic checks</Sub>
   <p>
@@ -250,17 +247,16 @@ export const maintenance: Section[] = [
   <Table
   headers={['Install mode', 'Update action']}
   rows={[
-  ['Packaged user service on Linux, macOS or Windows', <><strong>UPDATE AND RESTART</strong> after confirmation</>],
+  ['Global npm install using arco start or the per-user service on Linux, macOS or Windows', <><strong>UPDATE AND RESTART</strong> after confirmation</>],
   ['Linux source user service', <><strong>UPDATE AND RESTART</strong> after confirmation</>],
-  ['Other modes', 'A copyable command'],
+  ['Docker or other unsupported launches', 'Copy the update command and run it on the host'],
   ]}
   />
   <p>
-  For a packaged service, the action runs the packaged{' '}
-  <Code>arco update</Code> path. Arco downloads the exact package before stopping
-  the service. A download failure leaves Arco running. If installation fails,
-  Arco restores the previous package and restarts the service. If recovery fails,
-  keep the snapshot identified in the result and follow its instructions.
+  For a global npm install, Arco stages and checks the exact package before
+  stopping. A download failure leaves Arco running. If the new release cannot
+  start, the updater attempts to restore the previous package and restart it.
+  If neither release starts, recovery needs access to the host.
   </p>
   <p>
   Do not start or restart Arco while an update runs. On Linux this cancels the

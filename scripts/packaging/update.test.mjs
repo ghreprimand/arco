@@ -5,6 +5,7 @@ import { join, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runWindowsProbe } from './services.mjs';
 import { compareVersions, globalPrefix, updatePackage, waitForRecordedPid, windowsArcoRunning, writeUpdateResult } from './update.mjs';
+import { stopManagedReplacement } from './update-process.mjs';
 
 const manifest = { name: '@scope/arco', version: '1.0.0' };
 function fixture(t) {
@@ -53,6 +54,7 @@ test('global prefix resolves both unscoped and legacy scoped installs', () => {
   assert.equal(globalPrefix(join(windowsModules, 'arco-workbench'), 'win32'), prefix);
   assert.equal(globalPrefix(join(windowsModules, '@scope', 'arco'), 'win32'), prefix);
   assert.throws(() => globalPrefix(join(prefix, 'other', 'arco-workbench')), /not a global npm installation/);
+  assert.throws(() => globalPrefix(join(prefix, 'node_modules', 'arco-workbench'), 'linux'), /not a global npm installation/);
 });
 
 test('a packaged 0.1.5-rc.1 install updates to 0.1.5 and refuses 0.1.4', async (t) => {
@@ -99,6 +101,49 @@ test('package update snapshots first and restarts the service after install', as
   if (refreshes) assert.deepEqual(f.calls[3].slice(0, 2), ['service', 'refresh']);
   assert.equal(f.calls[2].at(-1), join(f.calls[1][f.calls[1].indexOf('--pack-destination') + 1], 'scope-arco-1.1.0.tgz'));
   assert.equal(existsSync(join(f.home, 'package-update.lock')), false);
+});
+
+test('an installed release that cannot become ready restores and starts the previous build', async (t) => {
+  const f = fixture(t);
+  const run = f.deps.run;
+  f.deps.run = (command, args) => {
+    if (args[1] === 'install') writeFileSync(join(f.root, 'package.json'), '{"version":"1.1.0"}');
+    return run(command, args);
+  };
+  const lifecycle = {
+    ownsProcess: true,
+    async stop() { f.actions.push('stop'); },
+    async start(version) {
+      f.actions.push(`start ${version}`);
+      if (version === '1.1.0') throw new Error('Arco did not become ready');
+      assert.equal(readFileSync(join(f.root, 'package.json'), 'utf8'), '{}');
+    },
+  };
+  await assert.rejects(updatePackage(manifest, f.root, { ...f.deps, managed: false, lifecycle }), {
+    message: 'Update failed: Arco did not become ready. The previous package was restored. Arco restarted on the previous release.',
+  });
+  assert.deepEqual(f.actions, ['stop', 'start 1.1.0', 'start 1.0.0']);
+});
+
+test('managed rollback waits for the owned replacement to release the package', async () => {
+  let owner = 123;
+  let stopped = false;
+  let stillRunning = true;
+  const control = {
+    servicePid: () => owner,
+    stop: async () => { stopped = true; },
+    waitForPid: async (pid) => {
+      assert.equal(pid, 123);
+      assert.equal(stopped, true);
+      if (!stillRunning) owner = 0;
+      return stillRunning;
+    },
+  };
+  assert.equal(await stopManagedReplacement(111, 222, control), false);
+  assert.equal(stopped, false);
+  assert.equal(await stopManagedReplacement(111, 123, control), false);
+  stillRunning = false;
+  assert.equal(await stopManagedReplacement(111, 123, control), true);
 });
 
 test('a canceled Linux stop leaves the package installed and only starts a stopped service that ran before', async (t) => {

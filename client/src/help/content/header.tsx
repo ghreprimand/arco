@@ -462,8 +462,7 @@ export const headerHelp: Record<string, HelpEntry> = {
           notice only hides the notice.
         </p>
         <p>
-          Click it with an update available to open the Confirm update dialog
-          (or the copyable command on installs that cannot update themselves).
+          Click it with an update available to open the update controls.
           Otherwise it opens the running and latest known version, the last
           check time, <C>CHECK NOW</C>, a release-notes link and a link to
           Settings &gt; Advanced &gt; CLI and runtime versions. While an update
@@ -471,11 +470,12 @@ export const headerHelp: Record<string, HelpEntry> = {
           appears here; select <C>UPDATE AND RESTART</C> to open confirmation.
           Packaged installs check npm. Source and Docker installs check GitHub.
           A failed check marks any previous release as stale. Use <C>CHECK NOW</C>{' '}
-          to retry. If the install mode cannot be checked, use RETRY or open
-          Update instructions for the actual installation. For an npm install,
-          finish active turns and run <C>arco update</C> in a separate terminal
-          on the Arco host; follow its restart instructions. A package download
-          failure leaves Arco running.
+          to retry. If the install mode cannot be checked, use <C>RETRY</C> or
+          open Update instructions.
+          Global npm installs offer the action when launched through <C>arco start</C>
+          or the per-user service. A package download failure leaves Arco
+          running. After reconnect, check the running version here. Other
+          launch modes show a command to copy for the host.
           With release checks off it shows the
           running version only.
         </p>

@@ -142,13 +142,14 @@ The release toast provides **OPEN RELEASE**, the update action and **DISMISS**.
 Dismissal saves `updateCheckDismissed` for that version globally and survives
 reloads; a newer version can notify again. The checkbox saves `updateCheck`.
 The server first checks 30 seconds after boot, then every six hours. It never
-downloads or installs updates automatically. Packaged services on Linux, macOS,
-and Windows offer **UPDATE AND RESTART** from the version box, toast, or Settings
-when npm reports a newer stable version. The updater rechecks the target and
-downloads the exact package before stopping the service. If the download fails, Arco stays running.
-If installation fails, the result reports whether the old package and service
-were restored. Linux source user services offer the same action. Other run
-modes show a copyable command.
+downloads or installs updates automatically. Global npm installs on Linux,
+macOS and Windows offer **UPDATE AND RESTART** through `arco start` or the
+per-user service when npm reports a newer stable version. The updater stages
+and checks the exact package before stopping Arco. After reconnect, the
+version box shows the running version. If startup fails, the package updater
+attempts to restore the previous release. Linux source user services also
+offer **UPDATE AND RESTART**. Other launch modes show a copyable update
+command for the host.
 
 ### Project location migration
 

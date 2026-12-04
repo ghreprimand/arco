@@ -240,11 +240,9 @@ an up arrow and the new version, stays that way after the toast is dismissed,
 opens the update dialog on click, and shows UPDATING while an update runs.
 A release found by CHECK NOW appears in the version box; select UPDATE AND
 RESTART to open its confirmation. If Arco cannot determine the install mode,
-select **RETRY**. For an npm installation, finish active turns, run
-`arco update` from a separate terminal on the Arco host, and follow the restart
-instructions. For source or Docker installations, open **Update instructions**
-and follow the steps for the actual installation. Arco does not offer an automatic restart until the mode
-is known.
+select **RETRY** or open **Update instructions** for the installation in use.
+The browser offers an update once it identifies a supported running
+installation. Other launch modes show the existing host commands.
 
 ### Packaged install
 
@@ -262,23 +260,36 @@ arco update
 The command installs the latest stable package. It refuses linked checkouts and
 downgrades, snapshots the existing package for rollback, and stops the service
 before replacement. Stopping first is required on Windows because loaded native
-modules cannot be replaced safely. A packaged service can instead use
-**UPDATE AND RESTART** from the version box, the release toast, or Settings on
-Linux, macOS, and Windows. The action interrupts running turns and reports
-completion or rollback after reconnect.
+modules cannot be replaced safely. With a global npm install, use
+**UPDATE AND RESTART** from the version box, the release toast, or Settings
+when Arco runs as its per-user service or through `arco start` on Linux, macOS,
+or Windows. Confirmation names the release and warns that running turns stop.
+The updater keeps the Arco home and address and restarts through the same
+service or the npm launcher. After a foreground update, the replacement
+process continues outside the original terminal. After reconnect, open the
+version box to see the running release.
+
+An older packaged service that already offers **UPDATE AND RESTART** can use
+that action to install the first release with foreground updates. A foreground
+process running v0.2.6 or earlier has no GUI action that can install the new
+updater. Its existing maintenance path must be used once. The browser also
+does not update npm exec caches, project-local packages, linked installs or
+custom supervisors.
 
 Packaged installs check npm's public latest version. The release notes link
 opens the matching GitHub tag. If a check fails, the version box and Settings
 identify the source that could not be checked and mark any previous release as
 stale. Use **CHECK NOW** to retry. The updater checks npm again before
 downloading. If the latest version has changed, confirm the new version first.
-The updater downloads the exact package archive before it stops the service.
-A download failure leaves Arco running and can be retried. Installation uses the
-downloaded archive. npm can still fetch missing dependencies during installation.
+The GUI updater stages the exact package and checks its native runtime before
+stopping Arco. A download failure leaves Arco running and can be retried.
+Installation uses the downloaded archive.
 
-If installation fails, the updater restores the previous package and restarts
-the service. If recovery fails, follow the result message and keep the previous
-package snapshot it identifies. This snapshot covers the installed program.
+If installation fails or the replacement does not become ready on the original
+address, the GUI updater attempts to restore and restart the previous package.
+It waits for the managed replacement to exit before restoring files. It keeps
+the snapshot if it cannot confirm the exit. If both releases fail to start,
+recovery needs access to the host. The snapshot covers the program.
 Arco's saved data stays in its existing home. Source and Docker installs
 continue to follow GitHub releases.
 
@@ -439,10 +450,10 @@ npm run arco:update -- --ref v1.2.3
 
 Settings > Advanced > CLI and runtime versions and the release toast also offer
 **UPDATE AND RESTART** for a Linux source user service. Confirmation names the
-release, links its notes and warns that running turns stop. Other source run
-modes show a copyable command. The browser can only request the newest release;
-selecting a commit is a terminal operation. If a separate service cannot be
-launched, use the terminal command.
+release, links its notes and warns that running turns stop. Source foreground
+and custom supervised launches still need their host-side update procedure.
+The browser can only request the newest release. Selecting a commit is a
+terminal operation.
 
 ### Docker
 

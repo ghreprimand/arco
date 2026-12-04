@@ -274,9 +274,10 @@ docker compose up -d --build
 ```
 
 Updates interrupt active turns; keep the existing volume and project mounts.
-Arco's own update action does not replace a container: in Docker it shows these
-host commands for the newest release tag (COPY COMMAND, COPY POWERSHELL
-COMMAND) instead, and the update script refuses to run inside the container.
+The browser cannot replace the container. **COPY COMMAND** and
+**COPY POWERSHELL COMMAND** give the commands for the newest release tag.
+Run them on the container host. The update script refuses to run inside
+the container.
 
 ### Verification smoke
 

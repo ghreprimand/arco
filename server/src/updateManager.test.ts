@@ -1,9 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createUpdateManager, updateMode } from './updateManager.js';
+
+function packagedEntry(root: string) {
+  const entry = join(root, 'scripts', 'packaging', 'arco.mjs');
+  mkdirSync(join(root, 'scripts', 'packaging'), { recursive: true });
+  writeFileSync(entry, '');
+  return entry;
+}
 
 test('run mode distinguishes Linux user service and other deployments', () => {
   assert.equal(updateMode('linux', { INVOCATION_ID: 'fixture' }), 'service');
@@ -33,18 +40,47 @@ test('service update accepts no target, checks latest and uses a separate transi
   assert.equal((await manager.start({ expectedLatest: 'v1.2.3' })).status, 409);
 });
 
-test('non-service and missing release refuse; failed launcher offers terminal fallback', async (t) => {
+test('an unsupported launch or missing release is refused and launch failures are reported', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'arco-update-manager-')); t.after(() => rmSync(home, { recursive: true, force: true }));
   const manager = createUpdateManager({ home: () => home, mode: () => 'foreground' });
   assert.equal((await manager.start({})).status, 409);
   const absent = createUpdateManager({ home: () => home, mode: () => 'service', check: async () => ({ latest: null, updateAvailable: false }) });
   assert.equal((await absent.start({ expectedLatest: 'v1.1.0' })).status, 409);
   const broken = createUpdateManager({ home: () => home, mode: () => 'service', check: async () => ({ latest: 'v1.1.0', updateAvailable: true }), launch: () => ({ status: 1 }) });
-  assert.equal((await broken.start({ expectedLatest: 'v1.1.0' })).status, 503); assert.match(broken.status().result!.message!, /npm run arco:update/);
+  assert.equal((await broken.start({ expectedLatest: 'v1.1.0' })).status, 503);
+  assert.equal(broken.status().result!.message, 'Could not start a separate updater. Try again.');
 });
 
-test('a failed npm lookup at confirmation reports the failure and cannot launch an update', async () => {
-  const manager = createUpdateManager({ mode: () => 'service', env: { ARCO_PACKAGED: '1' },
+test('an owned npm foreground launch queues an update without selecting a service', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'arco-foreground-update-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const entry = packagedEntry(home);
+  const queued: string[][] = [];
+  const options = { home: () => home, root: home, platform: 'linux' as const,
+    env: { ARCO_PACKAGED: '1', ARCO_PORT: '45678', INVOCATION_ID: 'inherited', SYSTEMD_EXEC_PID: '4321' },
+    packageInstallation: () => true,
+    check: async () => ({ latest: 'v1.2.3', updateAvailable: true }),
+    launch: () => assert.fail('foreground update must not select a service'),
+    launchForeground: async (args: string[]) => { queued.push(args); } };
+  const unknown = createUpdateManager({ ...options, argv: ['node', entry, 'unknown'] });
+  assert.equal(unknown.status().mode, 'service');
+  assert.equal(unknown.status().canUpdate, false);
+  assert.equal((await unknown.start({ expectedLatest: 'v1.2.3' })).status, 409);
+  const manager = createUpdateManager({ ...options, argv: ['node', entry, 'start'] });
+  assert.equal(manager.status().mode, 'foreground');
+  assert.equal(manager.status().canUpdate, true);
+  const result = await manager.start({ expectedLatest: 'v1.2.3' });
+  assert.equal(result.status, 202);
+  assert.deepEqual(queued[0].slice(0, 7), [entry, 'package-update', 'v1.2.3', join(home, 'update-result.json'),
+    '', result.attemptId, String(process.pid)]);
+  assert.equal(queued[0][8], '45678');
+});
+
+test('a failed npm lookup at confirmation reports the failure and cannot launch an update', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'arco-package-lookup-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const manager = createUpdateManager({ root: home, env: { ARCO_PACKAGED: '1' },
+    argv: ['node', packagedEntry(home), 'service-run'], packageInstallation: () => true,
     check: async () => ({ latest: 'v1.1.0', updateAvailable: false, checkFailure: 'npm' }),
     launch: () => assert.fail('a stale release cannot launch the updater'),
   });
@@ -94,6 +130,7 @@ test('packaged service updates use a separate platform manager and only the conf
     t.after(() => rmSync(home, { recursive: true, force: true }));
     const calls: Array<[string, string[]]> = [];
     const manager = createUpdateManager({ home: () => home, root: home, platform, mode: () => 'service', env: { ARCO_PACKAGED: '1', USERNAME: 'fixture', USERDOMAIN: 'EXAMPLE' },
+      argv: ['node', packagedEntry(home), 'service-run'], packageInstallation: () => true,
       check: async () => ({ latest: 'v1.2.3', updateAvailable: true }),
       launch: (command, args) => { calls.push([command, args]); return { status: 0 }; } });
     assert.equal(manager.status().packaged, true);

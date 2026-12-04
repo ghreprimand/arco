@@ -4,7 +4,7 @@ import { confirmationSurfaceSize, WorkSurfaceControls } from './workSurface/Work
 import { useEffect, useId, useRef, useState } from 'react';
 import { useAppUpdateStore } from '../stores/appUpdateStore';
 
-type State = { mode: 'service' | 'foreground' | 'docker'; platform?: string; packaged?: boolean; result: { outcome: string; message?: string; attemptId?: string } | null };
+type State = { mode: 'service' | 'foreground' | 'docker'; canUpdate?: boolean; platform?: string; packaged?: boolean; result: { outcome: string; message?: string; attemptId?: string } | null };
 export function UpdateAction({ latest, url, autoConfirm = false }: { latest: string | null; url: string | null; autoConfirm?: boolean }) {
   const surface = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<State | null>(null);
@@ -14,11 +14,11 @@ export function UpdateAction({ latest, url, autoConfirm = false }: { latest: str
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [resultMessage, setResultMessage] = useState('');
-  const [fallback, setFallback] = useState(false);
   const resultSurfaceId = useId();
   const ownsResult = useAppUpdateStore((s) => s.resultSurfaces[0] === resultSurfaceId);
   const updating = useAppUpdateStore((s) => s.updating);
   const hasState = state !== null;
+  const canUpdate = state?.canUpdate ?? state?.mode === 'service';
   useEffect(() => {
     if (!hasState) return;
     // An open control owns the result instead of the global notice. Starting an
@@ -40,8 +40,8 @@ export function UpdateAction({ latest, url, autoConfirm = false }: { latest: str
   }, [pending]);
   const asked = useRef(false);
   useEffect(() => {
-    if (autoConfirm && !asked.current && state?.mode === 'service' && latest) { asked.current = true; setConfirm(latest); }
-  }, [autoConfirm, state, latest]);
+    if (autoConfirm && !asked.current && canUpdate && latest) { asked.current = true; setConfirm(latest); }
+  }, [autoConfirm, canUpdate, latest]);
   useEffect(() => {
     if (confirm !== null && confirm !== latest) setConfirm(null);
   }, [confirm, latest]);
@@ -64,7 +64,10 @@ export function UpdateAction({ latest, url, autoConfirm = false }: { latest: str
         if (next.result?.outcome === 'running') { setResultMessage(''); setPending(true); }
         else if (next.result?.outcome === 'updated' || next.result?.outcome === 'failed' || next.result?.outcome === 'unchanged') {
           if (startedAttempt.current === null || (startedAttempt.current && next.result.attemptId !== startedAttempt.current)) return;
-          if (next.result.outcome === 'updated' && startedAttempt.current) void checkBuild();
+          if (next.result.outcome === 'updated' && startedAttempt.current) {
+            void checkBuild();
+            void useAppUpdateStore.getState().refresh().catch(() => {});
+          }
           startedAttempt.current = undefined;
           useAppUpdateStore.getState().setUpdating(false);
           setPending(false); setMessage(''); setResultMessage(next.result.message || (next.result.outcome === 'updated' ? 'Update complete.' : next.result.outcome === 'unchanged' ? 'Already on the newest release.' : 'Update failed.'));
@@ -83,13 +86,13 @@ export function UpdateAction({ latest, url, autoConfirm = false }: { latest: str
   const start = async () => {
     useAppUpdateStore.getState().showResultAt(resultSurfaceId, true);
     startedAttempt.current = null;
-    setConfirm(null); setPending(true); setFallback(false); setResultMessage(''); setMessage('Starting update. Arco will reconnect after restart.');
+    setConfirm(null); setPending(true); setResultMessage(''); setMessage('Starting update. Arco will reconnect after restart.');
     try {
       const response = await fetch('/api/update-manager', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedLatest: latest }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not start update.');
       startedAttempt.current = typeof result.attemptId === 'string' ? result.attemptId : undefined;
-    } catch (error) { startedAttempt.current = undefined; setPending(false); setFallback(true); setMessage(error instanceof Error ? error.message : 'Could not start update.'); }
+    } catch (error) { startedAttempt.current = undefined; setPending(false); setMessage(error instanceof Error ? error.message : 'Could not start update.'); }
   };
   if (pending || updating) return <div data-help="settings.update-action" style={{ marginTop: 8 }}>
     <div role="status">{message || 'Update in progress. Arco will reconnect after restart.'}</div>
@@ -110,13 +113,14 @@ export function UpdateAction({ latest, url, autoConfirm = false }: { latest: str
     void navigator.clipboard.writeText(value).then(() => setMessage('Command copied.'), () => setMessage('Could not copy the command.'));
   };
   return <div data-help="settings.update-action" style={{ marginTop: 8 }}>
-    {state.mode === 'service' && latest ? <button type="button" disabled={pending} onClick={() => setConfirm(latest)}>UPDATE AND RESTART</button> : <>
+    {canUpdate && latest && <button type="button" disabled={pending} onClick={() => setConfirm(latest)}>UPDATE AND RESTART</button>}
+    {!canUpdate && <>
+      {state.mode === 'docker' && <p>Update this deployment from its container host.</p>}
       {state.mode === 'foreground' && state.platform === 'win32' && <div>Stop Arco before updating, then run {state.packaged ? 'arco start' : 'npm start'}.</div>}
       {state.mode === 'foreground' && state.platform === 'darwin' && <div>Restart the foreground process or the configured launchd job after updating.</div>}
       {command ? <><code>{command}</code>{' '}
       <button type="button" onClick={() => copy(command)}>COPY COMMAND</button>{powershellCommand && <button type="button" onClick={() => copy(powershellCommand)}>COPY POWERSHELL COMMAND</button>}</> : <span>Check for a release to get the Docker update command.</span>}
     </>}
-    {fallback && <div><code>{state.packaged ? 'arco update' : 'npm run arco:update'}</code>{' '}<button type="button" onClick={() => copy(state.packaged ? 'arco update' : 'npm run arco:update')}>COPY COMMAND</button></div>}
     {message && <div role="status">{message}</div>}
     {ownsResult && resultMessage && <div role="status">{resultMessage}</div>}
     {confirm !== null && confirm === latest && createPortal(<div role="dialog" aria-modal="true" aria-label="Confirm update" style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
