@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+## v0.2.6 - 2026-12-04
+
 - Show RETRY and update instructions while the installation mode is unavailable. If the update controls are missing on an npm install, finish active turns, run `arco update` in a separate terminal on the Arco host, and follow the restart instructions. For source and Docker installs, follow [Updating Arco](https://github.com/ghreprimand/arco/blob/main/docs/OPERATIONS.md#updating-arco).
 
 ## v0.2.5 - 2026-12-03
