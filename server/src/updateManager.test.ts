@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createUpdateManager, updateMode } from './updateManager.js';
 
+const linuxSourceService = { platform: 'linux' as const, env: {}, mode: () => 'service' as const };
+
 function packagedEntry(root: string) {
   const entry = join(root, 'scripts', 'packaging', 'arco.mjs');
   mkdirSync(join(root, 'scripts', 'packaging'), { recursive: true });
@@ -23,10 +25,11 @@ test('run mode distinguishes Linux user service and other deployments', () => {
 test('service update accepts no target, checks latest and uses a separate transient unit', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'arco-update-manager-')); t.after(() => rmSync(home, { recursive: true, force: true }));
   const calls: Array<[string, string[]]> = [];
-  const manager = createUpdateManager({ home: () => home, mode: () => 'service', root: home, env: {},
+  const manager = createUpdateManager({ ...linuxSourceService, home: () => home, root: home,
     check: async () => ({ latest: 'v1.2.3', updateAvailable: true }), launch: (cmd, args) => { calls.push([cmd, args]); return { status: 0 }; } });
   assert.equal((await manager.start({ ref: 'main' })).status, 400);
-  assert.equal((await manager.start({ expectedLatest: 'v1.0.0' })).status, 409);
+  assert.deepEqual(await manager.start({ expectedLatest: 'v1.0.0' }),
+    { ok: false, status: 409, error: 'The latest release changed. Review the new release before updating.' });
   const result = await manager.start({ expectedLatest: 'v1.2.3' }); assert.equal(result.status, 202);
   assert.equal(calls.length, 1); assert.equal(calls[0][0], 'systemd-run');
   assert.ok(calls[0][1].includes('--user')); assert.ok(calls[0][1].includes('--service-type=exec'));
@@ -37,16 +40,22 @@ test('service update accepts no target, checks latest and uses a separate transi
   assert.equal(result.attemptId, attempt.attemptId);
   assert.ok(attempt.startedAt > 0); assert.ok(attempt.fromVersion); assert.equal(attempt.target, 'v1.2.3');
   assert.ok(calls[0][1].includes(attempt.attemptId));
-  assert.equal((await manager.start({ expectedLatest: 'v1.2.3' })).status, 409);
+  assert.deepEqual(await manager.start({ expectedLatest: 'v1.2.3' }),
+    { ok: false, status: 409, error: 'An update is already running.' });
 });
 
 test('an unsupported launch or missing release is refused and launch failures are reported', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'arco-update-manager-')); t.after(() => rmSync(home, { recursive: true, force: true }));
-  const manager = createUpdateManager({ home: () => home, mode: () => 'foreground' });
-  assert.equal((await manager.start({})).status, 409);
-  const absent = createUpdateManager({ home: () => home, mode: () => 'service', check: async () => ({ latest: null, updateAvailable: false }) });
-  assert.equal((await absent.start({ expectedLatest: 'v1.1.0' })).status, 409);
-  const broken = createUpdateManager({ home: () => home, mode: () => 'service', check: async () => ({ latest: 'v1.1.0', updateAvailable: true }), launch: () => ({ status: 1 }) });
+  const manager = createUpdateManager({ ...linuxSourceService, home: () => home, mode: () => 'foreground' });
+  assert.deepEqual(await manager.start({}),
+    { ok: false, status: 409, error: 'Arco cannot update this launch from the browser.' });
+  const absent = createUpdateManager({ ...linuxSourceService, home: () => home,
+    check: async () => ({ latest: null, updateAvailable: false }),
+    launch: () => assert.fail('no release is available to update to') });
+  assert.deepEqual(await absent.start({ expectedLatest: 'v1.1.0' }),
+    { ok: false, status: 409, error: 'No newer stable release is available.' });
+  const broken = createUpdateManager({ ...linuxSourceService, home: () => home,
+    check: async () => ({ latest: 'v1.1.0', updateAvailable: true }), launch: () => ({ status: 1 }) });
   assert.equal((await broken.start({ expectedLatest: 'v1.1.0' })).status, 503);
   assert.equal(broken.status().result!.message, 'Could not start a separate updater. Try again.');
 });
@@ -92,9 +101,12 @@ test('concurrent requests cannot launch two updaters', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'arco-update-manager-')); t.after(() => rmSync(home, { recursive: true, force: true }));
   let unblock!: () => void;
   const wait = new Promise<void>((resolve) => { unblock = resolve; }); let launches = 0;
-  const manager = createUpdateManager({ home: () => home, mode: () => 'service', check: async () => { await wait; return { latest: 'v1.2.3', updateAvailable: true }; }, launch: () => { launches++; return { status: 0 }; } });
+  const manager = createUpdateManager({ ...linuxSourceService, home: () => home,
+    check: async () => { await wait; return { latest: 'v1.2.3', updateAvailable: true }; },
+    launch: () => { launches++; return { status: 0 }; } });
   const first = manager.start({ expectedLatest: 'v1.2.3' });
-  assert.equal((await manager.start({ expectedLatest: 'v1.2.3' })).status, 409);
+  assert.deepEqual(await manager.start({ expectedLatest: 'v1.2.3' }),
+    { ok: false, status: 409, error: 'An update is already starting.' });
   unblock(); assert.equal((await first).status, 202); assert.equal(launches, 1);
 });
 
@@ -102,7 +114,7 @@ test('UPDATE AND RESTART from 0.1.5-rc.1 accepts stable v0.1.5 and refuses an ol
   const home = mkdtempSync(join(tmpdir(), 'arco-update-rc-')); t.after(() => rmSync(home, { recursive: true, force: true }));
   const calls: Array<[string, string[]]> = [];
   const manager = createUpdateManager({
-    home: () => home, mode: () => 'service', root: home, env: {}, version: '0.1.5-rc.1',
+    ...linuxSourceService, home: () => home, root: home, version: '0.1.5-rc.1',
     check: async () => ({ latest: 'v0.1.5', updateAvailable: true }),
     launch: (cmd, args) => { calls.push([cmd, args]); return { status: 0 }; },
   });
@@ -113,15 +125,20 @@ test('UPDATE AND RESTART from 0.1.5-rc.1 accepts stable v0.1.5 and refuses an ol
   assert.equal(JSON.parse(readFileSync(join(home, 'update-result.json'), 'utf8')).fromVersion, '0.1.5-rc.1');
   const olderHome = mkdtempSync(join(tmpdir(), 'arco-update-rc-older-')); t.after(() => rmSync(olderHome, { recursive: true, force: true }));
   const older = createUpdateManager({
-    home: () => olderHome, mode: () => 'service', root: olderHome, env: {}, version: '0.1.5-rc.1',
+    ...linuxSourceService, home: () => olderHome, root: olderHome, version: '0.1.5-rc.1',
     check: async () => ({ latest: 'v0.1.4', updateAvailable: false }),
+    launch: () => assert.fail('an older release must not launch the updater'),
   });
-  assert.equal((await older.start({ expectedLatest: 'v0.1.4' })).status, 409);
+  assert.deepEqual(await older.start({ expectedLatest: 'v0.1.4' }),
+    { ok: false, status: 409, error: 'No newer stable release is available.' });
 });
 test('a service name cannot be interpreted as a systemctl option', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'arco-update-manager-')); t.after(() => rmSync(home, { recursive: true, force: true }));
-  const manager = createUpdateManager({ home: () => home, mode: () => 'service', env: { ARCO_SYSTEMD_UNIT: '--bad.service' }, check: async () => ({ latest: 'v1.2.3', updateAvailable: true }) });
-  assert.equal((await manager.start({ expectedLatest: 'v1.2.3' })).status, 409);
+  const manager = createUpdateManager({ ...linuxSourceService, home: () => home, env: { ARCO_SYSTEMD_UNIT: '--bad.service' },
+    check: async () => ({ latest: 'v1.2.3', updateAvailable: true }),
+    launch: () => assert.fail('an invalid service name must not launch the updater') });
+  assert.deepEqual(await manager.start({ expectedLatest: 'v1.2.3' }),
+    { ok: false, status: 409, error: 'The service unit name is invalid.' });
 });
 
 test('packaged service updates use a separate platform manager and only the confirmed release', async (t) => {
