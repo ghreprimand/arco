@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+## v0.2.7 - 2026-12-04
+
 - Directors follow operator and project instructions on long checks and when to end a turn.
 
 - Update and restart global npm installations from the GUI when Arco runs as a per-user service or through `arco start`. The updater checks the new package before stopping Arco and checks the running release after restart.
