@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { constants as osConstants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -29,7 +29,39 @@ function command(executable, args, options = {}) {
   return r.stdout;
 }
 const node = (...args) => command(process.execPath, args);
-const runNpm = (args, options = {}) => command(process.execPath, [npm, ...args], options);
+
+const safeNpmCodes = new Set([
+  'E401', 'E403', 'E404', 'E429', 'E500', 'E502', 'E503', 'E504',
+  'EACCES', 'EAUTH', 'EAI_AGAIN', 'EBADENGINE', 'ECONNREFUSED', 'ECONNRESET',
+  'EEXIST', 'EINTEGRITY', 'EINVAL', 'EIO', 'ELIFECYCLE', 'ENOENT', 'ENOSPC',
+  'ENOTCACHED', 'ENOTEMPTY', 'ENOTFOUND', 'EPERM', 'ERESOLVE', 'ETARGET',
+  'ETIMEDOUT', 'ERR_TLS_CERT_ALTNAME_INVALID', 'SELF_SIGNED_CERT_IN_CHAIN',
+]);
+const safeSpawnCodes = new Set([
+  'E2BIG', 'EACCES', 'EAGAIN', 'EINVAL', 'EMFILE', 'ENFILE', 'ENOBUFS', 'ENOENT',
+  'ENOMEM', 'ENOTDIR', 'EPERM', 'ETIMEDOUT',
+]);
+
+// Child output and spawn errors can contain paths, registry URLs and credentials.
+function npmFailure(subcommand, result) {
+  const diagnostics = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+  const codes = new Set();
+  for (const [, rawCode] of diagnostics.matchAll(/^npm (?:error|ERR!) code ([A-Z0-9_]+)[ \t]*\r?$/gmi)) {
+    const code = rawCode.toUpperCase();
+    if (safeNpmCodes.has(code)) codes.add(code);
+    if (codes.size === 6) break;
+  }
+  const status = Number.isInteger(result.status) ? result.status : 'none';
+  const signal = Object.hasOwn(osConstants.signals, result.signal) ? result.signal : 'none';
+  const spawnError = safeSpawnCodes.has(result.error?.code) ? result.error.code : result.error ? 'unknown' : 'none';
+  return new Error(`npm ${subcommand} failed (status ${status}, signal ${signal}, spawn error ${spawnError}, npm codes ${[...codes].join(', ') || 'none'}).`);
+}
+
+function runNpm(args, options = {}) {
+  const result = spawnSync(process.execPath, [npm, ...args], { encoding: 'utf8', env, ...options });
+  if (result.error || result.status !== 0) throw npmFailure(args[0], result);
+  return result.stdout;
+}
 let child, restartedPid;
 try {
   if (!/^12\./.test(runNpm(['--version']).trim())) throw new Error('The package smoke requires npm 12.');
@@ -57,9 +89,7 @@ try {
     encoding: 'utf8', env: { ...env, CC: 'arco-no-compiler', CXX: 'arco-no-compiler' }, timeout: 300_000,
   });
   if (plainInstall.error || plainInstall.status !== 0) {
-    const codes = [...new Set(`${plainInstall.stdout || ''}\n${plainInstall.stderr || ''}`.match(/\b(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EACCES|EPERM|ENOSPC)\b/g) || [])];
-    const spawnError = /^(?:ETIMEDOUT|ENOENT|EACCES|EPERM)$/.test(plainInstall.error?.code || '') ? plainInstall.error.code : 'none';
-    throw new Error(`Plain package installation failed without native build tools (status ${Number.isInteger(plainInstall.status) ? plainInstall.status : 'none'}, process ${spawnError}, npm codes ${codes.join(', ') || 'none'}).`);
+    throw npmFailure('install without native build tools', plainInstall);
   }
   if (/node-gyp|gyp info|gyp ERR!/i.test(`${plainInstall.stdout || ''}\n${plainInstall.stderr || ''}`)) throw new Error('Plain package installation attempted a native compile.');
   const plainRoot = join(plainPrefix, ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules', ...name.split('/'));
