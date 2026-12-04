@@ -97,14 +97,13 @@ test('Astra director gets developer-level Arco identity and operating contract',
   assert.ok(text?.includes('Arco cluster director contract'));
   assert.ok(text?.includes('call cluster_plan_read'));
   assert.ok(text?.includes('Do not write or edit product code or tests yourself'));
-  assert.ok(text?.includes('Stay available to the operator'));
-  assert.ok(text?.includes('Do not wait inside a turn'));
-  assert.equal(text?.match(/60 seconds/g)?.length, 1);
+  assert.match(text!, /stay available to the operator/);
+  assert.match(text!, /Follow operator and project instructions on long checks and when to end the turn/);
+  assert.doesNotMatch(text!, /60 seconds|Do not wait inside a turn|Poll that session until it exits/);
   assert.ok(text?.includes('Landing is yours'));
   assert.ok(text?.includes('The plan holds standing rules and tasks only'));
   assert.ok(!text?.includes('Do not end with a status-only response'));
   assert.ok(text?.includes('tools.mcp__arco_cluster__peer_send'));
-  assert.ok(text?.includes('never sleep or poll for more than 60 seconds'));
 });
 
 test('non-cluster Codex thread gets turn discipline without cluster identity', () => {

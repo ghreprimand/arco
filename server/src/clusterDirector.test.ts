@@ -3,17 +3,15 @@ import { buildTurnWaitInstructions } from '@arco/shared';
 import { test } from 'node:test';
 import { buildClusterDirectorDoctrine, isClusterDirectorRole } from './clusterDirector.js';
 
-test('director doctrine requires stay-available handoff and no long waits', () => {
+test('combined director instructions defer long checks and turn endings to the workflow', () => {
   assert.equal(isClusterDirectorRole('Director role.'), true);
   assert.equal(isClusterDirectorRole('Implementer role.'), false);
   const text = buildClusterDirectorDoctrine('Director role. Delegate via peer_send.');
   assert.ok(text);
-  assert.match(text!, /Stay available to the operator/);
-  assert.match(text!, /the project's checks to the tester/);
-  assert.match(text!, /CI watching to the change's author/);
   const combined = [buildTurnWaitInstructions('Director'), text].join('\n\n');
-  assert.equal(combined.match(/60 seconds/g)?.length, 1);
-  assert.match(combined, /report what is running, and end the turn/);
+  assert.match(combined, /stay available to the operator\. Follow operator and project instructions on long checks and when to end the turn/);
+  assert.match(combined, /Wait for the result, hand off the check, or continue other approved work/);
+  assert.doesNotMatch(combined, /60 seconds|do not wait inside a turn|do not run .*CI waits|delegate it via peer_send and end your turn/i);
   assert.match(text!, /Do not write or edit product code or tests yourself/);
   assert.match(text!, /a second implementation of existing logic, a wrapper that only passes calls through/);
   assert.match(text!, /An assignment never asks for something the project's own rules forbid.*state the delivery those rules require\. When the work truly needs an exception, ask the operator first/);

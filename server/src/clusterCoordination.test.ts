@@ -208,7 +208,6 @@ test('role-aware coordination and all mail entry points preserve required review
     const guardLine = 'Efficiency guides coordination and testing. Message guards, safety checks, operator-requested review and landing review stay unchanged.';
     const sendCheck = 'Before sending, check that the message gives the recipient something to act on or something it is waiting for. A closing note to a member whose work is finished (landed, thanks, nothing further) does neither; record it on the board instead.';
     const nextStep = "When a report states the sender's next step, no reply approves it; reply only to change that step, answer a question, or assign other work. Reports that continue on their own end with their next step.";
-    const noWait = 'Do not wait inside a turn for long-running checks: never sleep or poll for more than 60 seconds at a time. Start long runs in the background or hand them off, report what is running, and end the turn.';
     for (const prompt of [director, builder]) {
       assert.equal(prompt.split(sendCheck).length - 1, 1);
       assert.equal(prompt.split(nextStep).length - 1, 1);
@@ -226,8 +225,8 @@ test('role-aware coordination and all mail entry points preserve required review
       const expected = buildTurnWaitInstructions(role);
       const assertOneWait = (prompt: string) => {
         assert.equal(prompt.split(expected).length - 1, 1);
-        assert.equal(prompt.split(role === 'Director' ? workerWait : noWait).length - 1, 0);
-        assert.equal(prompt.match(/(?:60|120) seconds/g)?.length, 1);
+        assert.doesNotMatch(prompt, /(?<!\d)60 seconds|Do not wait inside a turn/);
+        assert.equal(prompt.match(/120 seconds/g)?.length ?? 0, role === 'Director' ? 0 : 1);
       };
       // Check the assembled sources, not just the coordination fragment.
       for (const base of [OLLAMA_PRIMARY_SYSTEM_PROMPT, LLAMACPP_PRIMARY_SYSTEM_PROMPT]) {

@@ -1226,7 +1226,8 @@ export const clusters: Section[] = [
   requested review and landing review stay unchanged.
   </p>
   <p>
-  The Director keeps waits under 60 seconds and delegates long checks.
+  The Director stays available and follows operator and project instructions
+  on how to handle long checks and when to end the turn.
   Other members and standalone agents wait for results their reports need,
   in steps of at most 120 seconds, repeated as needed. Between waits,
   members check peer mail and act on it. They report when the result arrives.

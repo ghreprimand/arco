@@ -1,7 +1,7 @@
 import { setMaxListeners } from 'node:events';
 import { assertNativeTaskAllowed, nativeTaskBatchApprovalReasons } from './taskAdmission.js';
 import { readSettings } from '../../settings.js';
-import { buildTurnWaitInstructions, resolveNativeSubagents, CLAUDE_MODELS, isIsolatedAccessMode, type NativeSubagentPolicy } from '@arco/shared';
+import { buildTurnWaitInstructions, isClusterDirector, resolveNativeSubagents, CLAUDE_MODELS, isIsolatedAccessMode, type NativeSubagentPolicy } from '@arco/shared';
 import { RESEARCHER_DOCTRINE, researchDirectorDoctrine } from '../../research/researchDoctrine.js';
 import { availableHandoffSources, executeHandoffHistory, HANDOFF_HISTORY_TOOL, HANDOFF_HISTORY_CONTEXT } from '../../handoffHistoryTool.js';
 import { mediaRetirementNotice } from './mediaRetirementNotice.js';
@@ -2121,10 +2121,11 @@ export class ClaudeNativeWorker extends EventEmitter {
     blocks.push({
       type: 'text',
       text:
-        'Turn discipline: the operator is not watching in real time and cannot answer mid-turn. ' +
-        'Continue working until the request is complete or you are genuinely blocked on operator input. ' +
-        "Never end your turn with a status update, a plan, or a promise of future work ('Continuing now', 'I'll do X next') — " +
-        'if your final paragraph describes work you have not done, do that work now instead of ending the turn. ' +
+        (isClusterDirector(this.config.clusterRole) ? '' :
+          'Turn discipline: the operator is not watching in real time and cannot answer mid-turn. ' +
+          'Continue working until the request is complete or you are genuinely blocked on operator input. ' +
+          "Never end your turn with a status update, a plan, or a promise of future work ('Continuing now', 'I'll do X next') — " +
+          'if your final paragraph describes work you have not done, do that work now instead of ending the turn. ') +
         buildTurnWaitInstructions(this.config.clusterRole) + ' ' +
         'If a delegated Task child fails or returns an error or nonsense (e.g. a login error), say so explicitly in your reply and adapt openly — never silently work around a failed delegation. ' +
         // Fable 5.1 / 5.2 can rewrite whole files where a targeted edit would do
