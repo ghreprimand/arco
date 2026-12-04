@@ -1503,6 +1503,10 @@ export async function handleUserMessage(
   const chatMode = isChatWorkflow(wf.config);
   const incognito = chatMode && wf.config.incognito === true;
   const trackOllama = wf.primary.provider === 'ollama' && !chatMode;
+  const ollamaEchoFields = trackOllama ? {
+    ollamaReplayInput: true,
+    ollamaOperatorInput: opts?.operatorInitiated === true && !opts.automaticKind && !opts.backgroundEvent,
+  } : {};
   if (!clientMessageId) clientMessageId = randomUUID();
   // Chat tabs expose no project tools; web_search/web_fetch is the one
   // exception the operator can arm (default on for a saved Chat). Computed per
@@ -1719,7 +1723,7 @@ export async function handleUserMessage(
       timestamp: Date.now(),
       kind: interrupt ? 'interrupt' : bucket,
       deliveryTracked: true,
-      ...(trackOllama ? { ollamaReplayInput: true } : {}),
+      ...ollamaEchoFields,
     });
     if (trackOllama) queuedItem.ollamaInputSeq = currentWorkflowSeq(cwd, workflowId);
     broadcastQueueUpdate(workflowId);
@@ -2107,7 +2111,7 @@ export async function handleUserMessage(
           clientMessageId: promptClientMessageId,
           deliveryTracked: true,
           timestamp: Date.now(),
-          ...(trackOllama ? { ollamaReplayInput: true } : {}),
+          ...ollamaEchoFields,
         });
         if (!fromQueue) activeInputClientIds = promptClientMessageId ? [promptClientMessageId] : [];
         if (!fromQueue && trackOllama) activeOllamaInputSeqs = [currentWorkflowSeq(cwd, workflowId)];
@@ -2231,7 +2235,7 @@ export async function handleUserMessage(
           const savedOllamaPolicy = cascade?.ollama?.compaction?.enabled !== undefined || cascade?.ollama?.compaction?.threshold !== undefined;
           const policy = trackOllama ? resolveProviderAutoCompaction(wf.config.autoCompaction, clusterForReplay ? clusterStore.getAutoCompaction(clusterForReplay) : undefined, 'ollama', '', false, savedOllamaPolicy) : undefined;
           let replayEvents = events;
-          if (policy) {
+          if (trackOllama) {
             const policyKey = JSON.stringify(policy);
             ollamaReplay = { events, activeInputSeqs: [...activeOllamaInputSeqs], policy, stillOwner: () => {
               const cluster = clusterStore.getClusterIdForWorkflow(workflowId);

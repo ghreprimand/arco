@@ -1668,8 +1668,7 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     const config = resolveCompactionConfig(overlay);
     // A forced compaction still runs even when auto-compaction is disabled — the
     // operator asked for it explicitly. Auto-only runs gate on `enabled`.
-    if (!forced && this.config.ollamaReplay && !this.config.ollamaReplay.policy.enabled) return;
-    if (!config.enabled && !forced && !this.config.ollamaReplay?.policy.enabled) return;
+    if (!forced && !(this.config.ollamaReplay?.policy?.enabled ?? config.enabled)) return;
 
     // M5 scoping — a one-shot structured primitive (Review verdict, etc.) sets
     // ollamaFormat; a no-cwd one-shot has no tools. Both are single short calls
@@ -1709,7 +1708,7 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
         cwd: this.config.cwd, workflowId: this.config.workflowId, config, window,
         parse: (text) => parseRenderedTranscript(text) as CompactMessage[],
         estimate: (stack) => estimatePromptTokens({ messages: ollamaVisionMessages(stack as OllamaChatMessage[], vision), tools }),
-        summarize: (older) => this.produceCompactionSummary(older, config),
+        summarize: (older, continuity) => this.produceCompactionSummary(older, config, continuity),
         emit: (notice) => this.emit('system_notice', notice), signal: this.abortController?.signal, forced });
       return;
     }
@@ -1785,6 +1784,7 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
   private async produceCompactionSummary(
     older: CompactMessage[],
     config: CompactionConfig,
+    continuity?: string,
   ): Promise<{ text: string; source: 'utility-model' | 'deterministic' }> {
     // Flatten the older half into a transcript-shaped prompt for the utility
     // model. tool/assistant tool-call turns are rendered to text so the small
@@ -1798,7 +1798,8 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
           .join(', ');
         content = content ? `${content}\n[tool calls: ${calls}]` : `[tool calls: ${calls}]`;
       }
-      const role: UtilityMessage['role'] = m.role === 'tool' ? 'user' : (m.role === 'system' ? 'system' : m.role);
+      const role: UtilityMessage['role'] = m.role === 'tool' ? 'assistant' : m.role;
+      if (m.role === 'tool') content = 'Historical tool output:\n' + content;
       return { role, content: content || `[${m.role} turn]` };
     });
 
@@ -1822,6 +1823,7 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
       try {
         const text = await runUtilitySummaryJob({
           messages: utilMessages,
+          continuity,
           maxTokens: config.summaryMaxTokens,
           framing,
           onNotice: (line) => this.emit('system_notice', line),

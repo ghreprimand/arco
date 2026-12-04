@@ -4,11 +4,15 @@ import type { ServerMessage } from '@arco/shared';
 
 // Echo sequence identifies accepted input; execution identity identifies an actual
 // spawn. Neither a queue drain nor chronological echo order proves execution.
+type InputEcho = Extract<ServerMessage, { type: 'user_message_echo' }> & { seq: number };
+
 export type OllamaHistoryEvent = ServerMessage & {
   seq?: number;
   ollamaExecutionId?: string;
   ollamaReplayInput?: boolean;
   ollamaInputSeqs?: number[];
+  // Projection only. Batched delivery must retain the provenance of each echo.
+  ollamaInputEchoes?: InputEcho[];
 };
 interface Execution {
   id: string;
@@ -56,7 +60,10 @@ export function projectOllamaHistory(
     if (!Number.isSafeInteger(e.seq) || e.seq! <= previous || ('workflowId' in e && e.workflowId !== workflowId)) return fallback('invalid source event identity');
     previous = e.seq!;
   }
-  const echoes = new Map(events.filter(e => e.type === 'user_message_echo').map(e => [e.seq!, e]));
+  const echoes = new Map<number, InputEcho>();
+  for (const event of events) {
+    if (event.type === 'user_message_echo') echoes.set(event.seq!, { ...event, seq: event.seq! });
+  }
   if (!activeInputSeqs.length || active.size !== activeInputSeqs.length || activeInputSeqs.some(seq => !echoes.has(seq))) return fallback('current input is not identifiable');
   const executions = new Map<string, Execution>();
   const consumed = new Map<number, Execution>();
@@ -67,6 +74,7 @@ export function projectOllamaHistory(
   }
   let activeExecution: Execution | undefined;
   const inputOwners = new Map<number, Execution>();
+  const inputSequences = new Map<number, number[]>();
   const fileOwners = new Map<number, Execution>();
   for (const e of events) {
     if (e.type === 'queued_message_cancelled') {
@@ -80,6 +88,7 @@ export function projectOllamaHistory(
         || inputs.some(seq => !echoes.has(seq) || seq >= e.seq! || consumed.has(seq) || cancelled.has(seq))) return fallback('execution input mapping is missing or conflicting');
       const turn: Execution = { id, start: e.seq!, inputs: [...inputs], delivered: [], confirmations: [] };
       activeExecution = turn; inputOwners.set(e.seq!, turn);
+      inputSequences.set(e.seq!, inputs);
       executions.set(id, turn);
       for (const seq of inputs) consumed.set(seq, turn);
     } else if (outputTypes.has(e.type) || e.type === 'primary_complete' || e.type === 'primary_turn_ended') {
@@ -96,6 +105,7 @@ export function projectOllamaHistory(
       if (!inputs.length) continue;
       if (!activeExecution || activeExecution.complete || activeExecution.ended || inputs.some(seq => !echoes.has(seq) || seq >= e.seq! || cancelled.has(seq))) return fallback('steering has no matching active execution');
       activeExecution.delivered.push(...inputs); inputOwners.set(e.seq!, activeExecution);
+      inputSequences.set(e.seq!, inputs);
       if (delivery.confirmedSeq !== undefined) activeExecution.confirmations.push(delivery.confirmedSeq);
       for (const seq of inputs) consumed.set(seq, activeExecution);
     }
@@ -111,7 +121,10 @@ export function projectOllamaHistory(
       if (typeof event.seq === 'number' && event.seq > through) continue;
       if (event.type === 'user_message_echo') {
         const owner = inputOwners.get(event.seq!);
-        if (owner && allowed.has(owner)) out.push({ ...event, deliveryTracked: false, ollamaReplayInput: false });
+        if (owner && allowed.has(owner)) {
+          const ollamaInputEchoes = inputSequences.get(event.seq!)!.map(seq => echoes.get(seq)!);
+          out.push({ ...event, deliveryTracked: false, ollamaReplayInput: false, ollamaInputEchoes });
+        }
       } else if (event.type === 'file_context') {
         const owner = fileOwners.get(event.seq!);
         if (owner && allowed.has(owner)) out.push(event);

@@ -17,6 +17,94 @@ const closeRecall = trackRecallFixture();
 const { projectOllamaHistory }=await import('../providers/ollamaExecutionHistory.js');
 const { acquireCheckoutWriter }=await import('../checkoutOwnership.js');
 
+test('saved global Ollama settings use durable Agent compaction without a worker or cluster override', async () => {
+  const { patchSettings, readSettings, writeSettings } = await import('../settings.js');
+  const { OllamaWorkerProcess } = await import('../providers/ollama.js');
+  const { estimatePromptTokens } = await import('../providers/ollamaTokens.js');
+  const { readOllamaBoundary } = await import('../providers/ollamaBoundaryStore.js');
+  const { armOllamaForceCompact } = await import('../providers/ollamaForceCompact.js');
+  const originalSettings = await readSettings();
+  const cwd = join(temp, 'global-settings');
+  const id = 'ollama-global-policy';
+  mkdirSync(cwd, { recursive: true });
+  const ws = { readyState: 1, send: () => {} } as unknown as WebSocket;
+  const session = { id: 'fixture', workflowIds: new Set([id]), clusterIds: new Set(), clusterObserved: new Map() } as Session;
+  const notices: string[] = [];
+  let completed = 0;
+  const manager = {
+    async spawn(spec: { task: string; systemPrompt?: string; appendSystemPrompt?: string }, emit: (event: unknown) => void, options: WorkerConfig) {
+      if (completed >= 3) {
+        assert.ok(options.ollamaReplay);
+        assert.equal(options.ollamaReplay.policy, undefined, 'the worker must use saved settings');
+        const worker = new OllamaWorkerProcess(id, { ...options, systemPrompt: spec.systemPrompt, appendSystemPrompt: spec.appendSystemPrompt });
+        const compact = worker as unknown as {
+          buildMessages: (prompt: string) => Promise<Array<{ role: 'user' | 'system' | 'assistant' | 'tool'; content: string }>>;
+          maybeCompact: (...args: unknown[]) => Promise<void>;
+        };
+        worker.on('system_notice', (notice: string) => notices.push(notice));
+        const stack = await compact.buildMessages(spec.task);
+        const backend = { baseUrl: 'fixture' };
+        const numCtx = Math.ceil(estimatePromptTokens({ messages: stack }) / 0.65);
+        const cache = {
+          modelCache: new Map(), showCache: new Map([['fixture', { numCtx }]]),
+          resolvedModelByBase: new Map([['fixture', 'fixture']]), lastChosen: null,
+        };
+        const before = readOllamaBoundary(cwd, id);
+        await compact.maybeCompact(stack, undefined, [backend], {}, cache);
+        if (completed === 3) {
+          assert.ok(readOllamaBoundary(cwd, id), `65% fill must compact under the saved 61% threshold. Notices: ${notices.join(', ')}`);
+        } else {
+          assert.deepEqual(readOllamaBoundary(cwd, id), before, 'saved Off must suppress automatic compaction');
+          armOllamaForceCompact(id);
+          await compact.maybeCompact(stack, undefined, [backend], {}, cache);
+          assert.ok(readOllamaBoundary(cwd, id)!.throughSeq > before!.throughSeq, 'COMPACT still works while saved Off');
+          const seed = stack.find(message => message.content.startsWith('[Arco auto-compaction]'));
+          assert.match(seed?.content ?? '', /Correction: use blue\./);
+        }
+      }
+      const text = 'fixture evidence '.repeat(180);
+      emit({ type: 'worker_text', text });
+      emit({ type: 'worker_complete', costUsd: 0, durationMs: 1 });
+      completed++;
+      return { text, costUsd: 0, durationMs: 1 };
+    },
+    getWorkerPid: () => undefined,
+  };
+  const wf = {
+    config: { name: 'fixture', workingDirectory: cwd, primaryProvider: 'ollama', primaryModel: 'fixture', primaryEffort: 'medium' },
+    primary: { provider: 'ollama', model: 'fixture', effort: 'medium', skipPermissions: false },
+    manager, busy: false, observers: new Set([ws]), queue: { steering: [], followUp: [] },
+    autoHandoff: { enabled: false, afterCompactions: 5, compactions: 0, fired: false },
+    bgTracker: { noteBgHint: () => {}, attachParent: () => {}, detachParent: () => {} },
+  } as unknown as WorkflowState;
+  workflows.set(id, wf);
+  workflowCwds.set(id, cwd);
+  await initWorkflowStore(cwd, id);
+  engine.initTurnEngine({
+    previewAutoDetect: { noteAgentText: () => {}, notePotentialDevServerStart: () => {} } as never,
+    handleCreateWorkflow: async () => {},
+    handleHandoffRequest: async () => { throw Error('auto-handoff is off'); },
+  });
+  const send = (content: string) => engine.handleUserMessage(ws, session, id, content, `input-${completed}`,
+    undefined, false, undefined, undefined, undefined, { operatorInitiated: true });
+  try {
+    await patchSettings({ ollama: { compaction: { enabled: true, threshold: 0.61, warn: 0.55, keepLast: 2 } } });
+    await send('Initial task: use red.');
+    await send('Correction: use blue.');
+    await send('Keep the correction.');
+    await send('Continue.');
+    await patchSettings({ ollama: { compaction: { enabled: false, threshold: 0.61, warn: 0.55, keepLast: 2 } } });
+    await send('Continue once more.');
+    assert.equal(completed, 5);
+    assert.equal(notices.filter(notice => notice.includes('threshold 61%')).length, 2);
+  } finally {
+    await writeSettings(originalSettings);
+    workflows.delete(id);
+    workflowCwds.delete(id);
+    await settleProjectWrites();
+  }
+});
+
 test('real turn loop persists exact queued input identities and scopes each provider execution',async()=>{
  const cwd=join(temp,'project'),id='ollama-execution';mkdirSync(cwd,{recursive:true});
  const messages:ServerMessage[]=[];let checkpointsComplete!:()=>void;
@@ -34,9 +122,9 @@ test('real turn loop persists exact queued input identities and scopes each prov
  engine.initTurnEngine({previewAutoDetect:{noteAgentText:()=>{},notePotentialDevServerStart:()=>{}} as never,handleCreateWorkflow:async()=>{},handleHandoffRequest:async()=>{throw Error('handoff must wait for enabled Ollama policy');}});
  const waitFor=async(n:number)=>{for(let i=0;i<200&&pending.length<n;i++)await new Promise(r=>setTimeout(r,5));assert.equal(pending.length,n);};
  try {
-  const run=engine.handleUserMessage(ws,session,id,'first','a',undefined,false,undefined,undefined);await waitFor(1);
+  const run=engine.handleUserMessage(ws,session,id,'first','a',undefined,false,undefined,undefined,undefined,{operatorInitiated:true});await waitFor(1);
   await engine.handleUserMessage(ws,session,id,'follow','f',undefined,true,'follow-up',undefined);
-  await engine.handleUserMessage(ws,session,id,'steer','s',undefined,true,'steer',undefined);
+  await engine.handleUserMessage(ws,session,id,'steer','s',undefined,true,'steer',undefined,undefined,{operatorInitiated:true});
   writeFileSync(join(cwd,'first.txt'),'first\n');
   pending[0].reply();await waitFor(2);
   assert.ok(pending[1].task.endsWith('steer\n\nfollow'));
@@ -60,6 +148,8 @@ test('real turn loop persists exact queued input identities and scopes each prov
   const next={type:'user_message_echo',workflowId:id,seq:Math.max(...events.map(e=>(e as ServerMessage&{seq:number}).seq))+1,content:'next',ollamaReplayInput:true} as unknown as ServerMessage;
   const p=projectOllamaHistory([...events,next],id,[(next as ServerMessage&{seq:number}).seq]);
   assert.equal(p.valid,true,p.reason);assert.deepEqual(p.events.flatMap(e=>e.type==='user_message_echo'?[e.content]:[]),['first','steer\n\nfollow']);
+  assert.deepEqual(p.events.flatMap(e => e.ollamaInputEchoes?.map(input => [input.content, input.ollamaOperatorInput]) ?? []),
+    [['first', true], ['steer', true], ['follow', false]]);
   for(const start of starts)assert.equal(events.filter(e=>e.type==='primary_complete'&&e.ollamaExecutionId===start.ollamaExecutionId).length,1);
   process.env.ARCO_CHECKPOINT_TOTAL_CAP_BYTES='1';
   const noCapture=engine.handleUserMessage(ws,session,id,'no capture','n',undefined,false,undefined,undefined);

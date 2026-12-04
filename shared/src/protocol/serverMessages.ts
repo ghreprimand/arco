@@ -169,6 +169,8 @@ export interface UserMessageEchoMessage {
   deliveryTracked?: boolean;
   // Server-owned input identity is this echo's stamped workflow sequence.
   ollamaReplayInput?: boolean;
+  // Whether this Ollama input came from the operator. Omitted on older logs.
+  ollamaOperatorInput?: boolean;
   type: 'user_message_echo';
   workflowId: string;
   content: string;

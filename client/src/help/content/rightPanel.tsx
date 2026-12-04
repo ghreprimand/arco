@@ -576,7 +576,7 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
   },
   'rightpanel.config.ollama-compaction': {
     title: 'Auto-compaction (Ollama)',
-    body: (
+    body: (<>
       <p>Rapid field changes save in order and preserve earlier edits.
         Ollama tabs have no resident session to compact, so at the{' '}
         <C>THRESHOLD</C> fill % Arco summarizes older messages{' '}
@@ -584,15 +584,17 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
         next turn fits the window (<C>WARN</C> only flags fill near the
         threshold). The summary uses the Ollama utility model from Settings,
         or a deterministic digest when none is set. This is a{' '}
-        <strong>global</strong> setting (applies to every Ollama tab); the
-        composer <C>⊟ COMPACT</C> button forces a round on the next turn
-        regardless. The summary uses the OLLAMA COMPACTION UTILITY MODEL from
+        <strong>global</strong> setting for Ollama Agent tabs using saved defaults
+        and Ollama Chat tabs. The composer <C>⊟ COMPACT</C> button forces a
+        round on the next turn. The summary uses the OLLAMA COMPACTION UTILITY MODEL from
         Settings &gt; Providers and models &gt; Sign-in, accounts and local
         endpoints when one is set; otherwise Arco writes a deterministic
         digest. The summary framing prompt is editable in Settings &gt; Agents
         and clusters &gt; Handoff prompts.
       </p>
-    ),
+      <p>Ollama Agent tabs carry your earlier messages, corrections and recap across repeated cuts.
+        If the retained context cannot fit, Arco reduces or defers the cut. Ollama Chat compacts within the request without saving a compaction boundary.</p>
+    </>),
     manualSection: 'config-tab',
   },
   'rightpanel.config.ollama-params': {

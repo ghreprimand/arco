@@ -892,6 +892,10 @@ export const configuration: Section[] = [
   <p>
   For cluster members, No worker override means no policy is set on the tab. If the cluster also has no policy, Claude CLI and Codex compact themselves; Claude Native and Ollama use Arco compaction near the context limit. Set a shared policy in the cluster panel under AUTO-COMPACTION.
   </p>
+  <p>Ollama Agent tabs keep your delivered messages in order alongside the earlier recap, including when they use saved global settings.
+  Later corrections take precedence. If the instructions and recap cannot fit,
+  Arco reduces or defers the cut and keeps the original history. The agent can
+  check current evidence after a recap. Ollama Chat uses request-only compaction.</p>
   <p>
   <strong>AUTO-COMPACTION</strong> - Provider uses Arco compaction near 90% for
   Claude Native and Ollama, leaving room for a summary. Claude CLI and Codex

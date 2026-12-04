@@ -527,7 +527,8 @@ export interface WorkerConfig {
   ollamaReplay?: {
     events: import('./serverMessages.js').ServerMessage[];
     activeInputSeqs: number[];
-    policy: AutoCompactionPolicy;
+    // Absent when the worker uses the saved global Ollama settings.
+    policy?: AutoCompactionPolicy;
     stillOwner: () => boolean;
   };
   model: ModelName;

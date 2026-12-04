@@ -2523,7 +2523,7 @@ function OllamaCompactionSection() {
         <span style={{ color: 'var(--color-fg-muted)' }}>Enable auto-compaction</span>
       </label>
       <div style={{ fontSize: '10px', color: 'var(--color-fg-muted)', fontFamily: 'var(--font-body)', lineHeight: 1.5, marginBottom: '8px' }}>
-        At the threshold, Arco summarizes older messages in place on the local model so the turn fits the window. Global (applies to every Ollama tab). The COMPACT button forces it on the next turn regardless.
+        These global settings apply when an Ollama Agent uses its saved defaults, and to Ollama Chat. COMPACT forces a cut on the next turn. Agent tabs retain the recap across turns.
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-body)' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--color-fg-muted)' }}>

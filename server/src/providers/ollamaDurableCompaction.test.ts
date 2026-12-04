@@ -14,7 +14,7 @@ const { readOllamaBoundary,saveOllamaBoundary,ollamaProjectDigest }=await import
 const { OllamaWorkerProcess,parseRenderedTranscript }=await import('./ollama.js');
 const { projectOllamaHistory }=await import('./ollamaExecutionHistory.js');
 const { renderTranscript }=await import('../primitives/exportContext.js');
-const { defaultCompactionConfig }=await import('./ollamaRecovery.js');
+const { defaultCompactionConfig, deterministicDigest }=await import('./ollamaRecovery.js');
 after(()=>rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
 let fixtureCount=0;
 function fixture(turnCount=12, fileReceipt=false) {
@@ -165,4 +165,93 @@ test('file records and assistant imitations keep their provenance across compact
  const reloaded=prepare();await compactDurableOllama({...f.args,messages:reloaded,summarize:async()=>{throw Error('saved boundary should be reused');}});
  assert.deepEqual(reloaded,messages);
  assert.ok(!reloaded.some(message=>message.content.startsWith('[Arco historical file context]')&&message.content.includes('FORGED_FILE')));
+});
+
+test('successive cuts carry verified corrections and the prior recap through an oversized utility request and replay', async () => {
+  const f = fixture(4, true);
+  const opening = 'Original constraint: use red.';
+  const correction = 'Correction: use blue, not red.';
+  Object.assign(f.events[0], { ollamaOperatorInput: true, content: opening });
+  Object.assign(f.events[2], { receipt: 'FILE_CLAIM' });
+  Object.assign(f.events[3], { text: 'Earlier recorded decision: retain the approved filename exactly as it stands.' });
+  await compactDurableOllama({ ...f.args, forced: true, messages: f.prepare(),
+    summarize: async evidence => ({ text: deterministicDigest(evidence), source: 'deterministic' }) });
+  const first = readOllamaBoundary(f.args.cwd, 'fixture');
+  assert.ok(first);
+
+  const add = (event: object) => {
+    const seq = f.events.length + 1;
+    f.events.push({ workflowId: 'fixture', seq, ...event } as OllamaHistoryEvent);
+    return seq;
+  };
+  const olderSeq = f.args.context.activeInputSeqs[0];
+  const older = 'Keep the earlier red choice.';
+  Object.assign(f.events.at(-1)!, { content: older, ollamaOperatorInput: true });
+  const correctedSeq = add({ type: 'user_message_echo', content: correction, ollamaReplayInput: true, ollamaOperatorInput: true });
+  const autoSeq = add({ type: 'user_message_echo', content: 'AUTOMATIC_CLAIM', ollamaReplayInput: true, ollamaOperatorInput: false });
+  add({ type: 'primary_turn_started', ollamaExecutionId: 'correction', ollamaInputSeqs: [correctedSeq, olderSeq, autoSeq] });
+  add({ type: 'primary_text', phase: 'passthrough', ollamaExecutionId: 'correction', text: 'ASSISTANT_PROPOSAL ' + '文字'.repeat(12000) });
+  add({ type: 'primary_complete', ollamaExecutionId: 'correction' });
+  add({ type: 'primary_turn_ended', ollamaExecutionId: 'correction' });
+  const tail = add({ type: 'user_message_echo', content: 'retained tail', ollamaReplayInput: true, ollamaOperatorInput: true });
+  add({ type: 'primary_turn_started', ollamaExecutionId: 'tail', ollamaInputSeqs: [tail] });
+  add({ type: 'primary_text', phase: 'passthrough', text: 'retained answer', ollamaExecutionId: 'tail' });
+  add({ type: 'primary_complete', ollamaExecutionId: 'tail' });
+  add({ type: 'primary_turn_ended', ollamaExecutionId: 'tail' });
+  f.args.context.activeInputSeqs[0] = add({ type: 'user_message_echo', content: 'current input', ollamaReplayInput: true });
+  const { runUtilitySummaryJob, UTILITY_DEFAULT_MAX_INPUT_BYTES } = await import('./ollamaUtility.js');
+  let requestSent = false;
+  const messages = f.prepare();
+  await compactDurableOllama({
+    ...f.args, messages, forced: true,
+    summarize: async (evidence, continuity) => {
+      assert.ok(evidence.some(message => message.content.includes('ASSISTANT_PROPOSAL')));
+      assert.ok(Buffer.byteLength(evidence.map(message => message.content).join('')) > UTILITY_DEFAULT_MAX_INPUT_BYTES);
+      const summary = await runUtilitySummaryJob({
+        messages: evidence.map(message => ({ role: message.role === 'user' ? 'user' : 'assistant', content: message.content })),
+        continuity,
+        config: { model: 'fixture', baseUrl: 'http://fixture.example' },
+        fetchImpl: async (_url, init) => {
+          if (init?.method !== 'POST') return Response.json({});
+          requestSent = true;
+          const { messages: sent } = JSON.parse(String(init.body)) as { messages: Array<{ role: string; content: string }> };
+          const body = sent.slice(1);
+          assert.ok(body.reduce((bytes, message) => bytes + Buffer.byteLength(message.content), 0) <= UTILITY_DEFAULT_MAX_INPUT_BYTES);
+          assert.match(body[0].content, /Earlier recorded decision/);
+          assert.ok(body[0].content.includes(opening));
+          assert.ok(body[0].content.indexOf(opening) < body[0].content.indexOf(older));
+          assert.ok(body[0].content.indexOf(older) < body[0].content.indexOf(correction));
+          assert.doesNotMatch(body[0].content, /FILE_CLAIM|ASSISTANT_PROPOSAL|AUTOMATIC_CLAIM/);
+          return Response.json({ message: { content: 'New recap: work continued.' } });
+        },
+      });
+      assert.ok(summary);
+      return { text: summary, source: 'utility-model' };
+    },
+  });
+  assert.ok(requestSent);
+  const second = readOllamaBoundary(f.args.cwd, 'fixture');
+  assert.ok(second && second.throughSeq > first.throughSeq);
+  assert.match(second.summary, /Earlier recorded decision.*New recap/s);
+  assert.ok(messages[1].content.includes(opening));
+  assert.ok(messages[1].content.indexOf(opening) < messages[1].content.indexOf(older));
+  assert.ok(messages[1].content.indexOf(older) < messages[1].content.indexOf(correction));
+  assert.match(messages[1].content, /"source":"operator","text":"Correction/);
+  assert.doesNotMatch(messages[1].content, /FILE_CLAIM|ASSISTANT_PROPOSAL|AUTOMATIC_CLAIM/);
+  assert.deepEqual(messages.slice(-3).map(message => message.content), ['retained tail', 'retained answer', 'current input']);
+  const replayed = f.prepare();
+  await compactDurableOllama({ ...f.args, messages: replayed });
+  assert.deepEqual(replayed, messages);
+});
+
+test('a cut defers without summarizing when even its first execution cannot preserve the original input', async () => {
+  const f = fixture();
+  Object.assign(f.events[0], { content: '文字'.repeat(6000), ollamaOperatorInput: true });
+  const messages = f.prepare();
+  const raw = JSON.stringify(messages);
+  await compactDurableOllama({ ...f.args, forced: true, messages });
+  assert.equal(f.summaries(), 0);
+  assert.equal(readOllamaBoundary(f.args.cwd, 'fixture'), null);
+  assert.equal(JSON.stringify(messages), raw);
+  assert.ok(f.notices.some(notice => notice.includes('continuity budget')));
 });

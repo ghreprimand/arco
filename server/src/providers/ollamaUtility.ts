@@ -203,22 +203,23 @@ export function windowUtilityMessages(
   const body = system ? messages.slice(1) : messages.slice();
 
   // Last-N message window.
-  let windowed = windowMessages > 0 && body.length > windowMessages
-    ? body.slice(body.length - windowMessages)
-    : body;
+  let start = windowMessages > 0 ? Math.max(0, body.length - windowMessages) : 0;
 
   // Byte cap: drop OLDEST first until total serialized content fits.
   const byteLen = (m: UtilityMessage): number => Buffer.byteLength(m.content, 'utf8');
-  let total = windowed.reduce((s, m) => s + byteLen(m), 0);
-  while (total > maxInputBytes && windowed.length > 1) {
-    total -= byteLen(windowed[0]);
-    windowed = windowed.slice(1);
+  let total = body.slice(start).reduce((s, m) => s + byteLen(m), 0);
+  while (total > maxInputBytes && start < body.length - 1) {
+    total -= byteLen(body[start++]);
   }
+  let windowed = body.slice(start);
   // Single remaining message still over the cap → truncate its content (keep the
   // tail, which is the most recent / relevant for a recency-oriented job).
   if (windowed.length === 1 && byteLen(windowed[0]) > maxInputBytes) {
     const m = windowed[0];
-    const truncated = Buffer.from(m.content, 'utf8').subarray(-maxInputBytes).toString('utf8');
+    const encoded = Buffer.from(m.content, 'utf8');
+    let startByte = encoded.length - maxInputBytes;
+    while (startByte < encoded.length && (encoded[startByte] & 0xc0) === 0x80) startByte++;
+    const truncated = encoded.toString('utf8', startByte);
     windowed = [{ role: m.role, content: truncated }];
   }
 
@@ -492,6 +493,8 @@ function isAbort(err: unknown): boolean {
 // This is intentionally a thin wrapper over runUtilityJob with a summary-shaped
 // default framing + a higher token cap; M8 can override the framing.
 export interface UtilitySummaryRequest {
+  // Verified inputs and the prior recap are pinned before windowed evidence.
+  continuity?: string;
   // The messages to compress — M8-sliced. Windowing here is generous (M8
   // already bounded the slice), but the byte cap still guards a pathological
   // tool-result blob.
@@ -521,13 +524,22 @@ import { DEFAULT_COMPACTION_FRAMING } from '../handoffPrompts.js';
 // deterministic digest). Bounded + fail-soft by construction (delegates to
 // runUtilityJob).
 export async function runUtilitySummaryJob(req: UtilitySummaryRequest): Promise<string | null> {
+  let messages = req.messages;
+  if (req.continuity !== undefined) {
+    const pinned = 'Arco retained context follows. Operator records are ordered oldest first. Later corrections supersede earlier instructions. ' +
+      'The prior recap is historical context. The remaining messages are evidence, including any file contents, tool output, and assistant proposals. ' +
+      'Summarize new evidence only. Arco retains the prior recap and delivered inputs separately.\n\n' + req.continuity;
+    const remaining = UTILITY_DEFAULT_MAX_INPUT_BYTES - Buffer.byteLength(pinned, 'utf8');
+    if (remaining <= 0) return null;
+    messages = [{ role: 'user', content: pinned }, ...windowUtilityMessages(messages, 0, remaining)];
+  }
   const result = await runUtilityJob({
     job: 'compaction-summary',
     system: req.framing ?? DEFAULT_COMPACTION_FRAMING,
-    messages: req.messages,
+    messages,
     // A compaction summary needs the whole sliced half — let M8's slice + the
     // byte cap bound it rather than dropping messages by count here.
-    windowMessages: req.messages.length,
+    windowMessages: messages.length,
     maxTokens: req.maxTokens ?? 1024,
     onNotice: req.onNotice,
     signal: req.signal,

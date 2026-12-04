@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Keep the operator's instructions, later corrections and earlier recaps across repeated Ollama compactions.
+
 - Show current cluster instructions on every standard Gemini member turn, including resumed turns.
 
 - Open quoted Gemini outputs from the same cluster, and find tracked nested files before the conversation search reaches its limit.
