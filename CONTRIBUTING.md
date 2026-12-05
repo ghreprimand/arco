@@ -239,7 +239,9 @@ cleanup from a process that stays open after cleanup. On Windows, the unit
 runner uses Node's `--test-force-exit` for the input-delivery and research-rounds
 files, which have stalled after their tests and hooks completed. Node still
 reports failed assertions and hooks, and the per-file wall-clock limit still
-applies to unfinished work.
+applies to unfinished work. The Smart pickup pause/resume check reports the
+pending phase and evaluator and wake counts when interrupted. The late-result
+race has a separate case in the same fixture.
 
 Pure-logic modules ship a co-located `*.test.ts` run under the Node built-in runner: `node --conditions development --import tsx --test <file>`. Each is wired as a `test:<name>` script (root `package.json` + `server/package.json`), e.g. `npm run test:cursor-models`. Convention: add a co-located test for each new deterministic parser, budgeter, or matcher. Run the relevant `test:*` script and `npm run typecheck`; run the aggregate unit suite with `npm run test:unit`.
 

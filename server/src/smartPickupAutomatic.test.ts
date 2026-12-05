@@ -61,7 +61,12 @@ async function send(to: string, from: string, content: string) {
 const sessionOf = async (id: string) => (await store.readCluster(id))!.smartPickup!.session!.id;
 const counters = async (id: string) => (await ledger.smartPickupSnapshot(id, await sessionOf(id), clock)).counters;
 
-test('operator pause makes no evaluator requests and resume wakes waiting members once in the same session', { timeout: 5000 }, async () => {
+test('operator pause makes no evaluator requests and resume wakes waiting members once in the same session', { timeout: 5000 }, async (t) => {
+  let phase: string | undefined = 'arming and recording the first wake';
+  t.signal.addEventListener('abort', () => {
+    if (phase) t.diagnostic(`Pause/resume stopped while ${phase}: ${calls.length} evaluator requests, ${woke.length} admitted wakes`);
+  }, { once: true });
+
   const c = await automatic();
   const [director, first, second] = c.members;
   await send(first, director, 'Implement the first task.');
@@ -69,8 +74,10 @@ test('operator pause makes no evaluator requests and resume wakes waiting member
   await mailbox.drain(first);
   clock += 30_000;
   const session = (await store.readCluster(c.clusterId))!.smartPickup!.session!;
-  const before = await counters(c.clusterId);
+  const sessionCounters = async () => (await ledger.smartPickupSnapshot(c.clusterId, session.id, clock)).counters;
+  const before = await sessionCounters();
   const pausedAt = clock;
+  phase = 'pausing and checking waiting mail';
   assert.equal(before.wakesThisSession, 1);
   assert.deepEqual(await smart.applyAutoPickup(c.clusterId, { mode: 'smart-auto', paused: true }, () => false, clock), { ok: true, mode: 'smart-auto' }, 'pausing does not need to probe the evaluator again');
   await send(first, director, 'Review the new change.');
@@ -79,33 +86,63 @@ test('operator pause makes no evaluator requests and resume wakes waiting member
   await observer.sweepSmartPickupMail();
   assert.equal(calls.length, 1);
   assert.equal(woke.length, 1);
-  assert.deepEqual(await counters(c.clusterId), before);
+  assert.deepEqual(await sessionCounters(), before);
   assert.equal(await mailbox.depthFor(first), 1);
   assert.equal(await mailbox.depthFor(second), 1);
-  let finish!: () => void;
-  const resumed = new Promise<void>((resolve) => { finish = resolve; });
-  observer.configureSmartPickupObserver({ onDecision: () => { if (woke.length === 3) finish(); } });
+  let finishResume!: (completed: ObservedDecision[]) => void;
+  let abortResume!: () => void;
+  const resumed = new Promise<ObservedDecision[]>((resolve, reject) => {
+    finishResume = resolve;
+    abortResume = () => reject(t.signal.reason);
+  });
+  const decisions = new Map<string, ObservedDecision>();
+  observer.configureSmartPickupObserver({ onDecision: (decision) => {
+    if (decision.clusterId !== c.clusterId) return;
+    decisions.set(decision.recipientWorkflowId, decision);
+    if (decisions.has(first) && decisions.has(second)) finishResume([...decisions.values()]);
+  } });
+  t.signal.addEventListener('abort', abortResume, { once: true });
   try {
-    await smart.applyAutoPickup(c.clusterId, { mode: 'smart-auto', paused: false }, () => false, clock);
-    await resumed;
+    phase = 'resuming and waiting for both member decisions';
+    t.signal.throwIfAborted();
+    const resumeControl = smart.applyAutoPickup(c.clusterId, { mode: 'smart-auto', paused: false }, () => false, clock)
+      .then((result) => assert.deepEqual(result, { ok: true, mode: 'smart-auto' }));
+    const [completed] = await Promise.all([resumed, resumeControl]);
+    assert.deepEqual(completed.map((d) => d.outcome), ['woke', 'woke']);
+    phase = 'checking resumed wakes, session and ledger';
     assert.deepEqual(woke.slice(1).map((w) => w.wfid).sort(), [first, second].sort());
     assert.equal(calls.length, 3);
-    assert.equal((await counters(c.clusterId)).wakesThisSession, 3, 'resume adds wakes without resetting the prior count');
+    assert.equal((await sessionCounters()).wakesThisSession, 3, 'resume adds wakes without resetting the prior count');
     assert.deepEqual((await store.readCluster(c.clusterId))!.smartPickup!.session, { ...session, expiresAt: session.expiresAt + clock - pausedAt });
-    await smart.applyAutoPickup(c.clusterId, { mode: 'smart-auto', paused: false }, () => false, clock);
+
+    phase = 'checking a repeated resume';
+    t.signal.throwIfAborted();
+    assert.deepEqual(await smart.applyAutoPickup(c.clusterId, { mode: 'smart-auto', paused: false }, () => false, clock), { ok: true, mode: 'smart-auto' });
     await new Promise(setImmediate);
-    assert.equal(calls.length, 3, 'an already resumed mode does not scan again');
-    await mailbox.drain(first);
-    clock += 30_000;
-    await send(first, director, 'Check the result that arrives during a pause.');
-    answer = async () => {
-      await smart.applyAutoPickup(c.clusterId, { mode: 'smart-auto', paused: true }, () => false, clock);
-      return '{"action":"wake","reason":"assignment"}';
-    };
-    const late = await observer.evaluateOnce(c.clusterId, first);
-    assert.equal(late?.outcome, 'discarded', 'an evaluator answer cannot wake a member after PAUSE');
-    assert.equal(woke.length, 3);
-  } finally { observer.configureSmartPickupObserver({ onDecision: () => {} }); }
+    assert.equal(calls.length, 3, 'repeated resume makes no extra evaluator request');
+    assert.equal(woke.length, 3, 'repeated resume admits no extra wake');
+    phase = undefined;
+  } finally {
+    t.signal.removeEventListener('abort', abortResume);
+    observer.configureSmartPickupObserver({ onDecision: () => {} });
+  }
+});
+
+test('an evaluator answer cannot wake a member after the operator pauses', { timeout: 5000 }, async () => {
+  const c = await automatic();
+  const [director, member] = c.members;
+  await send(member, director, 'Check the result that arrives during a pause.');
+  let pauseResult: Awaited<ReturnType<typeof smart.applyAutoPickup>> | undefined;
+  answer = async () => {
+    pauseResult = await smart.applyAutoPickup(c.clusterId, { mode: 'smart-auto', paused: true }, () => false, clock);
+    return '{"action":"wake","reason":"assignment"}';
+  };
+
+  const late = await observer.evaluateOnce(c.clusterId, member);
+  assert.deepEqual(pauseResult, { ok: true, mode: 'smart-auto' });
+  assert.equal(late?.outcome, 'discarded');
+  assert.equal(calls.length, 1);
+  assert.equal(woke.length, 0);
 });
 
 test('a wake proposal starts one admitted turn with the auto-pickup prompt and leaves the mail for that turn', async () => {

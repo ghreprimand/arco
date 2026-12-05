@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Updating from 0.2.7 includes the Gemini cluster guidance, Ollama compaction and conversation file improvements listed under 0.2.8. Version 0.2.9 also corrects the Smart pickup pause and resume test used for release checks.
+
 ## v0.2.8 - 2026-12-05
 
 - Remove the Gemini members banner from ordinary clusters and reclaim its conversation space. Research keeps its wake guidance.
