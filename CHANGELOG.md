@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Directors delegate exploratory assets, media, scripts, prototypes and review pages to cluster peers. When AUTO-PICKUP is off, they name the idle recipient who needs NUDGE.
+
 ## v0.2.9 - 2026-12-05
 
 - Updating from 0.2.7 includes the Gemini cluster guidance, Ollama compaction and conversation file improvements listed under 0.2.8. Version 0.2.9 also corrects the Smart pickup pause and resume test used for release checks.

@@ -660,9 +660,11 @@ export const clusters: Section[] = [
   </p>
   <ul>
   <li>
-  <strong>DIRECTOR</strong> - adds to the cluster plan, fans work
-  out to peers, reads the diff and checks that project-required checks
-  ran. It does not invent gates or turn a one-off incident into a
+  <strong>DIRECTOR</strong> - plans, delegates worker tasks via <Code>peer_send</Code>,
+  reviews peer outputs and lands accepted work. Assets, media, scripts,
+  prototypes and review pages go to cluster peers too. If AUTO-PICKUP is
+  off, use NUDGE on the idle recipient the Director names. The Director
+  reads the diff and checks that project-required checks ran. It does not invent gates or turn a one-off incident into a
   standing rule or permanent test without the operator. Before blocking
   work, it states what a user would lose. Checks stay useful and green;
   faulty tests are fixed or removed, never ignored.
@@ -1705,9 +1707,8 @@ export const clusters: Section[] = [
   <p>
   <strong>By convention, only the cluster director calls it.</strong>{' '}
   Other members propose plan changes via <Code>peer_send</Code> to the
-  director rather than writing directly. This convention lives in the{' '}
-  <Code>DIRECTOR</Code> role preset text, not in server-side gating:
-  every member technically has the tool.
+  director rather than writing directly. The Director contract describes
+  this convention. Every standard member can call the tool.
   </p>
   <p>
   The tool takes a single string argument <Code>body</Code> (the

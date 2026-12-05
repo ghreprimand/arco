@@ -12,6 +12,7 @@ export interface RolePreset {
 const LEGACY_DIRECTOR_TEXT = "Coordinator role. Add to plan via cluster_plan_write. Delegate via peer_send. Don't remove items or write code.";
 const OUTCOME_DIRECTOR_TEXT = "Director role. Own outcome; plan/delegate via peer_send; verify claims; fold feedback into plan; don't code.";
 // Normalize older director text forward so saved roles retain the preset.
+const PREVIOUS_DIRECTOR_TEXT = "Director role. Delegate via peer_send, never Task; don't write code; verify claims; plan = rules + tasks; you land.";
 const OWN_OUTCOME_DIRECTOR_TEXT = 'Director role. Own outcome; delegate only via peer_send, never Task; keep plan current; verify claims; fold feedback.';
 // The previous unedited Builder preset; normalized forward like the Director
 // texts so stored members keep the BUILDER preset, label and voice aliases.
@@ -33,7 +34,7 @@ export const ROLE_PRESETS: RolePreset[] = [
   {
     key: 'director',
     label: 'DIRECTOR',
-    text: "Director role. Delegate via peer_send, never Task; don't write code; verify claims; plan = rules + tasks; you land.",
+    text: 'Director role. Delegate worker tasks via peer_send. Plan, review peer outputs and land accepted work.',
   },
   {
     key: 'builder',
@@ -75,7 +76,7 @@ export const ROLE_PRESETS: RolePreset[] = [
 
 export function normalizeClusterRoleText(text: string): string {
   const trimmed = text.trim();
-  if (trimmed === LEGACY_DIRECTOR_TEXT || trimmed === OUTCOME_DIRECTOR_TEXT || trimmed === OWN_OUTCOME_DIRECTOR_TEXT) {
+  if (trimmed === LEGACY_DIRECTOR_TEXT || trimmed === OUTCOME_DIRECTOR_TEXT || trimmed === OWN_OUTCOME_DIRECTOR_TEXT || trimmed === PREVIOUS_DIRECTOR_TEXT) {
     return ROLE_PRESETS.find((p) => p.key === 'director')?.text ?? trimmed;
   }
   if (trimmed === LEGACY_BUILDER_TEXT || trimmed === EVIDENCE_BUILDER_TEXT) return ROLE_PRESETS.find((p) => p.key === 'builder')?.text ?? trimmed;

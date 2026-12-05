@@ -289,6 +289,7 @@ test('Advisor and Designer presets survive storage and remain ordinary cluster m
 
 test('previous role presets retain their labels while edited roles stay custom', () => {
   const legacy: Array<[string, string]> = [
+    ['director', "Director role. Delegate via peer_send, never Task; don't write code; verify claims; plan = rules + tasks; you land."],
     ['reviewer', "Reviewer role. Read peer output via peer_read and the cluster plan. Critique. Don't write code; write critiques."],
     ['researcher', "Researcher role. Investigate the codebase, produce findings as text. Don't modify files. Surface findings via peer_send."],
     ['documenter', 'Documenter role. Read peer work via peer_read; write + update docs (README, guides, comments). Modify docs only.'],
