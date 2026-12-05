@@ -2741,9 +2741,11 @@ export async function handleUserMessage(
       // the sync modelImagePath() and can't wait themselves.
       if (promptAttachments && promptAttachments.length > 0) await awaitModelImages(promptAttachments);
       const geminiWake = opts?.automaticKind === 'nudge' || opts?.automaticKind === 'auto-pickup';
-      const firstMemberRole = geminiMember && memberClusterId && !wf.primarySessionId && !geminiWake
-        && clusterStore.getMemberAccessMode(memberClusterId, workflowId) === 'standard'
-        ? await geminiClusterInstructions(memberClusterId, workflowId) : '';
+      const geminiControl = wf.primary.provider === 'antigravity-cli' && prompt.trim() === '/compact';
+      const standardGeminiMember = geminiMember && !!turnClusterId
+        && clusterStore.getMemberAccessMode(turnClusterId, workflowId) === 'standard';
+      const geminiContext = standardGeminiMember && turnClusterId && !geminiControl
+        ? await geminiClusterInstructions(turnClusterId, workflowId) : '';
       // STOP landed during the pre-spawn awaits above (killAll had nothing to
       // kill yet). Spawning now would run a turn nobody owns.
       if (!ownsBusy(wf, busyToken)) break;
@@ -2804,8 +2806,8 @@ export async function handleUserMessage(
         }
       });
       const dispatchCurrent = () => workflows.get(workflowId) === wf && ownsBusy(wf, busyToken) && (dispatchedWorkerId === undefined || primaryTurn.workerId === dispatchedWorkerId);
-      const geminiSkills = wf.primary.provider === 'antigravity-cli' && (!memberClusterId || !geminiWake) && !wf.primarySessionId ? primarySkillsManifest : '';
-      const geminiAdditions = [firstMemberRole, visibleGeminiPlan, geminiSkills].filter(Boolean).join('\n\n');
+      const geminiSkills = wf.primary.provider === 'antigravity-cli' && (!memberClusterId || standardGeminiMember || !geminiWake) && !wf.primarySessionId ? primarySkillsManifest : '';
+      const geminiAdditions = geminiControl ? '' : [geminiContext, visibleGeminiPlan, geminiSkills].filter(Boolean).join('\n\n');
       if (geminiAdditions && dispatchCurrent()) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content: geminiAdditions });
       const turn = runPrimaryTurn(
         {

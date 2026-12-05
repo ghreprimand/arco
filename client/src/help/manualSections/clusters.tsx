@@ -2284,7 +2284,7 @@ export const clusters: Section[] = [
   AUTO-PICKUP can wake a Gemini member for eligible incoming mail in an ordinary cluster. SAFE can ask before Gemini reads the mail. Busy reminders and CONTINUE DIRECTOR still skip it. Mail sent by Gemini and mail in Gemini Research wait for NUDGE. Review, edit or cancel waiting mail in MAILBOX. The recipient reads it with <Code>peer_read</Code>.
   </p>
   <p>
-  A message typed in a Gemini member&apos;s own composer also starts its turn. Its first NUDGE starts with its role, cluster instructions and available skill list, shown in the conversation. Every NUDGE asks it to read the current plan and mail before acting.
+  A message typed in a Gemini member&apos;s composer also starts its turn. Each standard Gemini work turn shows its current role, workflow ID, cluster policy and shared plan, with Director instructions where applicable. This includes resumed turns. Expand the first turn&apos;s skill line for the available skill list.
   </p>
   <p>
   Use COMPACT in the member&apos;s conversation to send <Code>/compact</Code>. AUTO-COMPACTION sends the same command when a finished Gemini turn reports context at or above the worker or cluster threshold. Isolated Gemini researchers use manual COMPACT. Off leaves the provider&apos;s usual automatic compaction enabled.

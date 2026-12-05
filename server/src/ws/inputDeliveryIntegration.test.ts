@@ -284,7 +284,7 @@ test('Gemini NUDGE requires a single-use ticket for the exact text', async()=>{
   const cluster = await store.createCluster({cwd:f.cwd,memberWorkflowIds:[f.id,randomUUID()]});
   await store.setMemberRole(cluster.clusterId, f.id, 'Fixture verifier');
   const skill=join(root,'state','skills','nudge-fixture');mkdirSync(skill,{recursive:true});writeFileSync(join(skill,'SKILL.md'),'---\nname: Nudge Skill\ndescription: Example skill\n---\nUse it.\n');
-  const firstNudge=await gemini.geminiNudgeText(f.id,'(nudge) READ MAIL');assert.match(firstNudge,/current plan and your mail with peer_read/);assert.match(firstNudge,/name="Nudge Skill"[^>]*SKILL\.md/);
+  const firstNudge=await gemini.geminiNudgeText(f.id,'(nudge) READ MAIL');assert.match(firstNudge,/current plan and your mail with peer_read/);assert.doesNotMatch(firstNudge,/Nudge Skill|Your role in this cluster/);
   f.wf.primarySessionId='existing';const nextNudge=await gemini.geminiNudgeText(f.id,'(nudge) READ MAIL');assert.match(nextNudge,/current plan and your mail with peer_read/);assert.doesNotMatch(nextNudge,/Nudge Skill/);f.wf.primarySessionId=undefined;
   const errors=()=>f.messages().filter((m:any)=>m.type==='error'&&m.message===gemini.GEMINI_OPERATOR_ONLY_REFUSAL).length;
   // A refused call returns at once; a started turn would wait for the fake provider.
@@ -298,7 +298,11 @@ test('Gemini NUDGE requires a single-use ticket for the exact text', async()=>{
   assert.equal(f.pending.length,0);assert.equal(errors(),4);
   // The operator's NUDGE starts exactly one turn.
   run=engine.handleUserMessage(f.ws,f.session,f.id,'(nudge) READ MAIL','nudge',undefined,false,undefined,undefined,undefined,{automaticKind:'nudge',operatorInitiated:true,operatorAction:true,geminiSend:ticket});await f.wait(1);
-  assert.equal(f.pending[0].spec.task,'(nudge) READ MAIL');assert.equal(f.pending[0].options.antigravityInteractive,true);
+  const firstTask = f.pending[0].spec.task;
+  assert.ok(firstTask.endsWith('(nudge) READ MAIL'));
+  assert.equal(firstTask.split('Your role in this cluster: Fixture verifier').length - 1, 1);
+  assert.match(firstTask,/name="Nudge Skill"[^>]*SKILL\.md/);
+  assert.equal(f.pending[0].options.antigravityInteractive,true);
   f.pending[0].finish('done');await run;
   await engine.handleUserMessage(f.ws,f.session,f.id,'(nudge) READ MAIL','again',undefined,false,undefined,undefined,undefined,{automaticKind:'nudge',operatorInitiated:true,operatorAction:true,geminiSend:ticket});
   assert.equal(f.pending.length,1,'a used ticket cannot start a second turn');assert.equal(errors(),5);
@@ -313,6 +317,65 @@ test('Gemini NUDGE requires a single-use ticket for the exact text', async()=>{
  }finally{if(f.wf.busy)engine.revokeBusy(f.wf);for(const pending of f.pending)pending.finish('cleanup');await run;await f.close();}
 });
 
+
+test('a resumed Gemini Director gets the current visible cluster block and literal controls stay exact', async () => {
+  const f = await fixture('antigravity-cli');
+  const store = await import('../clusterStore.js');
+  const { setClusterPlanBody } = await import('../clusterPlanBridge.js');
+  const { issueGeminiSend } = await import('../geminiMembers.js');
+  let run: Promise<void> | undefined;
+  const send = (text: string) => engine.handleUserMessage(f.ws, f.session, f.id, text, randomUUID(), undefined, false,
+    undefined, undefined, undefined, { operatorInitiated: true, geminiSend: issueGeminiSend(f.id, text) });
+  try {
+    const cluster = await store.createCluster({ cwd: f.cwd, memberWorkflowIds: [f.id, randomUUID()] });
+    await store.setMemberRole(cluster.clusterId, f.id, 'Director: original fixture role');
+    await store.setEfficiency(cluster.clusterId, 'lean', 'Original fixture policy');
+    await setClusterPlanBody(cluster.clusterId, '## Original fixture plan\n- [ ] Original item');
+    run = send('Begin the fixture.');
+    await f.wait(1);
+    const opening = f.pending[0].spec.task;
+    assert.match(opening, /Director: original fixture role/);
+    assert.match(opening, /Original fixture policy/);
+    assert.match(opening, /Original fixture plan/);
+    f.pending[0].finish('done');
+    await run;
+
+    f.wf.primarySessionId = 'resumed-gemini-fixture';
+    await store.setMemberRole(cluster.clusterId, f.id, 'Director: revised fixture role');
+    await store.setEfficiency(cluster.clusterId, 'balanced', 'Revised fixture policy');
+    await setClusterPlanBody(cluster.clusterId, '## Revised fixture plan\n- [ ] Delegate a harmless task');
+    const input = 'Delegate the current plan item.\nKeep these exact lines.';
+    run = send(input);
+    await f.wait(2);
+    const resumed = f.pending[1].spec.task;
+    assert.ok(resumed.endsWith(input));
+    for (const line of [
+      `Your workflow ID in this cluster: ${f.id}`,
+      'Your role in this cluster: Director: revised fixture role',
+      '--- Arco cluster director contract ---',
+      'Revised fixture policy',
+      'Revised fixture plan',
+    ]) assert.equal(resumed.split(line).length - 1, 1, line);
+    assert.doesNotMatch(resumed, /Original fixture/);
+    const events = await replayEvents(f.cwd, f.id, 0);
+    const visible = events.find(event => event.type === 'system_notice' && event.content.includes('Revised fixture policy'));
+    assert.ok(visible && visible.type === 'system_notice');
+    assert.equal(resumed, visible.content + '\n\n' + input);
+    f.pending[1].finish('done');
+    await run;
+
+    run = send('/compact');
+    await f.wait(3);
+    assert.equal(f.pending[2].spec.task, '/compact');
+    f.pending[2].finish('compacted');
+    await run;
+  } finally {
+    if (f.wf.busy) engine.revokeBusy(f.wf);
+    for (const pending of f.pending) pending.finish('cleanup');
+    await run;
+    await f.close();
+  }
+});
 
 test('ordinary Gemini pickup respects Pause and sends an admitted wake without operator input', async () => {
   const f = await fixture('antigravity-cli');

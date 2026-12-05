@@ -11,8 +11,8 @@ import { RESEARCHER_DOCTRINE, researchDirectorDoctrine } from './research/resear
 import { cliResearcherDoctrine } from './workers/cliResearcherDoctrine.js';
 import { loadResearch } from './research/researchState.js';
 import { workflows } from './server/state.js';
-import { listSkills, buildSkillsManifest } from './skills.js';
-import { gateProjectResources } from './projectTrust.js';
+import { composeClusterAppend } from './clusterStringFold.js';
+import { planOutline } from './clusterPlanOutline.js';
 
 export const GEMINI_PROVIDER = 'antigravity-cli';
 export const GEMINI_OPERATOR_ONLY_REFUSAL = "Use NUDGE or the member's composer to start a Gemini turn, or enable AUTO-PICKUP for eligible cluster mail.";
@@ -65,52 +65,59 @@ export function consumeGeminiSend(ticket: string | undefined, workflowId: string
   return true;
 }
 
-// The member's role and the cluster's standing instructions, as visible text
-// at the start of its first NUDGE. Nothing is added out of view.
+// Standard cluster work gets this visible block at dispatch. Restricted
+// members keep their existing opening instructions and receive no shared plan.
 export async function geminiClusterInstructions(clusterId: string, workflowId: string): Promise<string> {
-  const role = clusterStore.getMemberRole(clusterId, workflowId);
-  const guard = clusterStore.getMessageGuard(clusterId);
-  const roleLine = role ? `Your role in this cluster: ${role}` : undefined;
-  const mailLine = 'Read your mail with the peer_read tool when nudged, and reply with peer_send. The board and plan tools work as usual.';
   const access = clusterStore.getMemberAccessMode(clusterId, workflowId);
-  const parts = access !== 'standard'
+  if (access !== 'standard') {
     // A Gemini researcher runs in the CLI fence, with a shell inside its workspace.
-    ? [roleLine, access === 'researcher' ? cliResearcherDoctrine(RESEARCHER_DOCTRINE) : undefined, buildMessageGuardPolicy(guard), access === 'researcher' ? undefined : mailLine]
-    : [
-      roleLine,
-      clusterEfficiency.buildDoctrine(clusterStore.getEfficiencyLevel(clusterId), clusterStore.getEfficiencyAddendum(clusterId), role, guard),
-      buildClusterDirectorDoctrine(role),
-      (await loadResearch(clusterId).catch(() => null))?.directorWorkflowId === workflowId ? researchDirectorDoctrine() : undefined,
-      buildProgressDoctrine(clusterStore.getProgressTracking(clusterId), !!(await readClusterPlan(clusterId).catch(() => null))?.body?.trim(), clusterStore.isTaskBoardAttached(clusterId)),
-      mailLine,
-    ];
-  return parts.filter((part): part is string => !!part && part.trim().length > 0).join('\n\n');
+    const role = clusterStore.getMemberRole(clusterId, workflowId);
+    return [
+      role ? `Your role in this cluster: ${role}` : '',
+      access === 'researcher' ? cliResearcherDoctrine(RESEARCHER_DOCTRINE) : '',
+      buildMessageGuardPolicy(clusterStore.getMessageGuard(clusterId)),
+      access === 'researcher' ? '' : 'Read your mail with the peer_read tool when nudged, and reply with peer_send. The board and plan tools work as usual.',
+    ].filter(Boolean).join('\n\n');
+  }
+  const [plan, research] = await Promise.all([
+    readClusterPlan(clusterId).catch(() => null),
+    loadResearch(clusterId).catch(() => null),
+  ]);
+  if (clusterStore.getClusterIdForWorkflow(workflowId) !== clusterId
+    || clusterStore.getMemberAccessMode(clusterId, workflowId) !== 'standard') return '';
+
+  const role = clusterStore.getMemberRole(clusterId, workflowId);
+  const body = plan?.body.trim();
+  const instructions = [
+    `Your workflow ID in this cluster: ${workflowId}`,
+    role ? `Your role in this cluster: ${role}` : '',
+    clusterEfficiency.buildDoctrine(clusterStore.getEfficiencyLevel(clusterId), clusterStore.getEfficiencyAddendum(clusterId), role, clusterStore.getMessageGuard(clusterId)),
+    buildClusterDirectorDoctrine(role),
+    research?.directorWorkflowId === workflowId ? researchDirectorDoctrine() : '',
+    buildProgressDoctrine(clusterStore.getProgressTracking(clusterId), !!body, clusterStore.isTaskBoardAttached(clusterId)),
+    'Read your mail with the peer_read tool when nudged, and reply with peer_send. The board and plan tools work as usual.',
+  ].filter((block): block is string => !!block);
+  return composeClusterAppend(
+    body ? `--- Shared cluster plan ---\n${body}` : undefined,
+    instructions,
+    0,
+    undefined,
+    body ? `--- Shared cluster plan (OUTLINE - call cluster_plan_read for the full plan) ---\n${planOutline(body)}` : undefined,
+  ).combined ?? '';
 }
 
-// Each NUDGE asks the member to read its current plan and mail before acting.
-// Before the first turn, the visible role instructions and skill list lead
-// the message; later nudges keep the same reminder without repeating them.
+// Wake tickets cover the exact nudge payload. Shared context is added only after
+// admission so a queued wake can use the latest policy without changing its ticket.
 export async function geminiNudgeText(workflowId: string, nudge: string): Promise<string> {
   const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
   const wf = workflows.get(workflowId);
   if (!clusterId || !wf) return nudge;
-  const reminder = 'Read the current plan and your mail with peer_read before acting.';
   const fenced = clusterStore.getMemberAccessMode(clusterId, workflowId) !== 'standard';
-  // A fenced researcher has no plan and cannot open host skill files.
   if (fenced) {
     const first = wf.primarySessionId ? '' : await geminiClusterInstructions(clusterId, workflowId);
     return [first, 'Read your mail with peer_read before acting.', nudge].filter(part => part.trim()).join('\n\n---\n\n');
   }
-  if (wf.primarySessionId) return `${reminder}\n\n${nudge}`;
-  const instructions = await geminiClusterInstructions(clusterId, workflowId);
-  const cwd = wf.config.workingDirectory;
-  let skills = '';
-  if (cwd) {
-    const trust = await gateProjectResources(cwd).catch(() => ({ includeProject: false }));
-    const catalog = await listSkills(cwd, { includeProject: trust.includeProject }).catch(() => null);
-    if (catalog) skills = buildSkillsManifest(catalog);
-  }
-  return [instructions, skills, reminder, nudge].filter(part => part.trim()).join('\n\n---\n\n');
+  return `Read the current plan and your mail with peer_read before acting.\n\n${nudge}`;
 }
 
 export async function prepareGeminiPickup(workflowId: string, prompt: string, mode: 'rule' | 'smart-auto') {

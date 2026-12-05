@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Show current cluster instructions on every standard Gemini member turn, including resumed turns.
+
 - Open quoted Gemini outputs from the same cluster, and find tracked nested files before the conversation search reaches its limit.
 
 ## v0.2.7 - 2026-12-04
