@@ -1622,6 +1622,8 @@ The applied `options` envelope is the **single insertion point** and is prefix-c
 
 Ollama Agent tabs use durable compaction with their effective worker, cluster, Provider, or saved global policy; see [Auto-compaction policy](SETTINGS.md#auto-compaction-policy). Confirmed inputs are recovered individually from the matched execution prefix, even when multiple inputs were delivered together. A later cut preserves the prior recap and appends a recap of the new span. Operator text and historical recaps carry distinct labels in the live and replayed seed. Utility compaction reserves space for both before trimming evidence. If the retained information exceeds the budget, the cut stops before that boundary and Arco explains any deferral.
 
+On an Ollama Agent tab, COMPACT tries on the next message. Arco checks the selected backend for the model's configured or loaded context window. If the window is unavailable, Arco explains the deferral and retries on the following message. If there is no completed history outside the retained tail, use HANDOFF to continue with a shorter recap. Later turns and resume reuse a matching saved summary even with Auto-compaction off.
+
 ### Context-window fallback
 
 `server/src/providers/ollamaCtxFallback.ts` `planCtxEscalation` - on a detected overflow, re-dispatch to a larger window instead of failing. Builds on multi-backend routing. Emits a `context_window_fallback` `system_notice` (from→to). **Escalate, don't re-compact** - context compaction owns the transcript; this is the escape hatch when even compaction isn't enough or a bigger window exists.

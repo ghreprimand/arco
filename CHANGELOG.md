@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Resolve the Ollama context window before manual COMPACT, explain when it needs to wait, and reuse the saved Agent summary with Auto-compaction off.
+
 - Keep the operator's instructions, later corrections and earlier recaps across repeated Ollama compactions.
 
 - Show current cluster instructions on every standard Gemini member turn, including resumed turns.

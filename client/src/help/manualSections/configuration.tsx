@@ -895,7 +895,10 @@ export const configuration: Section[] = [
   <p>Ollama Agent tabs keep your delivered messages in order alongside the earlier recap, including when they use saved global settings.
   Later corrections take precedence. If the instructions and recap cannot fit,
   Arco reduces or defers the cut and keeps the original history. The agent can
-  check current evidence after a recap. Ollama Chat uses request-only compaction.</p>
+  check current evidence after a recap.</p>
+  <p>On an Ollama Agent tab, COMPACT checks the context window before the next request. If the window is unavailable, Arco explains the deferral
+  and retries on your following message. Off still uses the saved summary on
+  later turns and after resume. Ollama Chat uses request-only compaction.</p>
   <p>
   <strong>AUTO-COMPACTION</strong> - Provider uses Arco compaction near 90% for
   Claude Native and Ollama, leaving room for a summary. Claude CLI and Codex

@@ -88,7 +88,9 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
     broadcastWorkflow(workflowId, {
       type: 'system_notice',
       workflowId,
-      content: '[ollama] Compaction armed — it will run at the start of your next message. The local model has no resident session to compact between turns, so the cut happens on the next turn rather than immediately.',
+      content: isChatWorkflow(wf.config)
+        ? '[ollama] Compaction armed — it will run at the start of your next message. The local model has no resident session to compact between turns, so the cut happens on the next turn rather than immediately.'
+        : '[ollama] Compaction armed for your next message. Arco will report whether the cut was applied or deferred.',
     });
     void notifyClusterStateForWorkflow(workflowId);
     return;

@@ -14,7 +14,7 @@
 // WorkerConfig would mean editing turnEngine's dispatch (owned by another WP),
 // and providers deliberately don't import server workflow state. This tiny
 // keyed-by-workflowId registry bridges the two without either of those
-// couplings: set on arm, read-and-clear on the next compaction check.
+// couplings: set on arm, read-and-clear when the next compaction can proceed.
 //
 // Four-question test: operator-initiated (button), deterministic (one-shot,
 // cleared on consume), visible (the handler emits a system_notice + the worker
@@ -30,8 +30,12 @@ export function armOllamaForceCompact(workflowId: string): void {
   forced.add(workflowId);
 }
 
-// Consume: returns true at most once per arm, then clears the flag. Called at
-// the front of the worker's compaction check.
+// Read without spending the request while an Agent resolves its window.
+export function hasOllamaForceCompact(workflowId: string): boolean {
+  return forced.has(workflowId);
+}
+
+// Consume: returns true at most once per arm, then clears the flag.
 export function consumeOllamaForceCompact(workflowId: string): boolean {
   return forced.delete(workflowId);
 }

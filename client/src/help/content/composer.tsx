@@ -225,6 +225,9 @@ export const composerHelp: Record<string, HelpEntry> = {
           Typing <C>/compact</C> uses this handler wherever COMPACT is available; while busy it keeps the draft and asks to wait. Claude CLI-only command hints stay on Claude tabs. Shown only on Codex-app-server, Cursor, Claude-native, and Ollama
           tabs. Runs between turns: disabled while a turn is in flight.
         </p>
+      <p>For Ollama Agent, Arco checks the context window before the next request. If the window is
+        unavailable, Arco explains the deferral and retries on your following message. If no older completed
+        turn can be cut, use <C>HANDOFF</C> to continue with a shorter recap.</p>
       <p>For Cursor, STOP during compression finishes its cancellation wait when compression settles. A later turn is not affected by the old cancellation timer.</p>
         <p>With earlier history but no saved Codex thread or Cursor session, COMPACT explains that the previous conversation cannot be resumed and the next message starts a new one. Earlier messages remain visible. An empty tab keeps the first-turn guidance.</p>
       </>

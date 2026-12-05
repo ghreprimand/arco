@@ -46,7 +46,7 @@ import {
   type CompactMessage,
   type CompactionConfig,
 } from './ollamaRecovery.js';
-import { consumeOllamaForceCompact } from './ollamaForceCompact.js';
+import { consumeOllamaForceCompact, hasOllamaForceCompact } from './ollamaForceCompact.js';
 import { runUtilitySummaryJob, resolveUtilityConfig, type UtilityMessage } from './ollamaUtility.js';
 import { loadEffectivePrompt as loadCompactionFraming } from '../handoffPrompts.js';
 import type {
@@ -1382,6 +1382,12 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
         showMeta = await fetchModelShowMetadata(resolvedModel, base);
         ctx.showCache.set(base, showMeta);
       }
+      // An Agent cut uses the selected backend's window. Run only before
+      // the first request so retries and tool rounds keep the prepared stack.
+      if (firstIteration && i === 0 && this.config.ollamaReplay) {
+        await this.maybeCompactAgent(messages, tools, base, resolvedModel, showMeta);
+        if (this.abortController?.signal.aborted) return { ok: false, abort: true };
+      }
       const nativeThinking = nativeThinkingOf(showMeta);
 
       // M3 visibility — emit the effective preset once per operator turn,
@@ -1629,13 +1635,49 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     return null;
   }
 
-  // M8 — auto-compaction entry. Probes the primary backend's window (forward-
-  // looking M6 estimate vs. the trusted num_ctx), warns at ~75% fill, and at
-  // ~85% summarizes the older half of `messages` in place (utility model →
-  // deterministic fallback) while keeping the system block + last-10 verbatim.
-  // Mutates `messages` so the tool-loop dispatches the shrunk stack. Fail-soft:
-  // any probe/summary failure leaves the original stack untouched (M9's reactive
-  // overflow catch is the backstop) — compaction never aborts the turn.
+  private async compactionConfig(): Promise<CompactionConfig> {
+    const settings = await readSettings().catch(() => null);
+    return resolveCompactionConfig(settings?.ollama?.compaction);
+  }
+
+  private async maybeCompactAgent(
+    messages: OllamaChatMessage[],
+    tools: OllamaToolDefinition[] | undefined,
+    base: string,
+    model: string,
+    showMeta: OllamaShowMetadata,
+  ): Promise<void> {
+    const { cwd, workflowId, ollamaReplay, ollamaFormat, voiceOperator } = this.config;
+    if (!cwd || !workflowId || !ollamaReplay || ollamaFormat || voiceOperator || !ollamaReplay.stillOwner()) return;
+
+    const config = await this.compactionConfig();
+    let window = effectiveNumCtx(this.config.ollamaParams, showMeta);
+    const manual = hasOllamaForceCompact(workflowId);
+    if (manual && window === undefined) {
+      const measured = await loadedContextLength(model, base);
+      if (measured !== null) {
+        measuredLoadedCtx.set(loadedCtxKey(base, model), measured);
+        showMeta.loadedCtx = measured;
+        window = measured;
+      }
+    }
+    if (this.abortController?.signal.aborted || !ollamaReplay.stillOwner()) return;
+    if (manual && window === undefined) {
+      this.emit('system_notice', 'Ollama manual compaction deferred: the context window is unavailable. COMPACT is still armed and will retry on your next message. If this persists, check the model context setting or use HANDOFF.');
+    }
+
+    const forced = manual && window !== undefined && consumeOllamaForceCompact(workflowId);
+    const vision = showMeta.capabilities?.includes('vision') === true;
+    await compactDurableOllama({
+      messages: messages as CompactMessage[], context: ollamaReplay, cwd, workflowId, config, window,
+      parse: (text) => parseRenderedTranscript(text) as CompactMessage[],
+      estimate: (stack) => estimatePromptTokens({ messages: ollamaVisionMessages(stack as OllamaChatMessage[], vision), tools }),
+      summarize: (older, continuity) => this.produceCompactionSummary(older, config, continuity),
+      emit: (notice) => this.emit('system_notice', notice), signal: this.abortController?.signal, forced,
+    });
+  }
+
+  // Request-only compaction for Ollama Chat. Kept before the routing loop.
   private async maybeCompact(
     messages: OllamaChatMessage[],
     tools: OllamaToolDefinition[] | undefined,
@@ -1658,17 +1700,8 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
       ? consumeOllamaForceCompact(this.config.workflowId)
       : false;
 
-    // WP3 — three-layer config: settings.ollama.compaction (operator UI) over
-    // env (ARCO_OLLAMA_*) over hardcoded default. readSettings is the same
-    // path produceCompactionSummary uses below; tolerate a read failure by
-    // falling through to env/default (resolveCompactionConfig with no overlay).
-    let overlay;
-    try { overlay = (await readSettings()).ollama?.compaction; }
-    catch { overlay = undefined; }
-    const config = resolveCompactionConfig(overlay);
-    // A forced compaction still runs even when auto-compaction is disabled — the
-    // operator asked for it explicitly. Auto-only runs gate on `enabled`.
-    if (!forced && !(this.config.ollamaReplay?.policy?.enabled ?? config.enabled)) return;
+    const config = await this.compactionConfig();
+    if (!config.enabled && !forced) return;
 
     // M5 scoping — a one-shot structured primitive (Review verdict, etc.) sets
     // ollamaFormat; a no-cwd one-shot has no tools. Both are single short calls
@@ -1703,15 +1736,6 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     // over-states the room when the operator set a smaller num_ctx.
     const window = effectiveNumCtx(this.config.ollamaParams, showMeta);
     const vision = showMeta.capabilities?.includes('vision') === true;
-    if (this.config.ollamaReplay && this.config.workflowId) {
-      await compactDurableOllama({ messages: messages as CompactMessage[], context: this.config.ollamaReplay,
-        cwd: this.config.cwd, workflowId: this.config.workflowId, config, window,
-        parse: (text) => parseRenderedTranscript(text) as CompactMessage[],
-        estimate: (stack) => estimatePromptTokens({ messages: ollamaVisionMessages(stack as OllamaChatMessage[], vision), tools }),
-        summarize: (older, continuity) => this.produceCompactionSummary(older, config, continuity),
-        emit: (notice) => this.emit('system_notice', notice), signal: this.abortController?.signal, forced });
-      return;
-    }
     const estTokens = estimatePromptTokens({ messages: ollamaVisionMessages(messages, vision), tools });
 
     // WP3 — the forced (manual-button) path bypasses BOTH gates below: the
@@ -2121,17 +2145,11 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
       this.emit('system_notice', `Ollama pre-turn estimate (counts tool-call args + tool results + ${surface}): ~${estTokens.toLocaleString()} input tokens (>=${floorPct}% of the 2048 default window; true % against the probed num_ctx lands post-turn).`);
     }
 
-    // M8 — auto-compaction at the clean turn boundary (BEFORE the first
-    // dispatch). Ollama's worker is stateless per turn: the transcript is
-    // rebuilt from appendSystemPrompt each run(), so the front edge of run() IS
-    // the turn boundary (llama.cpp compacts the trailing edge of its long-lived
-    // stack instead — same "never mid tool-loop" rule, different anchor). If the
-    // rebuilt stack won't fit the probed window, compact in place so this turn
-    // (and the operator's next) survive instead of 400ing on overflow. Mutates
-    // `messages` ahead of the loop. Scoped to the interactive primary path —
-    // one-shot structured primitives (Review verdict etc.) and no-cwd one-shots
-    // are short single calls that never approach the window, so they skip it.
-    if (!this.config.voiceOperator) await this.maybeCompact(messages, tools, backends, modelHostMap, failoverCtx);
+    // Agent compaction runs at the first selected backend's dispatch boundary.
+    // Chat keeps its existing request-only preflight.
+    if (!this.config.voiceOperator && !this.config.ollamaReplay) {
+      await this.maybeCompact(messages, tools, backends, modelHostMap, failoverCtx);
+    }
 
     for (let turn = 0; turn < MAX_TOOL_TURNS; turn++) {
       if (this.abortController?.signal.aborted) return;

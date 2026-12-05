@@ -593,7 +593,9 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
         and clusters &gt; Handoff prompts.
       </p>
       <p>Ollama Agent tabs carry your earlier messages, corrections and recap across repeated cuts.
-        If the retained context cannot fit, Arco reduces or defers the cut. Ollama Chat compacts within the request without saving a compaction boundary.</p>
+        If the retained context cannot fit, Arco reduces or defers the cut. Off keeps using a matching
+        saved summary on later Agent turns and after resume. Ollama Chat compacts within the request
+        without saving a compaction boundary.</p>
     </>),
     manualSection: 'config-tab',
   },
