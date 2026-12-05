@@ -2449,6 +2449,7 @@ export async function handleUserMessage(
       // mode-change lands on the NEXT turn (in-flight turns untouched). Undefined
       // when there is nothing to keep current (e.g. mode 'plan' but no plan).
       let turnClusterProgressDoctrine: string | undefined;
+      let turnOpenWork: string | undefined;
       if (turnClusterId && turnResearchDirector) {
         const plan = await clusterPlanBridge.readClusterPlan(turnClusterId).catch(() => null);
         turnClusterPlan = plan?.body;
@@ -2494,7 +2495,7 @@ export async function handleUserMessage(
             exchanged: takeTally(turnClusterId, workflowId).map((p) => ({ ...p, to: p.to === workflowId ? 'you' : p.to })),
           }
           : undefined;
-        const turnOpenWork = openWorkTasks ? buildDirectorOpenWork(openWorkTasks, openWorkMail) : undefined;
+        turnOpenWork = openWorkTasks ? buildDirectorOpenWork(openWorkTasks, openWorkMail) : undefined;
         turnClusterProgressDoctrine = joinClusterDoctrines(
           buildClusterDirectorDoctrine(turnClusterRole),
           turnOpenWork,
@@ -2749,7 +2750,7 @@ export async function handleUserMessage(
       const standardGeminiMember = geminiMember && !!turnClusterId
         && clusterStore.getMemberAccessMode(turnClusterId, workflowId) === 'standard';
       const geminiContext = standardGeminiMember && turnClusterId && !geminiControl
-        ? await geminiClusterInstructions(turnClusterId, workflowId) : '';
+        ? await geminiClusterInstructions(turnClusterId, workflowId, turnOpenWork) : '';
       // STOP landed during the pre-spawn awaits above (killAll had nothing to
       // kill yet). Spawning now would run a turn nobody owns.
       if (!ownsBusy(wf, busyToken)) break;

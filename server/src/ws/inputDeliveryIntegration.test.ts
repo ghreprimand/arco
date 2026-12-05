@@ -323,11 +323,17 @@ test('a resumed Gemini Director gets the current cluster instructions without a 
   const store = await import('../clusterStore.js');
   const { setClusterPlanBody } = await import('../clusterPlanBridge.js');
   const { issueGeminiSend } = await import('../geminiMembers.js');
+  const { peerTaskCreate, peerSend, peerRead } = await import('../clusterPeerOps.js');
   let run: Promise<void> | undefined;
   const send = (text: string) => engine.handleUserMessage(f.ws, f.session, f.id, text, randomUUID(), undefined, false,
     undefined, undefined, undefined, { operatorInitiated: true, geminiSend: issueGeminiSend(f.id, text) });
   try {
-    const cluster = await store.createCluster({ cwd: f.cwd, memberWorkflowIds: [f.id, randomUUID()] });
+    const worker = randomUUID();
+    const cluster = await store.createCluster({ cwd: f.cwd, memberWorkflowIds: [f.id, worker] });
+    const peerContext = (workflowId: string) => ({
+      clusterId: cluster.clusterId, workflowId,
+      broadcastSender: () => {}, broadcastRecipient: () => {},
+    });
     await store.setMemberRole(cluster.clusterId, f.id, 'Director: original fixture role');
     await store.setEfficiency(cluster.clusterId, 'lean', 'Original fixture policy');
     await setClusterPlanBody(cluster.clusterId, '## Original fixture plan\n- [ ] Original item');
@@ -344,6 +350,11 @@ test('a resumed Gemini Director gets the current cluster instructions without a 
     await store.setMemberRole(cluster.clusterId, f.id, 'Director: revised fixture role');
     await store.setEfficiency(cluster.clusterId, 'balanced', 'Revised fixture policy');
     await setClusterPlanBody(cluster.clusterId, '## Revised fixture plan\n- [ ] Delegate a harmless task');
+    const task = await peerTaskCreate(peerContext(f.id), { title: 'Fixture task title' }, () => {});
+    assert.ok(task.ok);
+    const mail = 'Read this fixture mail BODY_CANARY';
+    assert.ok((await peerSend(peerContext(worker), { to: f.id, content: mail })).ok);
+    await store.setAutoPickup(cluster.clusterId, { mode: 'rule' });
     const input = 'Delegate the current plan item.\nKeep these exact lines.';
     run = send(input);
     await f.wait(2);
@@ -353,16 +364,21 @@ test('a resumed Gemini Director gets the current cluster instructions without a 
       `Your workflow ID in this cluster: ${f.id}`,
       'Your role in this cluster: Director: revised fixture role',
       '--- Arco cluster director contract ---',
+      '--- Open work on the board ---',
+      'Not started: 1 task',
+      'AUTO-PICKUP is on:',
+      `Member mail since your last turn: ${worker} sent 1 message to you.`,
       'Revised fixture policy',
       'Revised fixture plan',
     ]) assert.equal(resumed.split(line).length - 1, 1, line);
-    assert.doesNotMatch(resumed, /Original fixture/);
+    assert.doesNotMatch(resumed, /Original fixture|Fixture task title|BODY_CANARY/);
+    assert.equal((await peerRead(peerContext(f.id), { onlyFrom: worker }))[0]?.content, mail);
     f.pending[1].finish('done');
     await run;
     await flushAll();
     const events = await replayEvents(f.cwd, f.id, 0);
     for (const event of [...f.messages(), ...events]) {
-      if (event.type === 'system_notice') assert.doesNotMatch(event.content, /(?:Original|Revised) fixture|Your workflow ID in this cluster|Arco cluster director contract/);
+      if (event.type === 'system_notice') assert.doesNotMatch(event.content, /(?:Original|Revised) fixture|Your workflow ID in this cluster|Arco cluster director contract|Open work on the board/);
     }
     assert.ok(events.some(event => event.type === 'user_message_echo' && event.content === input));
 

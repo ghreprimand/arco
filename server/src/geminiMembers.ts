@@ -65,9 +65,9 @@ export function consumeGeminiSend(ticket: string | undefined, workflowId: string
   return true;
 }
 
-// Standard cluster work gets this visible block at dispatch. Restricted
+// Standard cluster work gets this prompt context at dispatch. Restricted
 // members keep their existing opening instructions and receive no shared plan.
-export async function geminiClusterInstructions(clusterId: string, workflowId: string): Promise<string> {
+export async function geminiClusterInstructions(clusterId: string, workflowId: string, openWork?: string): Promise<string> {
   const access = clusterStore.getMemberAccessMode(clusterId, workflowId);
   if (access !== 'standard') {
     // A Gemini researcher runs in the CLI fence, with a shell inside its workspace.
@@ -88,11 +88,13 @@ export async function geminiClusterInstructions(clusterId: string, workflowId: s
 
   const role = clusterStore.getMemberRole(clusterId, workflowId);
   const body = plan?.body.trim();
+  const directorDoctrine = buildClusterDirectorDoctrine(role);
   const instructions = [
     `Your workflow ID in this cluster: ${workflowId}`,
     role ? `Your role in this cluster: ${role}` : '',
     clusterEfficiency.buildDoctrine(clusterStore.getEfficiencyLevel(clusterId), clusterStore.getEfficiencyAddendum(clusterId), role, clusterStore.getMessageGuard(clusterId)),
-    buildClusterDirectorDoctrine(role),
+    directorDoctrine,
+    directorDoctrine ? openWork : undefined,
     research?.directorWorkflowId === workflowId ? researchDirectorDoctrine() : '',
     buildProgressDoctrine(clusterStore.getProgressTracking(clusterId), !!body, clusterStore.isTaskBoardAttached(clusterId)),
     'Read your mail with the peer_read tool when nudged, and reply with peer_send. The board and plan tools work as usual.',
