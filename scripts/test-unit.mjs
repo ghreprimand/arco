@@ -1,7 +1,7 @@
 // Aggregate fixture-based source unit tests and the standalone onboarding UI unit suite.
 // Credentials and runtime settings from the invoking shell are not inherited.
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,39 +108,27 @@ try {
     // killed, and the remaining files still run.
     const baseArgs = testArgs.slice(0, testArgs.length - files.length);
     const failed = [], timedOut = [];
-    // Windows: researchRounds.test.ts finishes every assertion then leaves two
-    // inherited PipeWrap handles, so the process never exits and the per-file
-    // wall clock kills it. --test-force-exit keeps the assertions and ends the
-    // process after the tests; other files keep the hang detector.
-    const windowsForceExit = new Set(['server/src/research/researchRounds.test.ts']);
+    // These files have stalled on Windows after their tests and hooks finished.
+    // Node's force-exit option still waits for tests and hooks to settle and
+    // reports failures. The outer timeout still catches unfinished work.
+    const windowsForceExit = new Set([
+      'server/src/research/researchRounds.test.ts',
+      'server/src/ws/inputDeliveryIntegration.test.ts',
+    ]);
     for (const file of files) {
       const rel = relative(root, file).split(sep).join('/');
-      // The input-delivery cases and cleanup finish on Windows, but the
-      // nested Node test process stalls with only its output pipes active.
-      // The outer runner already owns a process per file, so keep that
-      // isolation and wall-clock check while avoiding the nested pipes.
-      const fileOutput = windows && rel === 'server/src/ws/inputDeliveryIntegration.test.ts';
-      const fileArgs = fileOutput ? [...baseArgs, '--test-isolation=none']
-        : windows && windowsForceExit.has(rel) ? [...baseArgs, '--test-force-exit'] : baseArgs;
+      const fileArgs = windows && windowsForceExit.has(rel) ? [...baseArgs, '--test-force-exit'] : baseArgs;
       const command = namespaced ? 'unshare' : process.execPath;
       const args = namespaced ? ['-rn', ...wrapper, process.execPath, ...fileArgs, file] : [...fileArgs, file];
       // Pipe stdout/stderr so a hung file still yields what it printed before
       // the wall-clock kill. stdin stays inherited so Windows keeps the same
       // stdio shape that produced the researchRounds hang on the hosted runner.
-      const logPath = join(sandbox, 'input-delivery.log');
-      const log = fileOutput ? openSync(logPath, 'w') : undefined;
-      let r;
-      try {
-        r = spawnSync(command, args, {
-          cwd: root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
-          stdio: log === undefined ? ['inherit', 'pipe', 'pipe'] : ['ignore', log, log],
-          timeout: 120_000, killSignal: 'SIGKILL',
-        });
-      } finally {
-        if (log !== undefined) closeSync(log);
-      }
+      const r = spawnSync(command, args, {
+        cwd: root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+        stdio: ['inherit', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL',
+      });
       const name = file.slice(root.length + 1);
-      const out = log === undefined ? r.stdout ?? '' : readFileSync(logPath, 'utf8');
+      const out = r.stdout ?? '';
       const err = r.stderr ?? '';
       if (out) process.stdout.write(out);
       if (err) process.stderr.write(err);
@@ -148,8 +136,8 @@ try {
       if (hung) {
         timedOut.push(name);
         console.log(`\n--- TIMEOUT capture for ${name} ---`);
-        console.log(`${fileOutput ? 'combined output' : 'stdout'} (${out.length} bytes):\n${out || '(empty)'}`);
-        if (!fileOutput) console.log(`stderr (${err.length} bytes):\n${err || '(empty)'}`);
+        console.log(`stdout (${out.length} bytes):\n${out || '(empty)'}`);
+        console.log(`stderr (${err.length} bytes):\n${err || '(empty)'}`);
         console.log(`--- end TIMEOUT capture ---`);
       } else if (r.status !== 0) failed.push(name);
     }
