@@ -22,7 +22,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import type { WorkerConfig, WorkerStatus } from '@arco/shared';
 import type { Provider, ProviderProcess } from '../types.js';
-import { AcpJsonRpcClient, AcpReplyError, type IncomingRequest, type JsonRpcNotification } from '../acp/acpJsonRpc.js';
+import { AcpJsonRpcClient, AcpReplyError, JsonRpcRequestError, type IncomingRequest, type JsonRpcNotification } from '../acp/acpJsonRpc.js';
 import { cancelAcpPermissions, requestAcpPermission } from '../acp/permissionGate.js';
 import { resolveCommand } from '../../windowsCommand.js';
 import { killProcessTree } from '../../workers/processKill.js';
@@ -43,6 +43,11 @@ export class AntigravitySubagentNotice {
 }
 
 export function permittedAgyModel(id: string): boolean { return /^gemini-[a-z0-9.-]+$/.test(id); }
+
+const inlineIconRejection = /Unsupported mime type: image\/x-icon in contents\.function_response\.inline_data\b/;
+// The CLI can return the API error as an entire assistant reply with no error
+// metadata. Individual chunks can also contain quotes in a normal explanation.
+const inlineIconWarning = /^\s*⚠ INVALID_ARGUMENT \(code 400\): Unsupported mime type: image\/x-icon in contents\.function_response\.inline_data\.(?: Only image\/\*, text\/\*, video\/\*, audio\/\*, and document MIME types are supported in function response parts\.)?\s*$/;
 
 // ACP applies a selected custom agent to session/new. Loading an old session
 // restores its original tools. Summaries therefore use a fresh private
@@ -79,6 +84,16 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
   get output(): string { return this._output; }
   get pid(): number | undefined { return this.proc?.pid; }
   spawn(prompt: string): void { void this.run(prompt).catch(error => this.fail(error)); }
+  private showInlineIconRecovery(): void {
+    if (this.config.antigravityHandoffWriter) return;
+    const { antigravityChatWorkspace, clusterAccessMode, clusterResearchDirector } = this.config;
+    const handoffAvailable = !antigravityChatWorkspace && !clusterResearchDirector
+      && (!clusterAccessMode || clusterAccessMode === 'standard');
+    const recovery = handoffAvailable
+      ? 'If this inline ICO warning keeps appearing, use HANDOFF > ORIGINAL WORKER > ROTATE to continue in this tab from a recap. The earlier conversation and existing files stay in place. '
+      : '';
+    this.emit('system_notice', `[gemini] ${recovery}For icon inspection, ask Gemini to use Arco's read_file.`);
+  }
   private fail(error: unknown): void {
     if (this.finished) return;
     this.finished = true; this._status = 'failed';
@@ -92,6 +107,9 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
     if (this.config.workflowId) closeClusterLoopbackMcp(this.config.workflowId);
     this.rpc?.close('turn finished');
     if (this.proc?.pid) killProcessTree(this.proc.pid, { graceMs: 1000, label: 'Antigravity turn' });
+    if (error instanceof JsonRpcRequestError && inlineIconRejection.test(error.rpcError.message)) {
+      this.showInlineIconRecovery();
+    }
     this.emit('error', message);
   }
   kill(): void { this.fail(new Error('Turn cancelled.')); }
@@ -189,7 +207,10 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
       if (notification.method !== 'session/update') return;
       const update = (notification.params as { update?: Record<string, any> })?.update;
       if (!update || this._status !== 'running') return;
-      if (update.sessionUpdate === 'agent_message_chunk' && typeof update.content?.text === 'string') { this._output += update.content.text; this.emit('text', update.content.text); }
+      if (update.sessionUpdate === 'agent_message_chunk' && typeof update.content?.text === 'string') {
+        this._output += update.content.text;
+        this.emit('text', update.content.text);
+      }
       else if (update.sessionUpdate === 'agent_thought_chunk' && typeof update.content?.text === 'string') this.emit('thinking', update.content.text);
       else if (update.sessionUpdate === 'usage_update') { this.contextSize = typeof update.size === 'number' ? update.size : undefined; this.contextUsed = typeof update.used === 'number' ? update.used : undefined; }
       else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
@@ -232,6 +253,7 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
     await this.collectArtifacts();
     if (this.finished) return;
     this.finished = true; this._status = 'completed'; if (this.config.clusterAccessMode === 'researcher') noteGeminiResearchSignInExpired(false); else noteAntigravityTurnSuccess();
+    if (inlineIconWarning.test(this._output)) this.showInlineIconRecovery();
     this.emit('result', { text: this._output, costUsd: 0, durationMs: Date.now() - this.startedAt, usage: answer.usage ? { input_tokens: answer.usage.inputTokens ?? 0, output_tokens: answer.usage.outputTokens ?? 0, cache_read_input_tokens: answer.usage.cachedReadTokens ?? 0, cache_creation_input_tokens: answer.usage.cachedWriteTokens ?? 0, reasoning_output_tokens: answer.usage.thoughtTokens ?? 0, total_tokens: answer.usage.totalTokens ?? 0 } : undefined, modelContextWindow: this.contextSize, lastPromptTokens: this.contextUsed });
     closeClusterLoopbackMcp(workflowId);
     rpc.close('turn completed'); if (proc.pid) killProcessTree(proc.pid, { graceMs: 1000, label: 'Antigravity turn' });

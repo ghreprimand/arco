@@ -65,7 +65,8 @@ test('Gemini cluster member COMPACT sends its command in the member folder', asy
     assert.equal(launch?.cwd, cwd);
     assert.equal(launch?.clusterId, cluster.clusterId);
     assert.equal(launch?.resumeSessionId, 'session');
-    assert.ok(messages.some(m => m.type === 'system_notice' && m.content.includes('Gemini checkpoint saved.')));
+    assert.ok(messages.some(m => m.type === 'system_notice' && m.content ===
+      '[gemini] Gemini checkpoint saved. Context during COMPACT: 8%. Check the context meter after the next ordinary Gemini turn for retained usage.'), JSON.stringify(messages));
     assert.ok(messages.some(m => m.type === 'context_usage' && m.percentOfWindow === 8));
     assert.equal(wf.lastContextPercent, 8);
   } finally { workflows.delete(id); workflowCwds.delete(id); }
@@ -89,7 +90,7 @@ test('Gemini manual compact sends its command and reports missing context honest
   try {
     await compact.handleCompactWorkflow(ws, { id: 's', workflowIds: new Set([id]), clusterIds: new Set(), clusterObserved: new Map() } as unknown as Session, { type: 'compact_workflow', workflowId: id });
     assert.equal(prompt, '/compact');
-    assert.ok(messages.some(m => m.type === 'system_notice' && /Compaction sent to Gemini.*Gemini did not report a new context size/.test(m.content)), JSON.stringify(messages));
+    assert.ok(messages.some(m => m.type === 'system_notice' && /Compaction sent to Gemini.*Gemini did not report a context reading during COMPACT.*after the next ordinary Gemini turn/.test(m.content)), JSON.stringify(messages));
     assert.ok(!messages.some(m => m.type === 'system_notice' && /Conversation compacted/.test(m.content)));
   } finally { workflows.delete(id); workflowCwds.delete(id); await settleProjectWrites(); rmSync(temp, { recursive: true, force: true }); }
 });

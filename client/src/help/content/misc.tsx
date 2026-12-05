@@ -1014,6 +1014,7 @@ export const miscHelp: Record<string, HelpEntry> = {
       <>
         <p>HANDOFF starts a fresh session with a seed. Choose it for an unrelated task, a worker on a wrong track, a provider or model switch, or a provider without compaction. Compaction is lossy but has no fixed limit; the plan, board, goal, artifacts and Git remain outside the conversation.</p>
         <p>For Gemini, ROTATE starts a fresh session with the saved document. ORIGINAL WORKER uses the same model in a reply-only session to summarize the saved transcript.</p>
+        <p>If Gemini keeps showing the inline ICO warning, choose ORIGINAL WORKER and select ROTATE to continue in the same tab from a recap. For icon inspection, ask Gemini to use Arco&apos;s <C>read_file</C>.</p>
         <p>QUICK builds a deterministic seed. ORIGINAL WORKER writes a reflection. FRESH SUMMARIZER uses a separate worker to write the seed. STOP during preparation prevents that worker from starting; cancellation never publishes a successful handoff.</p>
       <p>Cancelled preparation and pre-warm cannot later seed or complete into a newer turn, or dispose its provider worker.</p>
       </>

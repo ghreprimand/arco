@@ -150,7 +150,6 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
   });
 
   let result: { ok: boolean; error?: string; foldedTurns?: number; geminiText?: string; geminiContext?: NonNullable<ReturnType<typeof promptContextEstimate>> };
-  const beforeContext = wf.lastContextPercent;
   let compactedVia: 'codex-appserver' | 'cursor-acp' | 'claude-native' = 'claude-native';
   try {
     if (provider === 'codex') {
@@ -228,7 +227,11 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
           skipPermissions: wf.primary.skipPermissions, resumeSessionId: expectedSessionId,
           interactionMode: 'agent', antigravityInteractive: true, antigravityChatWorkspace: chat,
           clusterId, clusterAccessMode: accessMode,
+          clusterResearchDirector: !!clusterId && !!clusterStore.getClusterCached(clusterId)?.research && accessMode === 'standard',
           clusterWebAccess: clusterId ? clusterStore.getMemberWebAccess(clusterId, workflowId) : undefined,
+        });
+        process.on('system_notice', (notice: string) => {
+          if (ownsBusy(wf, busyToken)) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content: notice });
         });
         registerAntigravityCompact(workflowId, process);
         try {
@@ -298,11 +301,14 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
   }
   if (result.ok) {
     const foldedNote = typeof result.foldedTurns === 'number' ? ` (${result.foldedTurns} turn(s) folded)` : '';
+    const geminiReading = result.geminiContext
+      ? `Context during COMPACT: ${result.geminiContext.percentOfWindow}%.`
+      : 'Gemini did not report a context reading during COMPACT.';
     broadcastWorkflow(workflowId, {
       type: 'system_notice',
       workflowId,
       content: provider === 'antigravity-cli'
-        ? `${tag} ${result.geminiText || 'Compaction sent to Gemini.'} ${result.geminiContext === undefined ? 'Gemini did not report a new context size' : `context ${typeof beforeContext === 'number' ? `${beforeContext}% → ` : ''}${result.geminiContext.percentOfWindow}%`}.`
+        ? `${tag} ${result.geminiText || 'Compaction sent to Gemini.'} ${geminiReading} Check the context meter after the next ordinary Gemini turn for retained usage.`
         : provider === 'cursor'
         ? `${tag} Conversation compressed — Cursor summarized older context in place. The same ACP session continues with a smaller retained history.`
         : provider === 'codex'

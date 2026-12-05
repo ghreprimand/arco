@@ -107,6 +107,83 @@ test('Antigravity does not stream session-load history as a new answer', async t
  proc.spawn('next'); await result; assert.deepEqual(chunks, ['new answer']);
 });
 
+test('Antigravity offers ICO recovery for structured errors or a standalone warning', { timeout: 10000 }, async t => {
+  const { mkdtempSync, mkdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { AntigravityProvider } = await import('../antigravity/index.js');
+  const dir = mkdtempSync(join(tmpdir(), 'arco-agy-icon-'));
+  const root = join(dir, 'state');
+  mkdirSync(root);
+  const rejection = 'Unsupported mime type: image/x-icon in contents.function_response.inline_data.';
+  const warning = '\n⚠ INVALID_ARGUMENT (code 400): ' + rejection +
+    ' Only image/*, text/*, video/*, audio/*, and document MIME types are supported in function response parts.\n';
+  const fixturePath = installAgyFixture(dir, `
+    if (process.argv[2] === '--version') { console.log('1.5.25'); process.exit(0); }
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const send = data => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...data }) + '\\n');
+    rl.on('line', line => {
+      const m = JSON.parse(line);
+      if (m.method === 'session/load') return send({ id: m.id, result: { sessionId: 'previous', configOptions: [
+        { id: 'model', options: [{ value: 'gemini-fixture' }] },
+        { id: 'mode', options: [{ value: 'default' }] },
+      ] } });
+      if (m.method !== 'session/prompt') return send({ id: m.id, result: {} });
+      const prompt = m.params.prompt[0].text;
+      if (prompt === 'structured') return send({ id: m.id, error: { code: -32603, message: ${JSON.stringify(rejection)} } });
+      const warning = ${JSON.stringify(warning)};
+      const chunks = prompt.startsWith('Explain this example')
+        ? ['The example error is quoted below:', warning, 'The icon format was rejected.']
+        : [warning.slice(0, 25), warning.slice(25)];
+      for (const text of chunks) {
+        send({ method: 'session/update', params: { sessionId: 'previous',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+        } });
+      }
+      send({ id: m.id, result: { stopReason: 'end_turn' } });
+    });
+  `);
+  const priorPath = process.env.PATH, priorHome = process.env.ARCO_HOME;
+  process.env.PATH = fixturePath;
+  process.env.ARCO_HOME = root;
+  t.after(() => {
+    process.env.PATH = priorPath;
+    if (priorHome === undefined) delete process.env.ARCO_HOME;
+    else process.env.ARCO_HOME = priorHome;
+    removeFixture(rmSync, dir);
+  });
+  const turn = async (prompt: string) => {
+    const worker = AntigravityProvider.create('fixture', {
+      provider: 'antigravity-cli', model: 'gemini-fixture', effort: 'low', cwd: dir,
+      workflowId: 'fixture', interactionMode: 'agent', antigravityInteractive: true, resumeSessionId: 'previous',
+    });
+    const notices: string[] = [];
+    const chunks: string[] = [];
+    worker.on('system_notice', notice => notices.push(notice));
+    worker.on('text', text => chunks.push(text));
+    const error = await new Promise<string | undefined>(resolve => {
+      worker.once('result', () => resolve(undefined));
+      worker.once('error', resolve);
+      worker.spawn(prompt);
+    });
+    return { notices, text: chunks.join(''), error };
+  };
+  const settled = await turn('continue');
+  assert.equal(settled.text, warning);
+  assert.equal(settled.error, undefined);
+  assert.equal(settled.notices.length, 1);
+  assert.match(settled.notices[0], /If this inline ICO warning keeps appearing, use HANDOFF > ORIGINAL WORKER > ROTATE.*Arco's read_file/);
+  const rejected = await turn('structured');
+  assert.equal(rejected.error, 'JSON-RPC session/prompt failed: ' + rejection);
+  assert.deepEqual(rejected.notices, settled.notices);
+  const repeated = await turn(warning + 'What happened here?');
+  assert.equal(repeated.text, warning);
+  assert.deepEqual(repeated.notices, settled.notices);
+  const explanation = await turn('Explain this example: ' + warning);
+  assert.equal(explanation.text, 'The example error is quoted below:' + warning + 'The icon format was rejected.');
+  assert.deepEqual(explanation.notices, []);
+});
+
 test('Antigravity returns an operator answer to the active ACP turn', { timeout: 10000 }, async t => {
  const { mkdtempSync, mkdirSync, rmSync } = await import('node:fs');
  const { tmpdir } = await import('node:os');
