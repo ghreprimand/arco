@@ -5,17 +5,14 @@ import { openCheckedFile } from '../checkedFile.js';
 import { FileAccessError } from '../fileAccessPolicy.js';
 import { geminiSessionKey, openGeminiArtifact } from '../providers/antigravity/artifacts.js';
 import { outputContext } from '../outputs.js';
-import { conversationOutputContext, conversationPeerIds, conversationScope, resolveConversationFile, type FileMatch } from './conversationFiles.js';
+import { conversationOutputContext, conversationPeerIds, conversationScope, resolveConversationFile, type ConversationScope, type FileMatch } from './conversationFiles.js';
 import { sendFileBytes } from './fileBytes.js';
 import { readExplorerHandle } from './fileRead.js';
 import { resolveBrowserRead } from './readConfinement.js';
+import { buildHtmlFilePreview, MEDIA_PREVIEW_MIME } from './htmlFilePreview.js';
 
-const PREVIEW_MIME = new Map([
-  ['.mp3', 'audio/mpeg'], ['.wav', 'audio/wav'], ['.ogg', 'audio/ogg'], ['.opus', 'audio/ogg'],
-  ['.m4a', 'audio/mp4'], ['.aac', 'audio/aac'], ['.oga', 'audio/ogg'], ['.flac', 'audio/flac'],
-  ['.mp4', 'video/mp4'], ['.m4v', 'video/mp4'], ['.webm', 'video/webm'], ['.ogv', 'video/ogg'],
-  ['.mov', 'video/quicktime'], ['.pdf', 'application/pdf'],
-]);
+const PREVIEW_MIME: Record<string, string> = { ...MEDIA_PREVIEW_MIME, '.pdf': 'application/pdf' };
+type GeminiOutputContext = Awaited<ReturnType<typeof outputContext>>;
 
 const ROUTE = '/api/file-content';
 
@@ -33,6 +30,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
   const viewer = params.get('workflowId') || '';
   const source = params.get('sourceWorkflowId') || '';
   const legacyOwner = params.get('artifactOwner') || '';
+  const previewHtml = params.get('previewHtml') === '1';
   const download = params.get('download') === '1';
   const bytes = download || params.get('bytes') === '1';
   const exact = bytes || params.get('exact') === '1';
@@ -43,11 +41,13 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     if (cwd) query.set('cwd', cwd);
     if (viewer) query.set('workflowId', viewer);
     if (match.workflowId) query.set('sourceWorkflowId', match.workflowId);
+    if (!mode && previewHtml) query.set('previewHtml', '1');
     if (mode) query.set(mode, '1');
     return ROUTE + '?' + query;
   };
-  const respond = async (match: FileMatch, handle: FileHandle, size: number): Promise<true> => {
-    const mime = PREVIEW_MIME.get(path.extname(match.path).toLowerCase());
+  const respond = async (match: FileMatch, handle: FileHandle, size: number, scope?: ConversationScope, gemini?: GeminiOutputContext): Promise<true> => {
+    const extension = path.extname(match.path).toLowerCase();
+    const mime = PREVIEW_MIME[extension];
     if (bytes) {
       if (!download && !mime) throw new FileAccessError();
       await sendFileBytes(req, res, handle, size, path.basename(match.path), download ? undefined : mime);
@@ -55,12 +55,29 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     }
     const payload = mime
       ? { type: mime === 'application/pdf' ? 'pdf' : mime.split('/')[0], size, url: selectedUrl(match, 'bytes') }
-      : path.extname(match.path).toLowerCase() === '.tga'
+      : extension === '.tga'
         ? { type: 'binary' as const, size }
         : await readExplorerHandle(match.path, handle, size);
+    const html = previewHtml && 'content' in payload && payload.type === 'text' && (extension === '.html' || extension === '.htm');
+    const htmlPreview = html ? await buildHtmlFilePreview(payload.content, match.path, async (file) => {
+      if (gemini) {
+        const key = geminiSessionKey(file);
+        if (!key || !match.workflowId) throw new FileAccessError();
+        return (await openGeminiArtifact(gemini.cwd, match.workflowId, { key, path: file })).handle;
+      }
+      // A document can live in another member's artifacts or a Git-confirmed
+      // worktree. Its directory alone grants no additional authority.
+      if (scope && match.workflowId) {
+        const ownerScope = { ...scope, source: await scope.member(match.workflowId) };
+        const asset = (await resolveConversationFile(file, ownerScope, { exact: true, sourceKnown: true, legacyOwner: '' })).matches[0];
+        if (asset?.path !== file || asset.workflowId !== match.workflowId) throw new FileAccessError();
+      } else if (await resolveBrowserRead(file, cwd, viewer) !== file) throw new FileAccessError();
+      return openCheckedFile(file);
+    }).catch(() => '') : undefined;
     return json(res, 200, { ...payload, resolvedPath: match.path,
+      ...(html ? { htmlPreview } : {}),
       ...(match.artifact ? { artifactOwner: match.name } : {}),
-      ...(mime || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
+      ...(mime || html || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
     });
   };
 
@@ -92,7 +109,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
         });
         if (!opened) continue;
         try {
-          return await respond({ path: opened.file, workflowId: id, artifact: true, name: ctx.producer }, opened.handle, opened.info.size);
+          return await respond({ path: opened.file, workflowId: id, artifact: true, name: ctx.producer }, opened.handle, opened.info.size, scope, ctx);
         } finally { await opened.handle.close(); }
       }
       throw new FileAccessError();
@@ -133,11 +150,11 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
       const key = geminiSessionKey(match.path);
       if (!key) throw new FileAccessError();
       const { handle, info } = await openGeminiArtifact(ctx.cwd, ctx.workflowId, { key, path: match.path });
-      try { return await respond(match, handle, info.size); }
+      try { return await respond(match, handle, info.size, scope, ctx); }
       finally { await handle.close(); }
     }
     const handle = await openCheckedFile(match.path);
-    try { return await respond(match, handle, (await handle.stat()).size); }
+    try { return await respond(match, handle, (await handle.stat()).size, scope); }
     finally { await handle.close(); }
   } catch (err) {
     if (res.headersSent) { res.destroy(); return true; }

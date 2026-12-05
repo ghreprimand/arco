@@ -1939,6 +1939,13 @@ export const miscHelp: Record<string, HelpEntry> = {
     ),
     manualSection: 'help-system',
   },
+  'fileviewer.toggle-html': {
+    title: 'HTML preview and source',
+    body: <p>Choose SOURCE for the original markup and PREVIEW for the static page.
+    Preview includes permitted local stylesheets, images, audio and video near the file.
+    Use SOURCE for content that needs scripts or external resources.</p>,
+    manualSection: 'editing-a-file',
+  },
   'fileviewer.toggle-edit': {
     title: 'Edit / Lock toggle',
     body: (

@@ -10,7 +10,7 @@ import { CodeEditor, type CodeEditorHandle, type EditorSelection } from './edito
 import { AiEditAffordance } from './editor/AiEditAffordance';
 
 type FilePayload =
-  | { type: 'text'; content: string; size: number; resolvedPath?: string }
+  | { type: 'text'; content: string; size: number; resolvedPath?: string; htmlPreview?: string; downloadUrl?: string }
   | { type: 'image'; dataUrl: string; size: number; resolvedPath?: string }
   | { type: 'audio' | 'video' | 'pdf'; url: string; size: number; resolvedPath?: string; downloadUrl?: string }
   | { type: 'binary'; size: number; resolvedPath?: string; downloadUrl?: string }
@@ -21,6 +21,7 @@ type ViewerPayload = FilePayload & { artifactOwner?: string };
 
 interface Props {
   readUrl?: string;
+  previewHtml?: boolean;
   initialEditing?: boolean;
   saveRequest?: { url: string; body: Record<string, unknown> };
   path: string;
@@ -88,7 +89,7 @@ function classifyFile(path: string, content: string): { kind: RenderKind; lang?:
   return { kind: 'plain' };
 }
 
-export function FileViewerModal({ path, onClose, fallback, editContext, startLine, readUrl, saveRequest, initialEditing = false, notice, onReload, reloadToken, onSaved }: Props) {
+export function FileViewerModal({ path, onClose, fallback, editContext, startLine, readUrl, previewHtml, saveRequest, initialEditing = false, notice, onReload, reloadToken, onSaved }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const phone = usePhoneLayout();
   const [payload, setPayload] = useState<ViewerPayload | null>(null);
@@ -118,6 +119,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
   useEffect(() => {
     let cancelled = false;
     const params = new URLSearchParams({ path });
+    if (previewHtml) params.set('previewHtml', '1');
     if (fallback) {
       params.set('cwd', fallback.cwd);
       params.set('workflowId', fallback.workflowId);
@@ -130,13 +132,17 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
         if (cancelled) return;
         setPayload(p);
         // Seed the edit baseline from text payloads; reset edit UI on (re)load.
-        if (p.type === 'text') { setBuffer(p.content); setLoadedText(p.content); }
+        if (p.type === 'text') {
+          setBuffer(p.content);
+          setLoadedText(p.content);
+          if (p.htmlPreview !== undefined) setRawMode(false);
+        }
         setEditing(initialEditing && p.type === 'text');
         setSaveError(null);
       })
       .catch((e) => { if (!cancelled) setPayload({ type: 'error', error: String(e) }); });
     return () => { cancelled = true; };
-  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl, initialEditing, artifactChoice, choiceUrl, reloadToken]);
+  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl, previewHtml, initialEditing, artifactChoice, choiceUrl, reloadToken]);
 
   const dirty = editing && buffer !== loadedText;
 
@@ -270,7 +276,9 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); window.removeEventListener('arco:ui-scale', measure); };
   }, [payload, classification, rawMode, editing]);
 
-  const canFormat = classification && classification.kind !== 'plain';
+  const html = payload?.type === 'text' ? payload.htmlPreview : undefined;
+  const showHtml = !!html && !rawMode && !editing;
+  const canFormat = html !== undefined ? !!html : classification && classification.kind !== 'plain';
   const mediaKind = !phone && (payload?.type === 'audio' || payload?.type === 'video') ? payload.type : null;
   const surfaceKind = mediaKind || 'document';
   const mediaSize: React.CSSProperties = mediaKind === 'audio'
@@ -282,6 +290,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
   return createPortal(
     <div
       onClick={attemptClose}
+      data-phone-dialog={phone && html !== undefined ? 'full' : undefined}
       style={{
         position: 'fixed',
         inset: 0,
@@ -343,7 +352,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
               {shownPath}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '6px', flexShrink: 0, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '6px', flexShrink: html === undefined ? 0 : 1, flexWrap: html === undefined ? undefined : 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
             <WorkSurfaceControls key={surfaceKind} storageKey={mediaKind ? `file-viewer-${mediaKind}` : 'file-viewer'} surface={surface} />
             {dirty && (
               <span
@@ -430,9 +439,9 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
             {canFormat && !editing && (
               <button
                 onClick={() => setRawMode(!rawMode)}
-                data-help="fileviewer.toggle-raw"
+                data-help={html === undefined ? 'fileviewer.toggle-raw' : 'fileviewer.toggle-html'}
                 className="display-font"
-                title={rawMode ? 'Switch to formatted view' : 'Switch to raw view'}
+                title={html !== undefined ? (rawMode ? 'Show HTML preview' : 'Show HTML source') : (rawMode ? 'Switch to formatted view' : 'Switch to raw view')}
                 style={{
                   background: 'transparent',
                   border: '1px solid var(--color-border-hairline)',
@@ -444,7 +453,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
                   letterSpacing: '1px',
                 }}
               >
-                {rawMode ? 'FORMATTED' : 'RAW'}
+                {html !== undefined ? (rawMode ? 'PREVIEW' : 'SOURCE') : (rawMode ? 'FORMATTED' : 'RAW')}
               </button>
             )}
             <button
@@ -518,15 +527,17 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
             )}
           </div>
         ) : (
-        <div ref={scrollBodyRef} className="arco-file-body" style={{ flex: mediaKind === 'audio' ? '0 1 auto' : 1, minHeight: 0, overflow: 'auto', padding: '14px 18px', ...(mediaKind === 'video' ? { display: 'flex', flexDirection: 'column' } : {}) }}>
+        <div ref={scrollBodyRef} className="arco-file-body" style={{ flex: mediaKind === 'audio' ? '0 1 auto' : 1, minHeight: 0, overflow: 'auto', padding: '14px 18px', ...(mediaKind === 'video' || showHtml ? { display: 'flex', flexDirection: 'column' } : {}) }}>
           {payload === null && (
             <div style={{ color: 'var(--color-fg-muted)', fontSize: '12px', fontStyle: 'italic' }}>
               Loading…
             </div>
           )}
 
-          {payload?.type === 'text' && (
-            rawMode || !classification || classification.kind === 'plain' ? (
+          {showHtml && <iframe title={`HTML preview of ${filename}`} sandbox="" srcDoc={html} style={{ width: '100%', minHeight: 0, flex: 1, border: 0 }} />}
+          {html === '' && <p style={infoStyle}>HTML preview unavailable. The source is shown below.</p>}
+          {payload?.type === 'text' && !showHtml && (
+            html !== undefined || rawMode || !classification || classification.kind === 'plain' ? (
               <pre
                 data-document-column
                 style={{

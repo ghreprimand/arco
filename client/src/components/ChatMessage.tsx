@@ -801,6 +801,7 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
       {viewerPath && (
         <FileViewerModal
           path={viewerPath}
+          previewHtml
           onClose={() => setViewerPath(null)}
           fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId } : undefined}
         />
@@ -1021,7 +1022,7 @@ function PeerMessageBlock({ message, jobId, jobCwd, onMakeTask }: { message: Cha
       {isSent && message.peerFullContent === undefined && <p>Only the saved preview is available for this older sent message.</p>}
       <ChatMessageInner message={{ ...message, role: 'assistant', content: isSent ? (message.peerFullContent ?? message.content) : message.content }} jobId={jobId} jobCwd={jobCwd} preserveLineBreaks onOpenFile={(path) => { setOpen(false); setPeerViewer(path); }} />
     </DialogShell>}
-    {peerViewer && <FileViewerModal path={peerViewer} onClose={() => { setPeerViewer(null); setOpen(true); }}
+    {peerViewer && <FileViewerModal path={peerViewer} previewHtml onClose={() => { setPeerViewer(null); setOpen(true); }}
       fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId: isSent ? jobId : message.senderWorkflowId } : undefined} />}
   </>);
 }

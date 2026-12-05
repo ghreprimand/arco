@@ -16,6 +16,14 @@ filename search checks recorded outputs and tracked project files before walking
 folders. If the search reaches its limit, use the exact path or select one of the
 matches already found. Missing files report where Arco looked.
 
+Conversation links to `.html` and `.htm` open in **PREVIEW**. Select **SOURCE**
+to read the original markup. The static preview can display inline CSS,
+relative stylesheets and images, and native audio and video controls. Put
+assets next to the HTML file or in a subfolder. Arco checks permission for
+each referenced file, including assets recorded for the same Gemini session.
+Scripts, active navigation and network requests are blocked. Large previews
+may omit assets. Use **SOURCE** or **DOWNLOAD FILE** for unsupported content.
+
 Open **Workspace > Files > Outputs** in a workflow or cluster. Outputs stays
 available after a generated-file preview is dismissed. **View in Outputs** on an
 artifact preview opens the producing workflow's collection; in the Narrow

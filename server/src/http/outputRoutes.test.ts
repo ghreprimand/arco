@@ -275,6 +275,56 @@ test('a Director can quote and reopen the exact recorded Gemini output of a peer
   }
 });
 
+test('HTML conversation preview embeds only authorized assets of the resolved Gemini document', async () => {
+  const { collectGeminiArtifacts } = await import('../providers/antigravity/artifacts.js');
+  const [viewer, producer] = ['html-viewer', 'html-producer'];
+  for (const [id, cwd] of [[viewer, project], [producer, otherProject]]) {
+    const workflowDir = path.join(cwd, '.arco', 'workflows', id);
+    mkdirSync(workflowDir, { recursive: true });
+    writeFileSync(path.join(workflowDir, 'meta.json'), JSON.stringify({ name: id }));
+  }
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, producer], memberCwds: { [producer]: otherProject } });
+  workflowCwds.set(viewer, project);
+  workflowCwds.set(producer, otherProject);
+  const sessionId = 'abcdef00-0000-4000-8000-000000000002';
+  const dir = path.join(home, '.gemini', 'antigravity-cli', 'brain', sessionId);
+  const report = path.join(dir, 'report.htm');
+  mkdirSync(path.join(dir, 'assets'), { recursive: true });
+  const source = '<link rel="stylesheet" href="assets/colors.css"><h1>Comparison</h1>' +
+    '<img src="assets/chart.png"><img src="unrecorded.png"><audio src="assets/sample.wav"></audio>' +
+    '<a href="other.html">Reference</a><script>sample text</script>';
+  const image = 'synthetic-chart';
+  const audio = 'synthetic-sound';
+  writeFileSync(report, source);
+  writeFileSync(path.join(dir, 'assets', 'colors.css'), 'h1 { color: red; background: url(chart.png) }');
+  writeFileSync(path.join(dir, 'assets', 'chart.png'), image);
+  writeFileSync(path.join(dir, 'assets', 'sample.wav'), audio);
+  await collectGeminiArtifacts({ sessionId, storeCwd: otherProject, workflowId: producer });
+  writeFileSync(path.join(dir, 'unrecorded.png'), 'unrecorded-fixture');
+  const open = () => fetch(base + '/api/file-content?' + new URLSearchParams({ cwd: project, workflowId: viewer, path: report, previewHtml: '1' }));
+  try {
+    const response = await open();
+    assert.equal(response.status, 200);
+    const preview = await response.json() as { content: string; htmlPreview: string; resolvedPath: string; downloadUrl: string };
+    assert.equal(preview.resolvedPath, report);
+    assert.equal(preview.content, source);
+    assert.match(preview.htmlPreview, /default-src 'none'/);
+    assert.match(preview.htmlPreview, /<h1>Comparison<\/h1>/);
+    assert.match(preview.htmlPreview, /color:red/);
+    assert.ok(preview.htmlPreview.includes('data:audio/wav;base64,' + Buffer.from(audio).toString('base64')));
+    const embeddedImage = 'data:image/png;base64,' + Buffer.from(image).toString('base64');
+    assert.equal(preview.htmlPreview.split(embeddedImage).length - 1, 2, 'image is available to CSS and markup');
+    assert.doesNotMatch(preview.htmlPreview, /unrecorded|<script|href=/);
+    assert.equal(await (await fetch(base + preview.downloadUrl)).text(), source);
+    await deleteCluster(cluster.clusterId);
+    assert.equal((await open()).status, 403);
+  } finally {
+    workflowCwds.delete(viewer);
+    workflowCwds.delete(producer);
+    await deleteCluster(cluster.clusterId);
+  }
+});
+
 test('a tracked nested texture resolves before the bounded walk and downloads by exact path', async () => {
   const { execFileSync } = await import('node:child_process');
   const cwd = path.join(sandbox, 'large-project');

@@ -904,6 +904,9 @@ export const workspace: Section[] = [
   <p>Conversation links can open recorded Gemini outputs from the same cluster. If a filename search is incomplete,
   select a listed path or use the exact path in the conversation. Choose DOWNLOAD FILE for a texture or another
   format the viewer cannot display.</p>
+  <p>HTML conversation links open a static preview. Choose SOURCE to read the original HTML and PREVIEW to return.
+  The preview can show permitted stylesheets, images, audio and video from the HTML file&apos;s folder or its subfolders.
+  Scripts, active links and network requests are blocked. Use DOWNLOAD FILE to keep the original.</p>
   <p>On Windows, file paths with trailing dots or spaces in a component, or alternate data stream separators, are refused. Use ordinary file and folder names. Drive-letter paths and network shares remain supported.</p>
   <p>File previews, downloads and file/image saves verify the opened file and its parent folder before reading or changing content. If validation detects a changed file or parent folder when opening the file, select the file again and retry. These checks are not an operating-system sandbox.</p>
         <p>
