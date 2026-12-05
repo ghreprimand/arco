@@ -17,63 +17,44 @@ const closeRecall = trackRecallFixture();
 const { projectOllamaHistory }=await import('../providers/ollamaExecutionHistory.js');
 const { acquireCheckoutWriter }=await import('../checkoutOwnership.js');
 
-test('saved global Ollama settings use durable Agent compaction without a worker or cluster override', async () => {
+test('saved global Ollama settings use durable Agent compaction without a worker or cluster override', async (t) => {
   const { patchSettings, readSettings, writeSettings } = await import('../settings.js');
-  const { OllamaWorkerProcess } = await import('../providers/ollama.js');
-  const { estimatePromptTokens } = await import('../providers/ollamaTokens.js');
+  const { WorkerManager } = await import('../workers/WorkerManager.js');
   const { readOllamaBoundary } = await import('../providers/ollamaBoundaryStore.js');
   const { armOllamaForceCompact } = await import('../providers/ollamaForceCompact.js');
   const originalSettings = await readSettings();
   const cwd = join(temp, 'global-settings');
   const id = 'ollama-global-policy';
+  const baseUrl = 'http://ollama-global-policy.invalid';
+  const model = 'fixture:latest';
   mkdirSync(cwd, { recursive: true });
-  const ws = { readyState: 1, send: () => {} } as unknown as WebSocket;
-  const session = { id: 'fixture', workflowIds: new Set([id]), clusterIds: new Set(), clusterObserved: new Map() } as Session;
+
   const notices: string[] = [];
-  let completed = 0;
-  const manager = {
-    async spawn(spec: { task: string; systemPrompt?: string; appendSystemPrompt?: string }, emit: (event: unknown) => void, options: WorkerConfig) {
-      if (completed >= 3) {
-        assert.ok(options.ollamaReplay);
-        assert.equal(options.ollamaReplay.policy, undefined, 'the worker must use saved settings');
-        const worker = new OllamaWorkerProcess(id, { ...options, systemPrompt: spec.systemPrompt, appendSystemPrompt: spec.appendSystemPrompt });
-        const compact = worker as unknown as {
-          buildMessages: (prompt: string) => Promise<Array<{ role: 'user' | 'system' | 'assistant' | 'tool'; content: string }>>;
-          maybeCompact: (...args: unknown[]) => Promise<void>;
-        };
-        worker.on('system_notice', (notice: string) => notices.push(notice));
-        const stack = await compact.buildMessages(spec.task);
-        const backend = { baseUrl: 'fixture' };
-        const numCtx = Math.ceil(estimatePromptTokens({ messages: stack }) / 0.65);
-        const cache = {
-          modelCache: new Map(), showCache: new Map([['fixture', { numCtx }]]),
-          resolvedModelByBase: new Map([['fixture', 'fixture']]), lastChosen: null,
-        };
-        const before = readOllamaBoundary(cwd, id);
-        await compact.maybeCompact(stack, undefined, [backend], {}, cache);
-        if (completed === 3) {
-          assert.ok(readOllamaBoundary(cwd, id), `65% fill must compact under the saved 61% threshold. Notices: ${notices.join(', ')}`);
-        } else {
-          assert.deepEqual(readOllamaBoundary(cwd, id), before, 'saved Off must suppress automatic compaction');
-          armOllamaForceCompact(id);
-          await compact.maybeCompact(stack, undefined, [backend], {}, cache);
-          assert.ok(readOllamaBoundary(cwd, id)!.throughSeq > before!.throughSeq, 'COMPACT still works while saved Off');
-          const seed = stack.find(message => message.content.startsWith('[Arco auto-compaction]'));
-          assert.match(seed?.content ?? '', /Correction: use blue\./);
-        }
-      }
-      const text = 'fixture evidence '.repeat(180);
-      emit({ type: 'worker_text', text });
-      emit({ type: 'worker_complete', costUsd: 0, durationMs: 1 });
-      completed++;
-      return { text, costUsd: 0, durationMs: 1 };
-    },
-    getWorkerPid: () => undefined,
-  };
+  const ws = { readyState: 1, send: (data: string) => {
+    const message = JSON.parse(data) as ServerMessage;
+    if (message.type === 'system_notice') notices.push(message.content);
+  } } as unknown as WebSocket;
+  const session = { id: 'fixture', workflowIds: new Set([id]), clusterIds: new Set(), clusterObserved: new Map() } as Session;
+  const requests: Array<Array<{ role: string; content: string }>> = [];
+  let numCtx = 32768;
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    const endpoint = new URL(url);
+    assert.equal(endpoint.origin, baseUrl);
+    switch (endpoint.pathname) {
+      case '/api/tags': return Response.json({ models: [{ name: model }] });
+      case '/api/show': return Response.json({ parameters: `num_ctx ${numCtx}`, capabilities: ['tools'] });
+      case '/api/version': return Response.json({ version: 'fixture' });
+      case '/api/chat':
+        requests.push(JSON.parse(String(options?.body)).messages);
+        return new Response(JSON.stringify({ message: { content: 'fixture evidence '.repeat(180) }, done: true }) + '\n');
+      default: assert.fail(`Unexpected Ollama fixture request: ${endpoint.pathname}`);
+    }
+  });
+
   const wf = {
-    config: { name: 'fixture', workingDirectory: cwd, primaryProvider: 'ollama', primaryModel: 'fixture', primaryEffort: 'medium' },
-    primary: { provider: 'ollama', model: 'fixture', effort: 'medium', skipPermissions: false },
-    manager, busy: false, observers: new Set([ws]), queue: { steering: [], followUp: [] },
+    config: { name: 'fixture', workingDirectory: cwd, primaryProvider: 'ollama', primaryModel: model, primaryEffort: 'medium' },
+    primary: { provider: 'ollama', model, effort: 'medium', skipPermissions: false },
+    manager: new WorkerManager(), busy: false, observers: new Set([ws]), queue: { steering: [], followUp: [] },
     autoHandoff: { enabled: false, afterCompactions: 5, compactions: 0, fired: false },
     bgTracker: { noteBgHint: () => {}, attachParent: () => {}, detachParent: () => {} },
   } as unknown as WorkflowState;
@@ -85,18 +66,50 @@ test('saved global Ollama settings use durable Agent compaction without a worker
     handleCreateWorkflow: async () => {},
     handleHandoffRequest: async () => { throw Error('auto-handoff is off'); },
   });
-  const send = (content: string) => engine.handleUserMessage(ws, session, id, content, `input-${completed}`,
-    undefined, false, undefined, undefined, undefined, { operatorInitiated: true });
+  const send = async (content: string) => {
+    const index = requests.length;
+    await engine.handleUserMessage(ws, session, id, content, `input-${index}`,
+      undefined, false, undefined, undefined, undefined, { operatorInitiated: true });
+    assert.equal(requests.length, index + 1, `Expected one Ollama request for ${content}. Notices: ${notices.join(', ')}`);
+    const messages = requests[index];
+    assert.ok(messages.findLast(message => message.role === 'user')?.content.includes(content),
+      `Expected the latest user message to contain ${content}`);
+    return messages.find(message => message.content.startsWith('[Arco auto-compaction]'))?.content;
+  };
+  const readBoundary = () => readOllamaBoundary(cwd, id);
+  const setAutoCompaction = (enabled: boolean) =>
+    patchSettings({ ollama: { baseUrl, compaction: { enabled, threshold: 0.61, warn: 0.55, keepLast: 2 } } });
   try {
-    await patchSettings({ ollama: { compaction: { enabled: true, threshold: 0.61, warn: 0.55, keepLast: 2 } } });
+    await setAutoCompaction(true);
     await send('Initial task: use red.');
     await send('Correction: use blue.');
     await send('Keep the correction.');
-    await send('Continue.');
-    await patchSettings({ ollama: { compaction: { enabled: false, threshold: 0.61, warn: 0.55, keepLast: 2 } } });
-    await send('Continue once more.');
-    assert.equal(completed, 5);
-    assert.equal(notices.filter(notice => notice.includes('threshold 61%')).length, 2);
+    assert.equal(readBoundary(), null);
+
+    // Build replayable history first, then exercise the saved threshold in a smaller window.
+    numCtx = 13000;
+    const firstSeed = await send('Continue.');
+    const firstBoundary = readBoundary();
+    assert.ok(firstBoundary, `Expected a saved boundary under the 61% threshold with num_ctx ${numCtx}. Notices: ${notices.join(', ')}`);
+    assert.ok(firstSeed, 'the first compacted request must include a summary');
+    assert.ok(firstSeed.includes(JSON.stringify(firstBoundary.summary)), 'the first compacted request must use the saved summary');
+    assert.match(firstSeed, /Correction: use blue\./);
+
+    await setAutoCompaction(false);
+    assert.equal(await send('Continue with Auto-compaction off.'), firstSeed, 'saved Off must reuse the summary');
+    assert.deepEqual(readBoundary(), firstBoundary, 'saved Off must suppress new automatic cuts');
+
+    armOllamaForceCompact(id);
+    const nextSeed = await send('Continue after COMPACT.');
+    const nextBoundary = readBoundary();
+    assert.ok(nextBoundary && nextBoundary.throughSeq > firstBoundary.throughSeq,
+      `COMPACT must advance the boundary while saved Off. Notices: ${notices.join(', ')}`);
+    assert.ok(nextSeed, 'the manual compaction request must include a summary');
+    assert.ok(nextSeed.includes(JSON.stringify(nextBoundary.summary)), 'the manual request must use the updated summary');
+    assert.match(nextSeed, /Correction: use blue\./);
+    assert.equal(notices.filter(notice => notice.startsWith('ollama_compacted:')).length, 2);
+    assert.equal(notices.filter(notice => notice.includes('(threshold 61%)')).length, 1);
+    assert.equal(notices.filter(notice => notice.includes('(manual COMPACT)')).length, 1);
   } finally {
     await writeSettings(originalSettings);
     workflows.delete(id);
