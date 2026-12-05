@@ -489,7 +489,7 @@ async def run(base):
             await context.close()
             # Mobile view: the member strip is the one switcher. A chip shows that
             # member's conversation, also with a sheet open over it; the name is a label.
-            context, page, errors = await open_page(browser, base, 360, height=780, touch=True, mobile=True)
+            context, page, errors = await open_page(browser, base, 360, height=780, touch=True, mobile=True, antigravity=True)
             if await page.get_by_test_id('mobile-directory').count():
                 await page.get_by_test_id('mobile-cluster').first.tap()
             chips = page.get_by_test_id('mobile-member-strip').get_by_role('tab')
@@ -497,6 +497,7 @@ async def run(base):
             await chips.nth(1).tap()
             await expect(page.get_by_test_id('phone-title-name')).to_have_text('Builder')
             await expect(page.get_by_text('The workspace changes are complete.', exact=False).first).to_be_visible()
+            await expect(page.locator('aside[data-help="cluster.gemini-members"]')).to_have_count(0)
             await page.get_by_test_id('phone-panels').tap()
             await expect(page.get_by_test_id('mobile-panels')).to_be_visible()
             await chips.nth(2).tap()
@@ -511,6 +512,8 @@ async def run(base):
             context, page, errors = await open_page(browser, base, 412, height=892, touch=True, mobile=True, research=12, antigravity=True)
             if await page.get_by_test_id('mobile-directory').count():
                 await page.get_by_test_id('mobile-research-project').first.tap()
+            guidance = page.get_by_role('complementary', name='Gemini members')
+            await expect(guidance).to_contain_text('Use NUDGE or send from the member')
             await page.get_by_test_id('phone-panels').tap()
             await page.get_by_test_id('phone-panel').filter(has_text='RESULTS').tap()
             panel = page.get_by_test_id('right-panel-slide-out')

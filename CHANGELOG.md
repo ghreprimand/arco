@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Remove the Gemini members banner from ordinary clusters and reclaim its conversation space. Research keeps its wake guidance.
+
 - Resolve the Ollama context window before manual COMPACT, explain when it needs to wait, and reuse the saved Agent summary with Auto-compaction off.
 
 - Keep the operator's instructions, later corrections and earlier recaps across repeated Ollama compactions.

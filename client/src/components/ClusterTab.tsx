@@ -833,14 +833,14 @@ export function ClusterTab({
       }}
     >
       {/* Mobile view: an open panel covers the conversation, and its Auto-compaction note covers Gemini, so the notice shows once. */}
-      {geminiNames && !(phone && rightSlide) && (
+      {cluster.research && geminiNames && !(phone && rightSlide) && (
         <aside data-help="cluster.gemini-members" aria-label="Gemini members" style={{
           flexShrink: 0, maxHeight: '25%', overflowY: 'auto', overflowWrap: 'anywhere',
           padding: '6px 10px', borderBottom: '1px solid var(--color-border-hairline)',
           background: 'var(--color-bg-panel)', color: 'var(--color-fg)', fontSize: 12, lineHeight: 1.45,
         }}>
           <div><strong>Gemini members</strong> &middot; {geminiNames}</div>
-          <div>{cluster.research ? 'Use NUDGE or send from the member\'s own composer to start a turn.' : 'AUTO-PICKUP can wake Gemini for eligible incoming mail. Use NUDGE to pick up waiting mail manually.'}</div>
+          <div>Use NUDGE or send from the member&apos;s own composer to start a turn.</div>
         </aside>
       )}
       <div ref={outerContainerRef} style={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}>

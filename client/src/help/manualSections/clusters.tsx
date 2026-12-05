@@ -2278,7 +2278,7 @@ export const clusters: Section[] = [
   body: (
   <>
   <p>
-  A Gemini model (Antigravity CLI) can be a cluster member in any role, including Director. The notice above the conversation lists each Gemini member by name. Choose GEMINI as the provider when creating the cluster, in + ADD FRESH or in REPLACE.
+  A Gemini model (Antigravity CLI) can be a cluster member in any role, including Director. Choose GEMINI as the provider when creating the cluster, in + ADD FRESH or in REPLACE. In Research, the notice above the conversation lists the Gemini members and explains how to start a turn.
   </p>
   <p>
   AUTO-PICKUP can wake a Gemini member for eligible incoming mail in an ordinary cluster. SAFE can ask before Gemini reads the mail. Busy reminders and CONTINUE DIRECTOR still skip it. Mail sent by Gemini and mail in Gemini Research wait for NUDGE. Review, edit or cancel waiting mail in MAILBOX. The recipient reads it with <Code>peer_read</Code>.
