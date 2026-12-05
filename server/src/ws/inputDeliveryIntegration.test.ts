@@ -12,7 +12,26 @@ const {initWorkflowStore,replayEvents,flushAll}=await import('../workflowStore.j
 const {trackRecallFixture}=await import('../testSupport/recallFixture.test-support.js');const closeRecall=trackRecallFixture();
 const {renderTranscript}=await import('../primitives/exportContext.js');const {parseRenderedTranscript}=await import('../providers/ollama.js');
 const {buildMessagesFromReplayEvents}=await import('../providers/claude-native/resumeSummary.js');const {buildReviewContent}=await import('../primitives/reviewContent.js');
-after(async()=>{await settleProjectWrites();await closeRecall();rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
+after(async () => {
+  // Hosted Windows captures reported every case passing before the file stalled.
+  // Identify the cleanup stage or resources keeping the test process alive.
+  let stage = 'flushing project writes';
+  const report = () => process.stderr.write(`[inputDeliveryIntegration] ${stage}\n`);
+  setTimeout(() => {
+    process.stderr.write(`[inputDeliveryIntegration] stalled while ${stage}; active resources: ${JSON.stringify(process.getActiveResourcesInfo())}\n`);
+  }, 5_000).unref();
+
+  report();
+  await settleProjectWrites();
+  stage = 'closing the Recall fixture';
+  report();
+  await closeRecall();
+  stage = 'removing the temporary fixture';
+  report();
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  stage = 'waiting for the test process to exit';
+  report();
+});
 engine.initTurnEngine({previewAutoDetect:{noteAgentText(){},notePotentialDevServerStart(){}} as any,handleCreateWorkflow:async()=>{},handleHandoffRequest:async()=>{},captureCheckpoint:async()=>null});
 async function fixture(provider:'claude'|'codex'|'ollama'|'llamacpp'|'lmstudio'|'strata'|'deepseek'|'antigravity-cli'){
  const id=randomUUID(),cwd=join(root,id);mkdirSync(cwd,{recursive:true});const messages:any[]=[],pending:any[]=[];

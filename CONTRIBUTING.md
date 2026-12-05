@@ -232,7 +232,10 @@ captures each implementation once, while project race cases keep concurrent
 renames, listings and creations without repeating a load benchmark. Artifact and
 cluster-output checks retain their boundary-sized fixtures and print setup and
 request durations separately. These diagnostics distinguish fixture overhead from
-the time spent in the product without changing pass criteria.
+the time spent in the product without changing pass criteria. The input-delivery
+fixture logs cleanup stages and, if its process stays open, the active resource
+types. A per-file timeout capture can use those lines to distinguish stalled
+cleanup from a process that stays open after cleanup.
 
 Pure-logic modules ship a co-located `*.test.ts` run under the Node built-in runner: `node --conditions development --import tsx --test <file>`. Each is wired as a `test:<name>` script (root `package.json` + `server/package.json`), e.g. `npm run test:cursor-models`. Convention: add a co-located test for each new deterministic parser, budgeter, or matcher. Run the relevant `test:*` script and `npm run typecheck`; run the aggregate unit suite with `npm run test:unit`.
 
