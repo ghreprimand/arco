@@ -5,7 +5,7 @@ import { openCheckedFile } from '../checkedFile.js';
 import { FileAccessError } from '../fileAccessPolicy.js';
 import { geminiSessionKey, openGeminiArtifact } from '../providers/antigravity/artifacts.js';
 import { outputContext } from '../outputs.js';
-import { conversationScope, resolveConversationFile, type FileMatch } from './conversationFiles.js';
+import { conversationOutputContext, conversationPeerIds, conversationScope, resolveConversationFile, type FileMatch } from './conversationFiles.js';
 import { sendFileBytes } from './fileBytes.js';
 import { readExplorerHandle } from './fileRead.js';
 import { resolveBrowserRead } from './readConfinement.js';
@@ -55,7 +55,9 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     }
     const payload = mime
       ? { type: mime === 'application/pdf' ? 'pdf' : mime.split('/')[0], size, url: selectedUrl(match, 'bytes') }
-      : await readExplorerHandle(match.path, handle, size);
+      : path.extname(match.path).toLowerCase() === '.tga'
+        ? { type: 'binary' as const, size }
+        : await readExplorerHandle(match.path, handle, size);
     return json(res, 200, { ...payload, resolvedPath: match.path,
       ...(match.artifact ? { artifactOwner: match.name } : {}),
       ...(mime || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
@@ -65,26 +67,37 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
   try {
     if ((source && !viewer) || (legacyOwner && exact) || (exact && !path.isAbsolute(asked))) throw new FileAccessError();
     const key = geminiSessionKey(asked);
-    if (key !== undefined) {
-      if (!key || !viewer || legacyOwner) throw new FileAccessError();
-      // Continue serving saved Gemini outputs through the manifest. When a
-      // message has a peer sender, authorize it before using that manifest.
-      const member = source && source !== viewer ? (await conversationScope(viewer, source)).source : undefined;
-      const ctx = await outputContext(member?.cwd ?? cwd, member?.workflowId ?? viewer).catch(() => { throw new FileAccessError(); });
-      const { file, handle, info } = await openGeminiArtifact(ctx.cwd, ctx.workflowId, { key });
-      try {
-        if (exact && file !== asked) return json(res, 404, { type: 'error', error: `File not found: ${asked}.` });
-        return await respond({ path: file, workflowId: ctx.workflowId }, handle, info.size);
-      } finally { await handle.close(); }
-    }
+    if (key !== undefined && (!key || !viewer || legacyOwner || !path.isAbsolute(asked))) throw new FileAccessError();
 
     let match: FileMatch;
     const scope = viewer ? await conversationScope(viewer, source).catch(err => {
       // Older call sites can read a tracked output of a saved workflow even
       // when it has no live tab. Keep the narrow tracked-output lookup below.
-      if (err instanceof FileAccessError && !source && !legacyOwner) return undefined;
+      if (err instanceof FileAccessError && !legacyOwner && (!source || (key && source === viewer))) return undefined;
       throw err;
     }) : undefined;
+
+    if (key) {
+      // A quoted link can name another current member's output. A selected
+      // preview or download stays pinned to the owner confirmed at resolution.
+      const ids = scope ? [scope.source.workflowId, ...(exact && source ? [] : conversationPeerIds(scope))] : [viewer];
+      for (const id of ids) {
+        const ctx = await (scope
+          ? scope.member(id).then(conversationOutputContext)
+          : outputContext(cwd, id)).catch(() => null);
+        if (!ctx) continue;
+        const opened = await openGeminiArtifact(ctx.cwd, id, { key, path: asked }).catch(err => {
+          if (err instanceof FileAccessError || ['ENOENT', 'ENOTDIR'].includes(err.code)) return undefined;
+          throw err;
+        });
+        if (!opened) continue;
+        try {
+          return await respond({ path: opened.file, workflowId: id, artifact: true, name: ctx.producer }, opened.handle, opened.info.size);
+        } finally { await opened.handle.close(); }
+      }
+      throw new FileAccessError();
+    }
+
     if (scope) {
       const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner });
       if (!exact && (found.matches.length > 1 || (found.truncated && found.matches.length > 0))) {
@@ -99,9 +112,12 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
       const chosen = found.matches[0];
       if (!chosen) {
         const locations = found.searched.map(root => root.artifacts ? `${root.member.name} artifacts (${root.dir})` : root.dir);
+        if (found.recordedMembers.length) locations.push(`recorded Gemini outputs for ${found.recordedMembers.join(', ')}`);
         const search = locations.length ? ` Searched: ${[...new Set(locations)].join(', ')}.` : '';
-        const limit = found.truncated ? ' Search reached its limit. Use a more specific path.' : '';
-        return json(res, 404, { type: 'error', error: `File not found: ${asked}.${search}${limit}` });
+        const error = found.truncated
+          ? `Search incomplete: ${asked}.${search} Search reached its limit. Use a more specific path.`
+          : `File not found: ${asked}.${search}`;
+        return json(res, 404, { type: 'error', error });
       }
       match = chosen;
     } else {
@@ -111,6 +127,15 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
       match = { path: resolved };
     }
 
+    if (match.gemini) {
+      if (!scope || !match.workflowId) throw new FileAccessError();
+      const ctx = await conversationOutputContext(await scope.member(match.workflowId));
+      const key = geminiSessionKey(match.path);
+      if (!key) throw new FileAccessError();
+      const { handle, info } = await openGeminiArtifact(ctx.cwd, ctx.workflowId, { key, path: match.path });
+      try { return await respond(match, handle, info.size); }
+      finally { await handle.close(); }
+    }
     const handle = await openCheckedFile(match.path);
     try { return await respond(match, handle, (await handle.stat()).size); }
     finally { await handle.close(); }

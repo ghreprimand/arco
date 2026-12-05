@@ -1941,7 +1941,10 @@ export const miscHelp: Record<string, HelpEntry> = {
   'fileviewer.toggle-edit': {
     title: 'Edit / Lock toggle',
     body: (
-      <><p>
+      <><p>Open the exact conversation link to view a recorded Gemini output from your cluster.
+        If a filename search reaches its limit, select a listed path or use the exact path.
+        Use <strong>DOWNLOAD FILE</strong> for unsupported formats such as TGA.</p>
+        <p>
         Files open <strong>Locked</strong> (read-only) by default so you can't
         modify one by accident. Click <strong>EDIT</strong> to make the buffer
         writable in a CodeMirror editor; a <strong>SAVE</strong> button appears

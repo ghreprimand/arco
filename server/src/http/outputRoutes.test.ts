@@ -231,3 +231,78 @@ test('conversation preview seeks in authorized media and PDFs and checks access 
     await deleteCluster(cluster.clusterId);
   }
 });
+
+test('a Director can quote and reopen the exact recorded Gemini output of a peer', async () => {
+  const { collectGeminiArtifacts } = await import('../providers/antigravity/artifacts.js');
+  const [viewer, producer] = ['gemini-quote-director', 'gemini-quote-peer'];
+  for (const [id, cwd] of [[viewer, project], [producer, otherProject]]) {
+    const dir = path.join(cwd, '.arco', 'workflows', id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ name: id }));
+  }
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, producer], memberCwds: { [producer]: otherProject } });
+  workflowCwds.set(viewer, project);
+  workflowCwds.set(producer, otherProject);
+  const sessionId = 'abcdef00-0000-4000-8000-000000000001';
+  const dir = path.join(home, '.gemini', 'antigravity-cli', 'brain', sessionId, 'reports');
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'comparison.png');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  writeFileSync(file, png);
+  await collectGeminiArtifacts({ sessionId, storeCwd: otherProject, workflowId: producer });
+  const open = (target: string, extra: Record<string, string> = {}) => fetch(base + '/api/file-content?' + new URLSearchParams({
+    cwd: project, workflowId: viewer, sourceWorkflowId: viewer, path: target, ...extra,
+  }));
+  try {
+    const exact = await open(file);
+    assert.equal(exact.status, 200, 'the quoted destination must resolve through the producer record');
+    const preview = await exact.json() as { type: string; resolvedPath: string; dataUrl: string };
+    assert.equal(preview.type, 'image');
+    assert.equal(preview.resolvedPath, file);
+    assert.equal(preview.dataUrl, 'data:image/png;base64,' + png.toString('base64'));
+    const bare = await open('comparison.png');
+    assert.equal(bare.status, 200);
+    assert.equal((await bare.json() as { resolvedPath: string }).resolvedPath, file);
+    const download = await open(file, { exact: '1', download: '1', sourceWorkflowId: producer });
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+    await deleteCluster(cluster.clusterId);
+    assert.equal((await open(file, { exact: '1', sourceWorkflowId: producer })).status, 403);
+  } finally {
+    await deleteCluster(cluster.clusterId);
+    workflowCwds.delete(viewer);
+    workflowCwds.delete(producer);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a tracked nested texture resolves before the bounded walk and downloads by exact path', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const cwd = path.join(sandbox, 'large-project');
+  const id = 'texture-viewer';
+  const dir = path.join(cwd, ...Array.from({ length: 14 }, (_, i) => 'level-' + i));
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'nested-texture.tga');
+  // An uncompressed 1 by 1 BGR texture.
+  const texture = Buffer.from([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0, 0, 128, 255]);
+  writeFileSync(file, texture);
+  execFileSync('git', ['init', '-q'], { cwd });
+  execFileSync('git', ['add', '--', path.relative(cwd, file)], { cwd });
+  workflowCwds.set(id, cwd);
+  const open = (target: string) => fetch(base + '/api/file-content?' + new URLSearchParams({ cwd, workflowId: id, path: target }));
+  try {
+    const response = await open('nested-texture.tga');
+    assert.equal(response.status, 200, 'tracked texture must be found despite the walk depth limit');
+    const body = await response.json() as { type: string; truncated: boolean; choices: Array<{ resolvedPath: string; readUrl: string }> };
+    assert.equal(body.type, 'choices');
+    assert.equal(body.truncated, true);
+    assert.deepEqual(body.choices.map(choice => choice.resolvedPath), [file]);
+    const selected = await (await fetch(base + body.choices[0].readUrl)).json() as { type: string; resolvedPath: string; downloadUrl: string };
+    assert.equal(selected.type, 'binary');
+    assert.equal(selected.resolvedPath, file);
+    assert.deepEqual(Buffer.from(await (await fetch(base + selected.downloadUrl)).arrayBuffer()), texture);
+    const incomplete = await open('other-texture.tga');
+    assert.match((await incomplete.json() as { error: string }).error, /^Search incomplete: other-texture.tga\./);
+  } finally {
+    workflowCwds.delete(id);
+  }
+});

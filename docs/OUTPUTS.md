@@ -10,7 +10,11 @@ PDFs display in the viewer with a height that accounts for interface text size.
 Peer messages keep their line breaks and file links. On desktop, audio opens in a compact viewer and
 video fits a larger viewing area without cropping. Resizing and **Reset size**
 use separate saved sizes for audio, video and documents. Use **DOWNLOAD FILE**
-when a browser cannot display a file. Missing files report where Arco looked.
+when a browser cannot display a file, including TGA textures. A quoted link can open
+the exact Gemini output recorded for another member of the same cluster. A
+filename search checks recorded outputs and tracked project files before walking
+folders. If the search reaches its limit, use the exact path or select one of the
+matches already found. Missing files report where Arco looked.
 
 Open **Workspace > Files > Outputs** in a workflow or cluster. Outputs stays
 available after a generated-file preview is dismissed. **View in Outputs** on an

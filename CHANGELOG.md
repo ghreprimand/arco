@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Open quoted Gemini outputs from the same cluster, and find tracked nested files before the conversation search reaches its limit.
+
 ## v0.2.7 - 2026-12-04
 
 - Directors follow operator and project instructions on long checks and when to end a turn.

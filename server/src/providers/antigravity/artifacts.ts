@@ -98,24 +98,31 @@ export async function collectGeminiArtifacts(opts: { sessionId: string; storeCwd
 }
 
 const idFor = (key: string) => 'gemini-' + digest(key);
-export async function listGeminiArtifacts(cwd: string, workflowId: string) {
+export async function listGeminiArtifacts(cwd: string, workflowId: string, byName?: { name: string; limit: number }) {
   const keys = await names(await manifest(cwd, workflowId));
   const rows = [];
   if (keys.length) {
     const root = await brainRoot();
+    const basenameKey = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
     for (const key of keys) {
+      if (byName && basenameKey(path.posix.basename(key)) !== basenameKey(byName.name)) continue;
       const opened = await openArtifact(root, key).catch(() => null);
       if (!opened) continue;
       await opened.handle.close();
       rows.push({ id: idFor(key), path: opened.file, name: path.basename(opened.file), size: opened.info.size, mtime: opened.info.mtimeMs });
+      if (byName && rows.length >= byName.limit) break;
     }
   }
   return rows;
 }
 
-export async function openGeminiArtifact(cwd: string, workflowId: string, selector: { key: string } | { id: string }) {
+export async function openGeminiArtifact(cwd: string, workflowId: string, selector: { key: string; path?: string } | { id: string }) {
   const keys = await names(await manifest(cwd, workflowId));
   const key = keys.find(item => 'key' in selector ? item === selector.key : idFor(item) === selector.id);
   if (!key) throw new FileAccessError();
-  return { ...await openArtifact(await brainRoot(), key), id: idFor(key) };
+  const root = await brainRoot();
+  if ('path' in selector && selector.path && path.relative(path.join(root, ...key.split('/')), selector.path) !== '') {
+    throw new FileAccessError();
+  }
+  return { ...await openArtifact(root, key), id: idFor(key) };
 }

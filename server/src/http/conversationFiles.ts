@@ -2,6 +2,10 @@ import path from 'node:path';
 import { opendir } from 'node:fs/promises';
 import * as clusters from '../clusterStore.js';
 import { createReadAccessContext, FileAccessError, isPathWithin, safeDirectory, type ReadAccessContext } from '../fileAccessPolicy.js';
+import { runGit } from '../git.js';
+import { outputContext } from '../outputs.js';
+import { readOutputIndex } from '../outputStore.js';
+import { listGeminiArtifacts } from '../providers/antigravity/artifacts.js';
 import { artifactsDir } from '../workers/limits.js';
 import { resolveBoundCwd } from './writeConfinement.js';
 import { resolveBrowserRead } from './readConfinement.js';
@@ -30,6 +34,7 @@ export interface FileMatch {
   workflowId?: string;
   name?: string;
   artifact?: boolean;
+  gemini?: boolean;
 }
 
 const missing = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '');
@@ -63,7 +68,20 @@ export async function conversationScope(viewerId: string, sourceId: string) {
   return { source, member, memberIds: cluster?.members ?? [viewerId], clustered: !!cluster };
 }
 
-type ConversationScope = Awaited<ReturnType<typeof conversationScope>>;
+export type ConversationScope = Awaited<ReturnType<typeof conversationScope>>;
+
+// Validate the output store against the member's cluster/workflow binding.
+export async function conversationOutputContext(member: Member) {
+  const ctx = await outputContext(member.cwd, member.workflowId);
+  if (path.relative(member.canonicalCwd, safeDirectory(ctx.cwd)) !== '') throw new FileAccessError();
+  return ctx;
+}
+
+export function conversationPeerIds(scope: ConversationScope): string[] {
+  return scope.memberIds.filter(id => id !== scope.source.workflowId).slice(0, MAX_PEERS);
+}
+
+const nameKey = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name;
 
 function projectRoot(member: Member): SearchRoot { return { dir: member.canonicalCwd, member, artifacts: false }; }
 function artifactRoot(member: Member): SearchRoot {
@@ -107,7 +125,7 @@ async function exactFile(file: string, member: Member, scope: ConversationScope,
   return realOwner ? checkArtifact(real, realOwner, scope, access) : { path: real, workflowId: member.workflowId };
 }
 
-interface SearchResult { matches: FileMatch[]; searched: SearchRoot[]; truncated: boolean }
+interface SearchResult { matches: FileMatch[]; searched: SearchRoot[]; recordedMembers: string[]; truncated: boolean }
 interface SearchBudget { entries: number; truncated: boolean }
 
 // Directory enumeration is bounded across the whole request. Listings don't
@@ -130,7 +148,7 @@ async function searchName(root: SearchRoot, name: string, access: ReadAccessCont
         if (entry.name.startsWith('.') || ['node_modules', 'raw-tools'].includes(entry.name.toLowerCase())) continue;
         const file = path.join(dir, entry.name);
         if (entry.isDirectory()) await walk(file, depth + 1);
-        else if (entry.isFile() && (process.platform === 'win32' ? entry.name.toLowerCase() === name.toLowerCase() : entry.name === name)) {
+        else if (entry.isFile() && nameKey(entry.name) === nameKey(name)) {
           const resolved = await access.confinedPath(file, [root.dir]).catch(err => {
             if (missing(err) || err instanceof FileAccessError) return undefined;
             throw err;
@@ -156,7 +174,7 @@ export async function resolveConversationFile(asked: string, scope: Conversation
   const bare = !/[\\/]/.test(asked) && !asked.startsWith('.');
   if (options.legacyOwner && (!bare || !scope.clustered || !scope.memberIds.includes(options.legacyOwner))) throw new FileAccessError();
 
-  const result: SearchResult = { matches: [], searched: [], truncated: false };
+  const result: SearchResult = { matches: [], searched: [], recordedMembers: [], truncated: false };
   const matches = new Map<string, FileMatch>();
   const budget: SearchBudget = { entries: 0, truncated: false };
   const project = projectRoot(source);
@@ -183,11 +201,50 @@ export async function resolveConversationFile(asked: string, scope: Conversation
     }
   }
 
+  // Direct path evidence survives an incomplete tree walk. Git returns only
+  // matching tracked paths; the bounded output index also supplies untracked
+  // files produced by the source workflow. Both are still ordinary checked reads.
+  const probeProjectName = async () => {
+    const pattern = asked.replace(/[?*\[]/g, char => `[${char}]`);
+    const magic = process.platform === 'win32' ? 'glob,icase' : 'glob';
+    const [tracked, published] = await Promise.all([
+      runGit(project.dir, ['ls-files', '-z', '--', `:(${magic})**/${pattern}`]),
+      readOutputIndex(source.cwd, source.workflowId).catch(() => null),
+    ]);
+    const candidates = new Set([
+      ...tracked.stdout.split('\0').filter(Boolean).map(file => path.resolve(project.dir, file)),
+      ...(published?.entries.flatMap(entry => entry.path && nameKey(path.basename(entry.path)) === nameKey(asked) ? [entry.path] : []) ?? []),
+    ]);
+    let checked = 0;
+    for (const file of candidates) {
+      if (matches.size >= MAX_CHOICES || checked >= MAX_CHOICES * 4) { budget.truncated = true; break; }
+      const relative = path.relative(project.dir, file);
+      if (!relative || !isPathWithin(project.dir, file) || nameKey(path.basename(file)) !== nameKey(asked)
+          || relative.split(path.sep).some(part => part.startsWith('.') || ['node_modules', 'raw-tools'].includes(part.toLowerCase()))) continue;
+      checked++;
+      await probe(async () => exactFile(await access.confinedPath(file, [project.dir]), source, scope, access), true);
+    }
+  };
+
+  const probeGeminiName = async (roots: SearchRoot[]) => {
+    for (const { member } of roots) {
+      if (matches.size >= MAX_CHOICES) { budget.truncated = true; break; }
+      const ctx = await conversationOutputContext(member).catch(() => null);
+      if (!ctx) continue;
+      result.recordedMembers.push(member.name);
+      const rows = await listGeminiArtifacts(ctx.cwd, ctx.workflowId, { name: asked, limit: MAX_CHOICES + 1 }).catch(() => []);
+      for (const row of rows) {
+        if (matches.size >= MAX_CHOICES) { budget.truncated = true; break; }
+        matches.set(row.path, { path: row.path, workflowId: member.workflowId, name: member.name, artifact: true, gemini: true });
+      }
+    }
+  };
+
   const peerRoots = async (): Promise<SearchRoot[]> => {
     const ids = options.legacyOwner ? [options.legacyOwner] : scope.memberIds.filter(id => id !== source.workflowId);
     if (ids.length > MAX_PEERS) budget.truncated = true;
     const roots: SearchRoot[] = [];
-    for (const id of ids.slice(0, MAX_PEERS)) {
+    for (const id of options.legacyOwner ? ids : conversationPeerIds(scope)) {
       const member = await scope.member(id).catch(err => {
         if (err instanceof FileAccessError || missing(err)) return null;
         throw err;
@@ -197,7 +254,7 @@ export async function resolveConversationFile(asked: string, scope: Conversation
     return roots;
   };
 
-  const search = async (roots: SearchRoot[], projectFallback?: SearchRoot) => {
+  const probeRoots = async (roots: SearchRoot[]) => {
     for (const root of roots) {
       const target = path.resolve(root.dir, asked);
       if (!isPathWithin(root.dir, target)) continue;
@@ -208,8 +265,9 @@ export async function resolveConversationFile(asked: string, scope: Conversation
         return;
       }
     }
-    if (!bare) return;
-    for (const root of projectFallback ? [...roots, projectFallback] : roots) {
+  };
+  const walkRoots = async (roots: SearchRoot[]) => {
+    for (const root of roots) {
       await searchName(root, asked, access, matches, budget);
       if (budget.entries >= MAX_ENTRIES || matches.size >= MAX_CHOICES) {
         budget.truncated = true;
@@ -218,14 +276,23 @@ export async function resolveConversationFile(asked: string, scope: Conversation
     }
   };
 
-  if (options.legacyOwner) {
-    await search(await peerRoots());
-    if (!matches.size) throw new FileAccessError();
-  } else if (options.sourceKnown) {
-    await search([artifacts], project);
-    if (!matches.size) await search(await peerRoots());
-  } else {
-    await search([artifacts, ...await peerRoots()], project);
+  const peers = await peerRoots();
+  const roots = options.legacyOwner ? peers : [artifacts, ...peers];
+  if (!bare && options.sourceKnown && !options.legacyOwner) {
+    await probeRoots([artifacts]);
+    if (!matches.size) await probeRoots(peers);
+    return finish();
   }
+  await probeRoots(roots);
+  if (bare) {
+    if (!options.legacyOwner) await probeProjectName();
+    await probeGeminiName(roots);
+    if (options.legacyOwner) await walkRoots(peers);
+    else if (options.sourceKnown) {
+      await walkRoots([artifacts, project]);
+      if (!matches.size) await walkRoots(peers);
+    } else await walkRoots([...roots, project]);
+  }
+  if (options.legacyOwner && !matches.size) throw new FileAccessError();
   return finish();
 }
