@@ -602,7 +602,7 @@ function AutoCompactionSection({ job, onUpdatePrimary }: {
     || ((provider === 'ollama' || provider === 'antigravity-cli') && job.config.kind !== 'chat');
   return <section data-help="rightpanel.config.auto-compaction" style={{ marginTop: 18, fontSize: 11, color: 'var(--color-fg)' }}>
     <div className="display-font">AUTO-COMPACTION</div>
-    <p>Compaction summarizes older context in place. Fold creates a deterministic digest; handoff starts a fresh session. Codex needs an existing app-server thread. Ollama compacts before the next turn using its configured context window; completed executions are summarized durably. Legacy or partial history without a safe boundary defers compaction. Auto-handoff below counts these compactions and hands off after the number set there; manual handoff remains available. Unknown usage does not trigger this policy.</p>
+    <p>Compaction summarizes older context in place. Fold creates a deterministic digest; handoff starts a fresh session. Codex needs an existing app-server thread. Ollama Agent manual compaction starts when the tab is idle and uses the effective context window; completed executions are summarized durably. Legacy or partial history without a safe boundary defers compaction. Auto-handoff below counts these compactions and hands off after the number set there; manual handoff remains available. Unknown usage does not trigger this policy.</p>
     {provider === 'antigravity-cli' && supported && <p>Arco sends /compact after a Gemini turn reaches the selected threshold. Off leaves Gemini&apos;s own compaction enabled.</p>}
     {!supported && <p>Automatic compaction is unavailable for this provider or transport. Handoff remains available.</p>}
     <label className="arco-field-label">Policy <select title="Provider: Claude CLI, Codex and Gemini compact themselves; Claude Native and Ollama compact automatically near the limit." className="arco-field" aria-label="Worker auto-compaction" value={own ? own.enabled ? 'on' : 'off' : 'inherit'} onChange={(e) => onUpdatePrimary({ autoCompaction: e.target.value === 'inherit' ? null : { enabled: e.target.value === 'on', thresholdPercent: effective?.thresholdPercent ?? 80 } })}>
@@ -2523,7 +2523,7 @@ function OllamaCompactionSection() {
         <span style={{ color: 'var(--color-fg-muted)' }}>Enable auto-compaction</span>
       </label>
       <div style={{ fontSize: '10px', color: 'var(--color-fg-muted)', fontFamily: 'var(--font-body)', lineHeight: 1.5, marginBottom: '8px' }}>
-        These global settings apply when an Ollama Agent uses its saved defaults, and to Ollama Chat. COMPACT forces a cut on the next turn. Agent tabs retain the recap across turns.
+        These global settings apply when an Ollama Agent uses its saved defaults, and to Ollama Chat. COMPACT starts a cut when the Agent tab is idle. Agent tabs retain the recap across turns. Ollama Chat applies COMPACT to the next message.
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-body)' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--color-fg-muted)' }}>

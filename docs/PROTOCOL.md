@@ -805,8 +805,10 @@ Handler (`server/src/ws/compactHandlers.ts`) gates on provider + `!wf.busy`
   cluster prefix so Cursor's slash dispatcher recognizes it. Cursor persists
   the resulting summary in the same ACP session. The composer also routes a
   typed `/compress` through this handler.
-- **Ollama:** arms a one-shot force-compact for the next real turn because the
-  worker is stateless between turns; the next turn emits the durable result.
+- **Ollama Agent:** starts now if idle or queues one cut for the active turn
+  boundary. Progress and estimates are system notices. A successful cut saves
+  a validated boundary before emitting a compact action. **Ollama Chat** arms
+  a one-shot request-only cut for the next message.
 
 While it runs the tab is locked via a **transient** (not persisted)
 `primary_turn_started` / `primary_turn_ended` pair - a textless compact turn is

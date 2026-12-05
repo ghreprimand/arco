@@ -29,6 +29,10 @@ import { isIsolatedAccessMode, resolveOutputStyle } from '@arco/shared';
 import type { Session } from '../workflows/types.js';
 import {
   claimBusy,
+  queueOllamaCompaction,
+  trackOllamaCompaction,
+  isOllamaCompacting,
+  finishOllamaCompaction,
   ownsBusy,
   drainQueueIfIdle,
   maybeAutoContinueAfterCompact,
@@ -43,10 +47,93 @@ import { compactCodexAppServerThread } from '../providers/codex-appserver/index.
 import { compactClaudeNativeWorker, foldClaudeNativeWorker, serverFoldClaudeNativeWorker } from '../providers/claude-native/index.js';
 import { isChatWorkflow } from '../chatMode.js';
 import { compactCursorAcpThread } from '../providers/cursor/index.js';
+import { OllamaWorkerProcess } from '../providers/ollama.js';
+import { replayEvents } from '../workflowStore.js';
+import type { WorkflowState } from '../workflows/types.js';
 import { armOllamaForceCompact } from '../providers/ollamaForceCompact.js';
 import { resolveProviderAccount } from '../providerAccounts.js';
 import { readSettings } from '../settings.js';
 import * as clusterStore from '../clusterStore.js';
+
+async function compactOllamaAgent(
+  workflowId: string,
+  wf: WorkflowState,
+  claimGuard?: (claim: () => number) => Promise<number | false>,
+): Promise<void> {
+  const emit = (content: string) => broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content });
+  const cwd = workflowCwds.get(workflowId) ?? wf.config.workingDirectory;
+  if (!cwd || wf.config.incognito) {
+    emit('Ollama manual compaction deferred: this tab has no saved transcript. Use COMPACT in a saved Agent tab.');
+    return;
+  }
+  const model = wf.primary.model;
+  const sessionId = wf.primarySessionId;
+  const params = wf.config.ollamaParams;
+  const sameConversation = () => workflows.get(workflowId) === wf && wf.primary.provider === 'ollama'
+    && wf.primary.model === model && wf.primarySessionId === sessionId
+    && (workflowCwds.get(workflowId) ?? wf.config.workingDirectory) === cwd && wf.config.ollamaParams === params;
+  const run = async () => {
+    if (!sameConversation()) {
+      if (workflows.get(workflowId) === wf) {
+        emit('Ollama manual compaction deferred: the tab configuration changed. Click COMPACT again.');
+        await drainQueueIfIdle(workflowId);
+      }
+      return;
+    }
+    if (wf.busy) return;
+    const abort = new AbortController();
+    const claim = () => {
+      const token = claimBusy(wf, false);
+      trackOllamaCompaction(wf, abort);
+      return token;
+    };
+    const token = claimGuard ? await claimGuard(claim) : claim();
+    if (token === false || !ownsBusy(wf, token)) return;
+    const stillOwner = () => sameConversation() && ownsBusy(wf, token);
+    const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
+    let saved = false;
+    publishActivity({ kind: 'worker_compaction_started', workflowId, clusterId });
+    try {
+      broadcastTransient(workflowId, { type: 'primary_turn_started', workflowId, startedAt: Date.now() });
+      void notifyClusterStateForWorkflow(workflowId);
+      emit('Ollama manual compaction: reading saved history and checking the context window.');
+      const events = await replayEvents(cwd, workflowId, 0);
+      const worker = new OllamaWorkerProcess(workflowId, {
+        workflowId, provider: 'ollama', model, effort: wf.primary.effort, cwd, ollamaParams: params,
+        ollamaReplay: { events, activeInputSeqs: [], stillOwner },
+      });
+      await worker.compactSettledHistory(abort.signal, notice => {
+        if (!stillOwner()) return;
+        emit(notice);
+        if (notice.startsWith('ollama_compacted:')) {
+          saved = true;
+          broadcastWorkflow(workflowId, {
+            type: 'ctx_action', workflowId, action: 'compact', trigger: 'operator', detail: 'Saved Ollama Agent recap',
+          });
+        }
+      });
+      if (ownsBusy(wf, token) && !stillOwner()) emit('Ollama manual compaction deferred: the tab configuration changed. Click COMPACT again.');
+    } catch {
+      if (ownsBusy(wf, token)) emit('Ollama manual compaction failed while reading history or checking Ollama. Check the tab and Ollama host, then click COMPACT again. The original transcript is kept.');
+    } finally {
+      finishOllamaCompaction(wf, abort);
+      const released = releaseBusy(wf, token, 'finished', false);
+      publishActivity({ kind: saved ? 'worker_compaction_finished' : 'worker_compaction_failed', workflowId, clusterId });
+      if (released) {
+        broadcastTransient(workflowId, { type: 'primary_turn_ended', workflowId, endedAt: Date.now() });
+        void notifyClusterStateForWorkflow(workflowId);
+        await drainQueueIfIdle(workflowId);
+      }
+    }
+  };
+  if (isOllamaCompacting(wf)) return;
+  if (!wf.busy) {
+    await run();
+  } else if (!claimGuard && queueOllamaCompaction(wf, () => void run().catch(() =>
+    emit('Ollama manual compaction deferred: the tab could not be locked. Click COMPACT again.')))) {
+    emit('Ollama manual compaction queued. It will start when the current turn finishes.');
+  }
+}
 
 export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg: CompactWorkflowMessage,
   claimGuard?: (claim: () => number) => Promise<number | false>, autoDetail?: string, onSuccess?: () => void): Promise<void> {
@@ -61,23 +148,19 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
     send(ws, { type: 'error', message: 'Native compact is available on Codex, Cursor, Claude Native, Ollama, and Antigravity — use Handoff on other providers.' });
     return;
   }
+  if (provider === 'ollama' && !isChatWorkflow(wf.config) && !wf.config.voiceOperator) {
+    await compactOllamaAgent(workflowId, wf, claimGuard);
+    return;
+  }
   if (wf.busy) {
     send(ws, { type: 'error', message: 'Agent is busy — wait for the turn to finish, then compact.' });
     return;
   }
 
-  // WP3 — Ollama: the worker is stateless per turn (it rebuilds its messages
-  // from the replayed transcript each run()), so there is no resident session to
-  // compact in place between turns like Claude Native / Codex app-server. Instead
-  // arm a one-shot "compact at the front of the next turn" flag and tell the
-  // operator honestly that it'll fire on their next message. No busy-lock / no
-  // worker round-trip here — there's no worker running. The forced compaction's
-  // own ollama_compacted / nothing-to-compact notice lands in events.jsonl when
-  // the next turn runs (the durable, reversible record).
+  // Ollama Chat retains its request-only cut on the next message.
   if (provider === 'ollama') {
     if (claimGuard && await claimGuard(() => 0) === false) return;
     armOllamaForceCompact(workflowId);
-    wf.ollamaForceCompactNextTurn = true;
     broadcastWorkflow(workflowId, {
       type: 'ctx_action',
       workflowId,
@@ -88,9 +171,7 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
     broadcastWorkflow(workflowId, {
       type: 'system_notice',
       workflowId,
-      content: isChatWorkflow(wf.config)
-        ? '[ollama] Compaction armed — it will run at the start of your next message. The local model has no resident session to compact between turns, so the cut happens on the next turn rather than immediately.'
-        : '[ollama] Compaction armed for your next message. Arco will report whether the cut was applied or deferred.',
+      content: '[ollama] Compaction armed — it will run at the start of your next message. The local model has no resident session to compact between turns, so the cut happens on the next turn rather than immediately.',
     });
     void notifyClusterStateForWorkflow(workflowId);
     return;

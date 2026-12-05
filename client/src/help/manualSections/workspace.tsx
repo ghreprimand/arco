@@ -517,8 +517,8 @@ export const workspace: Section[] = [
             A <Code>COMPACT</Code> button - summarizes the conversation in place
             and continues with a smaller prompt; same idea as Claude Code&apos;s{' '}
             <Code>/compact</Code>. (Claude Native, Codex app-server and
-            Ollama, each via their native compaction path; on Antigravity CLI
-            it sends <Code>/compact</Code> to the current Gemini session.)
+            Ollama and Gemini.) An Ollama Agent tab compacts when clicked or at
+            the end of the active turn. Check the conversation for the result.
           </li>
           <li>
             A tool-<Code>POSTURE</Code> button - cycles full / coding / review /

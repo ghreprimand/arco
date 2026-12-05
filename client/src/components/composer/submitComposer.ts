@@ -6,7 +6,7 @@ import { mergeDraftSkillPicks, clearDraftSkillPicks, type DraftSkillPick } from 
 type Store = ReturnType<typeof useAppStore.getState>;
 type SubmitOptions = Pick<Props, 'onCompact' | 'onUpdatePrimary' | 'onArmPlanMode' | 'onSend'> & {
   kind?: 'steer' | 'follow-up' | 'interrupt';
-  compactAvailable: boolean; isCompacting: boolean; uploading: boolean; readDraft: () => string;
+  compactAvailable: boolean; queuesCompact?: boolean; isCompacting: boolean; uploading: boolean; readDraft: () => string;
   attachments: DraftAttachment[]; provider: string; isBusy: boolean; job: JobState;
   addMessage: Store['addMessage']; clearAttachments: Store['clearAttachments'];
   setValue: (value: string) => void; planModeArmed: boolean; planModeToggleVisible: boolean;
@@ -28,7 +28,7 @@ const TUI_ONLY_SLASH_COMMANDS = new Set([
 ]);
 
 // All send-time routing and side effects live at this seam.
-export function submitComposer({ kind, compactAvailable, isCompacting, uploading, readDraft, attachments, provider, isBusy,
+export function submitComposer({ kind, compactAvailable, queuesCompact, isCompacting, uploading, readDraft, attachments, provider, isBusy,
   onCompact, addMessage, job, setValue, clearAttachments, onUpdatePrimary, planModeArmed,
   planModeToggleVisible, onArmPlanMode, setPlanModeArmed, onSend, pickedSkills, readPickedSkills, setPickedSkills }: SubmitOptions): void {
     // Phase 3 — block sends while compacting; the worker has no history to
@@ -69,7 +69,7 @@ export function submitComposer({ kind, compactAvailable, isCompacting, uploading
       return;
     }
     if (slashMatch?.[1] === 'compact' && compactAvailable && onCompact) {
-      if (isBusy) {
+      if (isBusy && !queuesCompact) {
         addMessage(job.id, { id: crypto.randomUUID(), role: 'system', content: 'Compaction runs between turns. Wait for the current turn to finish, then use /compact or COMPACT.', isStreaming: false, timestamp: Date.now() });
         return;
       }

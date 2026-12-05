@@ -4,6 +4,8 @@ import { LocalMcp } from './localMcp.js';
 import { prepareProviderAttachments, ollamaVisionMessages, type ProviderImage } from './providerFileContent.js';
 import { TRANSCRIPT_JSON_HEADER } from './renderedTranscript.js';
 import { compactDurableOllama } from './ollamaDurableCompaction.js';
+import { projectOllamaHistory } from './ollamaExecutionHistory.js';
+import { renderTranscript } from '../primitives/exportContext.js';
 import { parseComputerHistory } from '../voice/history.js';
 import { computerToolDefinitions, executeComputerTool } from '../voice/toolDefinitions.js';
 import { EventEmitter } from 'events';
@@ -46,7 +48,7 @@ import {
   type CompactMessage,
   type CompactionConfig,
 } from './ollamaRecovery.js';
-import { consumeOllamaForceCompact, hasOllamaForceCompact } from './ollamaForceCompact.js';
+import { consumeOllamaForceCompact } from './ollamaForceCompact.js';
 import { runUtilitySummaryJob, resolveUtilityConfig, type UtilityMessage } from './ollamaUtility.js';
 import { loadEffectivePrompt as loadCompactionFraming } from '../handoffPrompts.js';
 import type {
@@ -232,6 +234,49 @@ export async function getOllamaBackends(): Promise<{
   // Degenerate one-backend case — the legacy cascade (baseUrl may be a ref).
   const base = await resolveOllamaBaseRef(settings.ollama?.baseUrl);
   return { backends: [singleBackend(base)], modelHostMap };
+}
+
+function backendServesModel(
+  b: ResolvedBackend, requested: string, modelHostMap: Record<string, string[]>, models: ReadonlyMap<string, string[] | null>,
+): boolean | undefined {
+  const installed = models.get(b.baseUrl);
+  if (installed === undefined) return undefined; // not probed yet → optimistic
+  if (installed === null) return undefined; // probe failed → optimistic (request reveals truth)
+  // Affinity hint: if the operator pinned this model to specific labels and
+  // this backend isn't one of them, exclude it (hint narrows only).
+  const lc = requested.toLowerCase();
+  for (const [pat, labels] of Object.entries(modelHostMap)) {
+    if (lc.includes(pat.toLowerCase()) || pat.toLowerCase().includes(lc)) {
+      if (!labels.includes(b.label)) return false;
+    }
+  }
+  // Fuzzy-match the requested alias against installed tags (same rule as
+  // resolveOllamaModel — colon-form is exact, alias is substring).
+  if (requested.includes(':')) return installed.includes(requested);
+  return installed.some((n) => n.toLowerCase().includes(lc));
+}
+
+function utilityEvidence(m: CompactMessage): UtilityMessage {
+  let content = typeof m.content === 'string' ? m.content : '';
+  if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
+    const calls = m.tool_calls
+      .map((tc) => `${tc.function.name}(${safeStringifyArgs(tc.function.arguments)})`)
+      .join(', ');
+    content = content ? `${content}\n[tool calls: ${calls}]` : `[tool calls: ${calls}]`;
+  }
+  const role: UtilityMessage['role'] = m.role === 'tool' ? 'assistant' : m.role;
+  if (m.role === 'tool') content = 'Historical tool output:\n' + content;
+  return { role, content: content || `[${m.role} turn]` };
+}
+
+function* splitUtf8(content: string, maxBytes: number): Generator<string> {
+  const buffer = Buffer.from(content, 'utf8');
+  for (let start = 0; start < buffer.length;) {
+    let end = Math.min(start + maxBytes, buffer.length);
+    while (end < buffer.length && (buffer[end] & 0xc0) === 0x80) end--;
+    yield buffer.toString('utf8', start, end);
+    start = end;
+  }
 }
 
 // Ollama's tool_call shape on the wire — OpenAI-compatible. The Claude
@@ -1276,23 +1321,7 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     const effectiveWindows = ctx.effectiveWindows ??= new Map<string, number>();
     // Models known to be served by a host per its /api/tags (+ the affinity
     // hint). `undefined` from the helper means "unknown" → optimistic.
-    const servesModel = (b: ResolvedBackend): boolean | undefined => {
-      const installed = ctx.modelCache.get(b.baseUrl);
-      if (installed === undefined) return undefined; // not probed yet → optimistic
-      if (installed === null) return undefined; // probe failed → optimistic (request reveals truth)
-      // Affinity hint: if the operator pinned this model to specific labels and
-      // this backend isn't one of them, exclude it (hint narrows only).
-      const lc = requested.toLowerCase();
-      for (const [pat, labels] of Object.entries(modelHostMap)) {
-        if (lc.includes(pat.toLowerCase()) || pat.toLowerCase().includes(lc)) {
-          if (!labels.includes(b.label)) return false;
-        }
-      }
-      // Fuzzy-match the requested alias against installed tags (same rule as
-      // resolveOllamaModel — colon-form is exact, alias is substring).
-      if (requested.includes(':')) return installed.includes(requested);
-      return installed.some((n) => n.toLowerCase().includes(lc));
-    };
+    const servesModel = (backend: ResolvedBackend) => backendServesModel(backend, requested, modelHostMap, ctx.modelCache);
 
     // Probe model lists for all backends ONCE per turn, in parallel, so the
     // first selection has real serves-model knowledge (a single-backend setup
@@ -1651,30 +1680,107 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     if (!cwd || !workflowId || !ollamaReplay || ollamaFormat || voiceOperator || !ollamaReplay.stillOwner()) return;
 
     const config = await this.compactionConfig();
-    let window = effectiveNumCtx(this.config.ollamaParams, showMeta);
-    const manual = hasOllamaForceCompact(workflowId);
-    if (manual && window === undefined) {
-      const measured = await loadedContextLength(model, base);
-      if (measured !== null) {
-        measuredLoadedCtx.set(loadedCtxKey(base, model), measured);
-        showMeta.loadedCtx = measured;
-        window = measured;
-      }
-    }
+    const window = effectiveNumCtx(this.config.ollamaParams, showMeta);
     if (this.abortController?.signal.aborted || !ollamaReplay.stillOwner()) return;
-    if (manual && window === undefined) {
-      this.emit('system_notice', 'Ollama manual compaction deferred: the context window is unavailable. COMPACT is still armed and will retry on your next message. If this persists, check the model context setting or use HANDOFF.');
-    }
-
-    const forced = manual && window !== undefined && consumeOllamaForceCompact(workflowId);
     const vision = showMeta.capabilities?.includes('vision') === true;
     await compactDurableOllama({
       messages: messages as CompactMessage[], context: ollamaReplay, cwd, workflowId, config, window,
       parse: (text) => parseRenderedTranscript(text) as CompactMessage[],
       estimate: (stack) => estimatePromptTokens({ messages: ollamaVisionMessages(stack as OllamaChatMessage[], vision), tools }),
       summarize: (older, continuity) => this.produceCompactionSummary(older, config, continuity),
-      emit: (notice) => this.emit('system_notice', notice), signal: this.abortController?.signal, forced,
+      emit: (notice) => this.emit('system_notice', notice), signal: this.abortController?.signal,
     });
+  }
+
+  // A manual Agent cut reconstructs the settled history without opening the
+  // tool registry, sending a primary request, or creating a user turn.
+  async compactSettledHistory(signal: AbortSignal, emit: (notice: string) => void): Promise<void> {
+    const { cwd, workflowId, model, ollamaReplay } = this.config;
+    if (!cwd || !workflowId || !ollamaReplay) throw new Error('Missing Ollama history identity');
+    const projected = projectOllamaHistory(ollamaReplay.events, workflowId, [], true, true);
+    const messages = parseRenderedTranscript(renderTranscript(projected.events, {
+      preserveThinking: true, separateFileContext: true,
+    }).trim());
+    const config = await this.compactionConfig();
+    const { backends, modelHostMap } = await getOllamaBackends();
+    const catalog = new Map(await Promise.all(backends.map(async backend =>
+      [backend.baseUrl, await fetchBackendModels(backend.baseUrl)] as const)));
+    const backend = selectBackend({
+      backends, exclude: new Set(), now: Date.now(), rng: this.rng,
+      servesModel: backend => backendServesModel(backend, model, modelHostMap, catalog),
+    })?.backend;
+    let window: number | undefined;
+    let vision = false;
+    if (backend && !signal.aborted && ollamaReplay.stillOwner()) {
+      const base = backend.baseUrl;
+      const resolvedModel = await resolveOllamaModel(model, base);
+      const meta = await fetchModelShowMetadataRaw(resolvedModel, base);
+      window = effectiveNumCtx(this.config.ollamaParams, meta);
+      if (window === undefined) {
+        window = (await loadedContextLength(resolvedModel, base)) ?? undefined;
+        if (window !== undefined) measuredLoadedCtx.set(loadedCtxKey(base, resolvedModel), window);
+      }
+      vision = meta.capabilities.includes('vision');
+    }
+    await compactDurableOllama({
+      messages, context: ollamaReplay, cwd, workflowId, config, window, projected,
+      parse: parseRenderedTranscript,
+      estimate: stack => stack.length ? estimatePromptTokens({ messages: ollamaVisionMessages(stack as OllamaChatMessage[], vision) }) : 0,
+      summarize: (older, continuity, recapBudget) => this.summarizeSettledHistory(older, config, continuity, recapBudget, signal, emit),
+      forced: true, settled: true, emit, signal,
+    });
+  }
+
+  private async summarizeSettledHistory(
+    older: CompactMessage[], config: CompactionConfig, continuity: string, recapBudget: number,
+    signal: AbortSignal, emit: (notice: string) => void,
+  ): Promise<{ text: string; source: string } | null> {
+    // Keep room for the pinned input records and prior recap in utility jobs.
+    // Process oversized individual messages in order as well as long histories.
+    const chunkBytes = 6_000;
+    let chunk: CompactMessage[] = [];
+    let bytes = 0;
+    let count = 0;
+    let source = '';
+    let recap = '';
+    let recapBytes = 0;
+    const flush = async (): Promise<boolean> => {
+      if (signal.aborted) return false;
+      if (!chunk.length) return true;
+      count++;
+      if (count === 1 || count % 10 === 0) emit(`Ollama manual compaction: summarizing history chunk ${count}.`);
+      const next = await this.produceCompactionSummary(chunk, config, continuity, signal, emit);
+      // Count escaped bytes because the saved recap is a JSON string in the
+      // replay seed. Keep every piece in order or leave the boundary alone.
+      const piece = recap ? '\n\n' + next.text : next.text;
+      recapBytes += Buffer.byteLength(JSON.stringify(piece), 'utf8') - 2;
+      if (recapBytes > recapBudget) return false;
+      recap += piece;
+      if (!source) source = next.source;
+      else if (source !== next.source) source = 'utility model and deterministic digest';
+      chunk = [];
+      bytes = 0;
+      return true;
+    };
+    for (const message of older) {
+      if (signal.aborted) return null;
+      const evidence = utilityEvidence(message);
+      const cost = Buffer.byteLength(evidence.content, 'utf8');
+      if (cost > chunkBytes) {
+        if (!await flush()) return null;
+        // Preserve the message's role and all its evidence across the requests.
+        for (const content of splitUtf8(evidence.content, chunkBytes)) {
+          if (signal.aborted) return null;
+          chunk = [{ role: evidence.role, content: '[Excerpt of a historical message]\n' + content }];
+          if (!await flush()) return null;
+        }
+        continue;
+      }
+      if ((bytes + cost > chunkBytes || chunk.length === 64) && !await flush()) return null;
+      chunk.push(message);
+      bytes += cost;
+    }
+    return await flush() ? { text: recap, source } : null;
   }
 
   // Request-only compaction for Ollama Chat. Kept before the routing loop.
@@ -1809,23 +1915,14 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     older: CompactMessage[],
     config: CompactionConfig,
     continuity?: string,
+    signal = this.abortController?.signal,
+    emit: (notice: string) => void = (notice) => this.emit('system_notice', notice),
   ): Promise<{ text: string; source: 'utility-model' | 'deterministic' }> {
     // Flatten the older half into a transcript-shaped prompt for the utility
     // model. tool/assistant tool-call turns are rendered to text so the small
     // model sees what happened (it can't act on native tool_calls in a single-
     // shot summary call). Empty-content turns still contribute their tool names.
-    const utilMessages: UtilityMessage[] = older.map((m) => {
-      let content = typeof m.content === 'string' ? m.content : '';
-      if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
-        const calls = m.tool_calls
-          .map((tc) => `${tc.function.name}(${safeStringifyArgs(tc.function.arguments)})`)
-          .join(', ');
-        content = content ? `${content}\n[tool calls: ${calls}]` : `[tool calls: ${calls}]`;
-      }
-      const role: UtilityMessage['role'] = m.role === 'tool' ? 'assistant' : m.role;
-      if (m.role === 'tool') content = 'Historical tool output:\n' + content;
-      return { role, content: content || `[${m.role} turn]` };
-    });
+    const utilMessages = older.map(utilityEvidence);
 
     // Resolve the utility config up-front so an unconfigured model short-circuits
     // straight to the deterministic digest without a wasted round-trip.
@@ -1850,8 +1947,8 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
           continuity,
           maxTokens: config.summaryMaxTokens,
           framing,
-          onNotice: (line) => this.emit('system_notice', line),
-          signal: this.abortController?.signal,
+          onNotice: emit,
+          signal,
         });
         if (text && text.trim()) return { text: text.trim(), source: 'utility-model' };
       } catch { /* fall through to deterministic */ }
@@ -2124,9 +2221,7 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     // the whole payload in arguments, so a content-only count undershoots
     // 20-30% and the gate goes blind. Emitted as a visible system_notice
     // (guardrail: the accounting must be inspectable in events.jsonl). The
-    // probed per-backend window isn't known until inside streamWithFailover, so
-    // the % here is against the daemon-default floor; the post-turn
-    // context_usage carries the true probed denominator.
+    // per-backend window may still be unknown until inside streamWithFailover.
     {
       // M11 token-accounting (constraint #2): on the FENCED path the tool
       // surface is the injected protocol text, NOT native `tools[]` schemas. We
@@ -2138,11 +2233,10 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
       // separately ONLY to surface it in the visibility line below (the system
       // block already carries it in `estTokens`).
       const estTokens = estimatePromptTokens({ messages, tools });
-      const floorPct = Math.round((estTokens / OLLAMA_DEFAULT_WINDOW) * 100);
       const surface = toolMode === 'fenced'
         ? `fenced protocol injection ~${estimateFencedPromptTokens(fencedPrompt).toLocaleString()} tok (in the system block)`
         : 'native tools[] schemas';
-      this.emit('system_notice', `Ollama pre-turn estimate (counts tool-call args + tool results + ${surface}): ~${estTokens.toLocaleString()} input tokens (>=${floorPct}% of the 2048 default window; true % against the probed num_ctx lands post-turn).`);
+      this.emit('system_notice', `Ollama pre-turn estimate (counts tool-call args + tool results + ${surface}): ~${estTokens.toLocaleString()} input tokens.`);
     }
 
     // Agent compaction runs at the first selected backend's dispatch boundary.

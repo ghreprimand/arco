@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Ollama Agent COMPACT starts on click or queues until the active turn finishes. The tab shows progress, the saved recap result and estimated history before and after. Pre-turn estimates use tokens when the serving window is unknown.
+
 - Open exact links to recorded Gemini outputs, including HTML previews, in saved Chat.
 - Continue incomplete conversation filename searches with SEARCH MORE, and find recorded outputs before walking large folders.
 - Open HTML conversation links as static pages in the file viewer, with a Source toggle and authorized local images, styles and media.

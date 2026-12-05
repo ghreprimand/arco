@@ -896,9 +896,7 @@ export const configuration: Section[] = [
   Later corrections take precedence. If the instructions and recap cannot fit,
   Arco reduces or defers the cut and keeps the original history. The agent can
   check current evidence after a recap.</p>
-  <p>On an Ollama Agent tab, COMPACT checks the context window before the next request. If the window is unavailable, Arco explains the deferral
-  and retries on your following message. Off still uses the saved summary on
-  later turns and after resume. Ollama Chat uses request-only compaction.</p>
+  <p>On an Ollama Agent tab, COMPACT starts when clicked. During a turn, it queues once and starts when that turn finishes. The tab shows progress, before and after estimates, or the reason and next step if Arco cannot save a recap. Off still uses a saved recap on later turns and after resume. Ollama Chat compacts within the next request.</p>
   <p>
   <strong>AUTO-COMPACTION</strong> - Provider uses Arco compaction near 90% for
   Claude Native and Ollama, leaving room for a summary. Claude CLI and Codex

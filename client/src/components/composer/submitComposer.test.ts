@@ -130,6 +130,15 @@ test('B181: busy native compact retains its draft and other providers keep their
   assert.ok(other.events.some(e => e[0] === 'send'));
 });
 
+test('busy Ollama Agent routes /compact to the queue without sending a prompt', () => {
+  const {options, events} = fixture({
+    provider: 'ollama', compactAvailable: true, queuesCompact: true, isBusy: true,
+    readDraft: () => '/compact', onCompact: () => events.push(['compact']),
+  });
+  submitComposer(options);
+  assert.deepEqual(events, [['compact'], ['draft', ''], ['clear', 'test']]);
+});
+
 test('LA05: send reads restored skill choices at send time and clears them only after acceptance', () => {
   const before = useDraftStore.getState();
   try {

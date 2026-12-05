@@ -222,12 +222,13 @@ export const composerHelp: Record<string, HelpEntry> = {
           <C>/compress</C> in the composer routes through this same safe path.
         </p>
         <p>
-          Typing <C>/compact</C> uses this handler wherever COMPACT is available; while busy it keeps the draft and asks to wait. Claude CLI-only command hints stay on Claude tabs. Shown only on Codex-app-server, Cursor, Claude-native, Gemini, and Ollama
-          tabs. Runs between turns: disabled while a turn is in flight.
+          Typing <C>/compact</C> uses this handler wherever COMPACT is available.
+          Busy Ollama Agent tabs queue one compaction. For other busy providers, the draft stays in the composer until the active turn finishes.
         </p>
-      <p>For Ollama Agent, Arco checks the context window before the next request. If the window is
-        unavailable, Arco explains the deferral and retries on your following message. If no older completed
-        turn can be cut, use <C>HANDOFF</C> to continue with a shorter recap.</p>
+      <p>Ollama Agent compacts on click if idle and shows progress in the tab. After it saves the recap,
+        the tab shows estimated history before and after. If the window is unknown, check the model&apos;s context setting or host, then click <C>COMPACT</C> again.
+        If the cut cannot keep its earlier recap and instructions or recent messages fill the window, use <C>HANDOFF</C> to continue with a shorter recap.
+        Ollama Chat compacts on the next message.</p>
       <p>For Cursor, STOP during compression finishes its cancellation wait when compression settles. A later turn is not affected by the old cancellation timer.</p>
       <p>For Gemini, any context in the COMPACT notice was measured during the command. Check the context meter after the next ordinary Gemini turn for retained usage.</p>
         <p>With earlier history but no saved Codex thread or Cursor session, COMPACT explains that the previous conversation cannot be resumed and the next message starts a new one. Earlier messages remain visible. An empty tab keeps the first-turn guidance.</p>

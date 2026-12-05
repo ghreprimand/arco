@@ -635,6 +635,28 @@ export function isCurrentBusyClaim(wf: WorkflowState, token: number): boolean {
 
 // Returns false (and leaves wf.busy alone) when the claim was revoked or
 // superseded — the caller is a stale holder and must not touch busy/queue.
+const runningOllamaCompactions = new WeakMap<WorkflowState, AbortController>();
+
+export function trackOllamaCompaction(wf: WorkflowState, abort: AbortController): void {
+  runningOllamaCompactions.set(wf, abort);
+}
+
+export function isOllamaCompacting(wf: WorkflowState): boolean {
+  return runningOllamaCompactions.has(wf);
+}
+
+export function finishOllamaCompaction(wf: WorkflowState, abort: AbortController): void {
+  if (runningOllamaCompactions.get(wf) === abort) runningOllamaCompactions.delete(wf);
+}
+
+const pendingOllamaCompactions = new WeakMap<WorkflowState, () => void>();
+
+export function queueOllamaCompaction(wf: WorkflowState, run: () => void): boolean {
+  if (pendingOllamaCompactions.has(wf)) return false;
+  pendingOllamaCompactions.set(wf, run);
+  return true;
+}
+
 export function releaseBusy(wf: WorkflowState, token: number, outcome: 'finished' | 'interrupted' | 'failed' = 'interrupted', workerActivity = true): boolean {
   if (busyOwners.get(wf) !== token) return false;
   watchSettled(wf, busyOwners.get(wf), outcome);
@@ -655,6 +677,9 @@ export function releaseBusy(wf: WorkflowState, token: number, outcome: 'finished
   }
   if (workerActivity) publishWorkerActivity(wf, outcome === 'finished' ? 'worker_finished' : outcome === 'failed' ? 'worker_failed' : 'worker_interrupted');
   if (workerActivity && outcome !== 'interrupted') notifyResearchSettled(wf, outcome);
+  const compact = pendingOllamaCompactions.get(wf);
+  pendingOllamaCompactions.delete(wf);
+  compact?.();
   return true;
 }
 
@@ -675,6 +700,15 @@ export function captureWorkflowMessageGuard(workflowId: string): () => boolean {
 }
 
 export function revokeBusy(wf: WorkflowState): void {
+  const wasQueued = pendingOllamaCompactions.delete(wf);
+  const compact = runningOllamaCompactions.get(wf);
+  runningOllamaCompactions.delete(wf);
+  compact?.abort();
+  if (wasQueued || compact) {
+    const workflowId = [...workflows].find(([, current]) => current === wf)?.[0];
+    if (workflowId) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId,
+      content: 'Ollama manual compaction cancelled. Click COMPACT again to retry.' });
+  }
   lastBusyClaim.set(wf, ++busyClaimSeq);
   busyRevocations.set(wf, (busyRevocations.get(wf) ?? 0) + 1);
   const token = busyOwners.get(wf);
@@ -2754,6 +2788,10 @@ export async function handleUserMessage(
       // STOP landed during the pre-spawn awaits above (killAll had nothing to
       // kill yet). Spawning now would run a turn nobody owns.
       if (!ownsBusy(wf, busyToken)) break;
+      if (pendingOllamaCompactions.has(wf)) {
+        preserveQueue = true;
+        break;
+      }
       if (wf.queue.steering.some((q) => q.interrupt)) {
         firstIteration = false;
         loadQueuedPrompt(primaryTurn.holdSteer);
@@ -2782,6 +2820,10 @@ export async function handleUserMessage(
       }
       // STOP or an interrupt during capture must never launch the stale prompt.
       if (!ownsBusy(wf, busyToken)) break;
+      if (pendingOllamaCompactions.has(wf)) {
+        preserveQueue = true;
+        break;
+      }
       if (wf.queue.steering.some((q) => q.interrupt)) {
         activeTurnObservation?.stop(); activeTurnObservation = undefined;
         firstIteration = false;
@@ -3180,6 +3222,10 @@ export async function handleUserMessage(
       // Cancelled (and possibly superseded by a resend) while settling: the
       // queue belongs to whoever holds busy now — don't drain it.
       if (!ownsBusy(wf, busyToken)) break;
+      if (pendingOllamaCompactions.has(wf)) {
+        preserveQueue = true;
+        break;
+      }
       if (wf.queue.steering.length === 0 && wf.queue.followUp.length === 0) break;
       loadQueuedPrompt(carryInterruptedPrompt);
     }

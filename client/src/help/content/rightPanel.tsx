@@ -585,8 +585,9 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
         threshold). The summary uses the Ollama utility model from Settings,
         or a deterministic digest when none is set. This is a{' '}
         <strong>global</strong> setting for Ollama Agent tabs using saved defaults
-        and Ollama Chat tabs. The composer <C>⊟ COMPACT</C> button forces a
-        round on the next turn. The summary uses the OLLAMA COMPACTION UTILITY MODEL from
+        and Ollama Chat tabs. The composer <C>⊟ COMPACT</C> button starts a
+        cut in an idle Agent tab. During a turn, it waits until the turn ends.
+        In Chat, it forces a cut on the next message. The summary uses the OLLAMA COMPACTION UTILITY MODEL from
         Settings &gt; Providers and models &gt; Sign-in, accounts and local
         endpoints when one is set; otherwise Arco writes a deterministic
         digest. The summary framing prompt is editable in Settings &gt; Agents

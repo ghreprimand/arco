@@ -39,7 +39,7 @@ const outputTypes = new Set(['primary_text', 'primary_thinking', 'primary_tool_u
 const historyTypes = new Set([...outputTypes, 'user_message_echo', 'primary_turn_started', 'primary_complete', 'primary_turn_ended', 'queued_message_cancelled', 'turn_messages_delivered', 'queued_messages_drained']);
 
 export function projectOllamaHistory(
-  source: OllamaHistoryEvent[], workflowId: string, activeInputSeqs: number[], includeFileContext = false,
+  source: OllamaHistoryEvent[], workflowId: string, activeInputSeqs: number[], includeFileContext = false, settled = false,
 ): OllamaHistoryProjection {
   const epoch = source.filter(e => e.type === 'handoff_complete').at(-1)?.seq ?? 0;
   // Unrelated events can have domain-specific positions (checkpoint guard seq),
@@ -64,7 +64,7 @@ export function projectOllamaHistory(
   for (const event of events) {
     if (event.type === 'user_message_echo') echoes.set(event.seq!, { ...event, seq: event.seq! });
   }
-  if (!activeInputSeqs.length || active.size !== activeInputSeqs.length || activeInputSeqs.some(seq => !echoes.has(seq))) return fallback('current input is not identifiable');
+  if ((!settled && !activeInputSeqs.length) || active.size !== activeInputSeqs.length || activeInputSeqs.some(seq => !echoes.has(seq))) return fallback('current input is not identifiable');
   const executions = new Map<string, Execution>();
   const consumed = new Map<number, Execution>();
   const cancelled = new Map<number, number>();

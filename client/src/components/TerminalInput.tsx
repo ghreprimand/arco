@@ -612,6 +612,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
     ?? (settings?.codex?.transport === 'appserver' ? 'appserver' : 'exec'), job.config.kind === 'chat', job.config.voiceOperator);
   const provider = job.config.primaryProvider ?? 'claude';
   const interruptAvailable = (provider === 'claude' || provider === 'codex') && !job.config.voiceOperator;
+  const queuesCompact = provider === 'ollama' && job.config.kind !== 'chat' && !job.config.voiceOperator;
   const compactVisible =
     !!onCompact
     && (
@@ -619,9 +620,6 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
       || provider === 'cursor'
       || provider === 'antigravity-cli'
       || (provider === 'claude' && resolvedClaudeTransport === 'native')
-      // WP3 — Ollama has no transport requirement. The worker is stateless per
-      // turn, so the button arms a force-compact that runs at the start of the
-      // next turn (the server emits an honest "armed for next turn" notice).
       || provider === 'ollama'
     );
   // §2.1 — Fold is Claude-Native-only (it splices the in-process messages[]).
@@ -760,7 +758,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
 
   const handleSubmit = (kind?: 'steer' | 'follow-up' | 'interrupt', restoreKind = true) => submitComposer({
     kind: restoreKind ? useDraftStore.getState().queueEditKinds[job.id] ?? kind : kind, isCompacting, uploading, readDraft, attachments, provider, isBusy,
-    compactAvailable: compactVisible, onCompact, addMessage, job, setValue, clearAttachments, onUpdatePrimary,
+    compactAvailable: compactVisible, queuesCompact, onCompact, addMessage, job, setValue, clearAttachments, onUpdatePrimary,
     planModeArmed, planModeToggleVisible, onArmPlanMode, setPlanModeArmed,
     onSend, pickedSkills, readPickedSkills: () => useDraftStore.getState().queueEditSkills[job.id] ?? [], setPickedSkills,
   });
@@ -1380,11 +1378,13 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
 
         {compactVisible && (
           <button
-            onClick={() => { if (!isBusy) onCompact?.(); }}
-            disabled={isBusy}
+            onClick={onCompact}
+            disabled={isBusy && !queuesCompact}
             data-help="composer.compact"
             className="display-font"
-            title={provider === 'antigravity-cli'
+            title={queuesCompact
+              ? isBusy ? 'Queue compaction for the end of this turn.' : 'Compact the saved conversation now.'
+              : provider === 'antigravity-cli'
               ? 'Send /compact to Gemini in the current session.'
               : isBusy
               ? 'Compact runs between turns: wait for the current turn to finish.'
@@ -1393,16 +1393,16 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
                 : provider === 'cursor'
                   ? 'Native /compress: Cursor summarizes older conversation context inside the live ACP session. Arco sends the slash command without cluster or north-star prompt prefixes.'
                 : provider === 'ollama'
-                  ? 'Compact context on next turn: the local model has no resident session to compact between turns, so this arms a compaction that runs at the start of your next message. Far cheaper than a Handoff (same tab, no doc).'
+                  ? 'Compact this Chat request at the start of your next message.'
                   : 'Native /compact: summarize the conversation in place and continue with a smaller prompt. Same idea as Claude Code’s /compact; far cheaper than a Handoff (same tab, no doc).'}
             style={{
               padding: '3px 8px',
               background: 'transparent',
               border: '1px solid var(--color-border-hairline)',
               borderRadius: '3px',
-              color: isBusy ? 'var(--color-fg-muted)' : 'var(--color-accent-primary)',
-              cursor: isBusy ? 'default' : 'pointer',
-              opacity: isBusy ? 0.5 : 1,
+              color: isBusy && !queuesCompact ? 'var(--color-fg-muted)' : 'var(--color-accent-primary)',
+              cursor: isBusy && !queuesCompact ? 'default' : 'pointer',
+              opacity: isBusy && !queuesCompact ? 0.5 : 1,
               fontSize: '10px',
               letterSpacing: '1px',
               whiteSpace: 'nowrap',

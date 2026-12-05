@@ -128,70 +128,106 @@ test('manual compact uses the same durable boundary even below threshold or with
  assert.equal(f.summaries(),1);
 });
 
-test('manual COMPACT waits for the selected backend window and retries a deferred request', async (t) => {
-  const f = fixture();
-  f.args.context.policy.enabled = false;
+test('manual COMPACT keeps a middle correction and prior recaps across repeated bounded cuts', async (t) => {
+  const f = fixture(40);
+  const middle = 'Standing correction: always keep the teal label.';
+  for (const event of f.events) {
+    if (event.type !== 'user_message_echo' || !event.content.startsWith('prompt ')) continue;
+    const prompt = event.content.split(' ').slice(0, 2).join(' ');
+    event.content = prompt + ' ' + (prompt === 'prompt 10' ? middle + ' ' : '') + 'word '.repeat(51);
+    event.ollamaOperatorInput = true;
+  }
+  const { patchSettings, readSettings, writeSettings } = await import('../settings.js');
+  const original = await readSettings();
+  t.after(() => writeSettings(original));
   const model = 'fixture:latest';
   const other = 'http://other.invalid';
   const selected = 'http://selected.invalid';
-  const backends = [
-    { baseUrl: other, label: 'other', weight: 1 },
-    { baseUrl: selected, label: 'selected', weight: 1 },
-  ];
-  const cache = () => ({
-    modelCache: new Map(backends.map(({ baseUrl }) => [baseUrl, [model]])),
-    showCache: new Map([[other, { numCtx: 8192, capabilities: [] }], [selected, { archCtx: 32768, capabilities: [] }]]),
-    resolvedModelByBase: new Map(backends.map(({ baseUrl }) => [baseUrl, model])),
-    lastChosen: null,
+  await patchSettings({ ollama: {
+    backends: [{ baseUrl: other, label: 'other' }, { baseUrl: selected, label: 'selected' }],
+    modelHostMap: { fixture: ['selected'] },
+    compaction: { enabled: false, keepLast: 2 },
+  } });
+  const endpoints: string[] = [];
+  let loaded = false;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const endpoint = new URL(url);
+    if (endpoint.pathname === '/api/tags') return Response.json({ models: [{ name: model }] });
+    assert.equal(endpoint.origin, selected);
+    endpoints.push(endpoint.pathname);
+    if (endpoint.pathname === '/api/show') return Response.json({
+      model_info: { 'general.architecture': 'fixture', 'fixture.context_length': 32768 },
+    });
+    assert.equal(endpoint.pathname, '/api/ps');
+    return Response.json({ models: loaded ? [{ name: model, context_length: 16_384 }] : [] });
   });
   const worker = new OllamaWorkerProcess('fixture', {
     provider: 'ollama', model, effort: 'medium', cwd: f.args.cwd,
-    workflowId: 'fixture', ollamaReplay: f.args.context,
+    workflowId: 'fixture', ollamaReplay: { ...f.args.context, activeInputSeqs: [] },
   } as WorkerConfig);
-  const transport = worker as unknown as {
-    abortController: AbortController;
-    streamWithFailover: (...args: unknown[]) => Promise<{ ok: boolean } | null>;
-    produceCompactionSummary: () => Promise<{ text: string; source: string }>;
-  };
-  transport.abortController = new AbortController();
-  transport.produceCompactionSummary = async () => ({ text: 'manual summary', source: 'fixture' });
-  worker.on('system_notice', (notice: string) => f.notices.push(notice));
-  const endpoints: string[] = [];
-  const sent: Array<{ model: string; messages: ReturnType<typeof f.prepare>; options: { num_ctx?: number } }> = [];
-  let loaded = false;
-  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
-    const endpoint = new URL(url);
-    assert.equal(endpoint.origin, selected);
-    endpoints.push(endpoint.pathname);
-    if (endpoint.pathname === '/api/ps') return Response.json({
-      models: [{ name: 'other:latest', context_length: 8192 }, ...(loaded ? [{ name: model, context_length: 4000 }] : [])],
-    });
-    if (endpoint.pathname === '/api/version') return Response.json({ version: 'fixture' });
-    assert.equal(endpoint.pathname, '/api/chat');
-    sent.push(JSON.parse(String(options?.body)));
-    return new Response(JSON.stringify({ message: { content: 'done' }, done: true }) + '\n');
+  const chunks: string[] = [];
+  let oversized = false;
+  t.mock.method(worker as unknown as { produceCompactionSummary: (chunk: Array<{ content: string }>) => Promise<{text: string; source: string}> }, 'produceCompactionSummary', async (chunk: Array<{ content: string }>) => {
+    const text = chunk.map(message => message.content).join('');
+    assert.ok(Buffer.byteLength(text) <= 6_050);
+    chunks.push(text);
+    return { text: oversized ? 'recap detail '.repeat(1500) : `manual summary chunk ${chunks.length}`, source: 'fixture' };
   });
-  const { armOllamaForceCompact } = await import('./ollamaForceCompact.js');
-  const dispatch = () => transport.streamWithFailover(backends, { fixture: ['selected'] }, f.prepare(), undefined, cache(), true);
-  armOllamaForceCompact('fixture');
+  const compact = () => worker.compactSettledHistory(new AbortController().signal, f.args.emit);
 
-  assert.equal((await dispatch())?.ok, true);
-  assert.deepEqual(endpoints, ['/api/ps', '/api/version', '/api/chat', '/api/ps']);
-  assert.deepEqual(sent[0].messages, f.prepare());
-  assert.equal(sent[0].options.num_ctx, undefined);
+  await compact();
+  assert.deepEqual(endpoints, ['/api/show', '/api/ps']);
   assert.equal(readOllamaBoundary(f.args.cwd, 'fixture'), null);
-  assert.ok(f.notices.some(notice => notice.includes('COMPACT is still armed')));
+  assert.ok(f.notices.some(notice => notice.includes('window is unknown') && !notice.includes('%')));
+  assert.equal(chunks.length, 0);
 
   loaded = true;
-  endpoints.length = 0;
-  assert.equal((await dispatch())?.ok, true);
-  assert.deepEqual(endpoints, ['/api/ps', '/api/version', '/api/chat']);
-  assert.equal(sent[1].model, model);
-  assert.equal(sent[1].options.num_ctx, undefined);
-  assert.ok(sent[1].messages.some(message => message.content.includes('manual summary')));
-  assert.ok(sent[1].messages.length < sent[0].messages.length);
-  assert.equal(readOllamaBoundary(f.args.cwd, 'fixture')?.summary, 'manual summary');
+  await compact();
+  const saved = readOllamaBoundary(f.args.cwd, 'fixture');
+  assert.ok(saved);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks[0].includes('prompt 0'));
+  assert.ok(chunks.at(-1)?.includes('answer 38'));
+  assert.ok(!chunks.join('').includes('answer 39'));
   assert.equal(f.notices.filter(notice => notice.startsWith('ollama_compacted:')).length, 1);
+  assert.match(f.notices.at(-1)!, /Estimated history: .* → .* tokens/);
+  // Add unrelated completed work after the first cut. The mid-history
+  // correction must stay in the rendered seed even after it ages out of the tail.
+  const active = f.events.pop()!;
+  const push = (event: object) => {
+    const seq = f.events.length + 1;
+    f.events.push({ workflowId: 'fixture', seq, ...event } as OllamaHistoryEvent);
+    return seq;
+  };
+  for (let i = 0; i < 3; i++) {
+    const ollamaExecutionId = `more-${i}`;
+    const seq = push({ type: 'user_message_echo', content: `Unrelated update ${i}`, ollamaReplayInput: true, ollamaOperatorInput: true });
+    push({ type: 'primary_turn_started', ollamaExecutionId, ollamaInputSeqs: [seq] });
+    push({ type: 'primary_text', phase: 'passthrough', text: 'other evidence '.repeat(500), ollamaExecutionId });
+    push({ type: 'primary_complete', ollamaExecutionId });
+    push({ type: 'primary_turn_ended', ollamaExecutionId });
+  }
+  oversized = true;
+  await compact();
+  assert.deepEqual(readOllamaBoundary(f.args.cwd, 'fixture'), saved);
+  assert.match(f.notices.at(-1)!, /exceed the continuity budget/);
+
+  oversized = false;
+  await compact();
+  const second = readOllamaBoundary(f.args.cwd, 'fixture');
+  assert.ok(second && second.throughSeq > saved.throughSeq);
+  assert.ok(second.summary.startsWith(saved.summary));
+  f.args.context.activeInputSeqs[0] = push({ ...active, seq: f.events.length + 1 });
+  f.args.context.policy.enabled = false;
+  const next = f.prepare();
+  await compactDurableOllama({ ...f.args, messages: next, window: 16_384 });
+  const seed = next.find(message => message.content.includes('manual summary'));
+  assert.match(seed?.content ?? '', /prompt 0/);
+  assert.match(seed?.content ?? '', /prompt 38/);
+  assert.ok(seed?.content.includes(middle));
+  assert.ok(next.some(message => message.content.startsWith('other evidence')));
+  assert.equal(next.at(-1)?.content, 'current input');
+  assert.deepEqual(readOllamaBoundary(f.args.cwd, 'fixture'), second);
 });
 
 test('a saved compaction is reported once for auto-handoff; reusing the saved summary is not a new compaction', async () => {

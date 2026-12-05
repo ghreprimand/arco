@@ -21,7 +21,7 @@ test('saved global Ollama settings use durable Agent compaction without a worker
   const { patchSettings, readSettings, writeSettings } = await import('../settings.js');
   const { WorkerManager } = await import('../workers/WorkerManager.js');
   const { readOllamaBoundary } = await import('../providers/ollamaBoundaryStore.js');
-  const { armOllamaForceCompact } = await import('../providers/ollamaForceCompact.js');
+  const { handleCompactWorkflow } = await import('./compactHandlers.js');
   const originalSettings = await readSettings();
   const cwd = join(temp, 'global-settings');
   const id = 'ollama-global-policy';
@@ -36,16 +36,19 @@ test('saved global Ollama settings use durable Agent compaction without a worker
   } } as unknown as WebSocket;
   const session = { id: 'fixture', workflowIds: new Set([id]), clusterIds: new Set(), clusterObserved: new Map() } as Session;
   const requests: Array<Array<{ role: string; content: string }>> = [];
-  let numCtx = 32768;
+  let numCtx: number | undefined;
+  let chatGate: { entered: () => void; release: Promise<void> } | undefined;
   t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
     const endpoint = new URL(url);
     assert.equal(endpoint.origin, baseUrl);
     switch (endpoint.pathname) {
       case '/api/tags': return Response.json({ models: [{ name: model }] });
-      case '/api/show': return Response.json({ parameters: `num_ctx ${numCtx}`, capabilities: ['tools'] });
+      case '/api/show': return Response.json({ parameters: numCtx ? `num_ctx ${numCtx}` : '', capabilities: ['tools'] });
+      case '/api/ps': return Response.json({ models: [] });
       case '/api/version': return Response.json({ version: 'fixture' });
       case '/api/chat':
         requests.push(JSON.parse(String(options?.body)).messages);
+        if (chatGate) { chatGate.entered(); await chatGate.release; }
         return new Response(JSON.stringify({ message: { content: 'fixture evidence '.repeat(180) }, done: true }) + '\n');
       default: assert.fail(`Unexpected Ollama fixture request: ${endpoint.pathname}`);
     }
@@ -82,6 +85,10 @@ test('saved global Ollama settings use durable Agent compaction without a worker
   try {
     await setAutoCompaction(true);
     await send('Initial task: use red.');
+    const estimate = notices.find(notice => notice.startsWith('Ollama pre-turn estimate'));
+    assert.match(estimate ?? '', /input tokens\.$/);
+    assert.ok(!estimate?.includes('%'));
+    numCtx = 32768;
     await send('Correction: use blue.');
     await send('Keep the correction.');
     assert.equal(readBoundary(), null);
@@ -99,7 +106,26 @@ test('saved global Ollama settings use durable Agent compaction without a worker
     assert.equal(await send('Continue with Auto-compaction off.'), firstSeed, 'saved Off must reuse the summary');
     assert.deepEqual(readBoundary(), firstBoundary, 'saved Off must suppress new automatic cuts');
 
-    armOllamaForceCompact(id);
+    const request = () => handleCompactWorkflow(ws, session, { type: 'compact_workflow', workflowId: id });
+    let markEntered!: () => void;
+    let unblock!: () => void;
+    const entered = new Promise<void>(resolve => { markEntered = resolve; });
+    const release = new Promise<void>(resolve => { unblock = resolve; });
+    chatGate = { entered: markEntered, release };
+    const running = send('Final correction: keep using blue.');
+    try {
+      await entered;
+      await request();
+      await request();
+      assert.deepEqual(readBoundary(), firstBoundary, 'queued compaction cannot modify a running turn');
+      assert.equal(notices.filter(notice => notice.includes('compaction queued')).length, 1);
+    } finally {
+      chatGate = undefined;
+      unblock();
+      await running;
+    }
+    await t.waitFor(() => assert.equal(notices.filter(notice => notice.startsWith('ollama_compacted:')).length, 2));
+    assert.equal(requests.length, 6, 'manual compaction cannot send a synthetic primary request');
     const nextSeed = await send('Continue after COMPACT.');
     const nextBoundary = readBoundary();
     assert.ok(nextBoundary && nextBoundary.throughSeq > firstBoundary.throughSeq,
@@ -109,7 +135,7 @@ test('saved global Ollama settings use durable Agent compaction without a worker
     assert.match(nextSeed, /Correction: use blue\./);
     assert.equal(notices.filter(notice => notice.startsWith('ollama_compacted:')).length, 2);
     assert.equal(notices.filter(notice => notice.includes('(threshold 61%)')).length, 1);
-    assert.equal(notices.filter(notice => notice.includes('(manual COMPACT)')).length, 1);
+    assert.equal(notices.filter(notice => notice.includes('Estimated history:')).length, 1);
   } finally {
     await writeSettings(originalSettings);
     workflows.delete(id);

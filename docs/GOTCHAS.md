@@ -1724,8 +1724,9 @@ Smoke: `npm run smoke:bakeoff`.
   Recurrence is bounded and
   mail IDs deduplicate independently of busy changes. Recurring compact watches
   completed runs; continuation after each in-place compact watches
-  compactions_finished. Ollama only arms next-turn compaction: its requested
-  continuation starts that turn; waiting on the in-place counter first deadlocks it.
+  compactions_finished, including Ollama Agent recap saves. Ollama Chat
+  only arms next-request compaction, so waiting on this counter before the
+  requested continuation deadlocks it.
 - **Restore context facts after restart.** `conditionContext` reads saved
   final-request measurements, with the current account/session's Codex rollout
   fallback for older records. Never use summed billing input/cache tokens.

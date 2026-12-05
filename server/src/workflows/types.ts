@@ -187,13 +187,6 @@ export interface WorkflowState {
   // hydrate, mutated through appendPreviewHistory, written back on every
   // bind via persistPreviewMeta.
   previewHistory: PreviewHistoryEntry[];
-  // WP3 — operator-armed one-shot "force compaction on next turn" for Ollama.
-  // The manual COMPACT button sets this (mirrored into the provider-side
-  // ollamaForceCompact registry the worker actually reads); it's a visible
-  // marker of the armed state for the workflow. Ollama's worker is stateless
-  // per turn, so immediate in-place compaction isn't possible — the cut runs at
-  // the front of the next run(). Single-turn; not persisted to disk.
-  ollamaForceCompactNextTurn?: boolean;
   // Operator-initiated plan-mode entry. Set by the
   // `enter_plan_mode_request` WS handler (send-time-fire from the composer's
   // inline toggle); consumed by the next user-message turn dispatch when

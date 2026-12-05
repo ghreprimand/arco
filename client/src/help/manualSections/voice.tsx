@@ -546,8 +546,8 @@ export const voice: Section[] = [{
   </ul>
   </Example>
   <p>
-  Native compaction preserves a summary; Ollama arms it for the next turn, and
-  the requested continuation starts that turn, which compacts before working.
+  Native compaction and Ollama Agent save a summary before the requested continuation.
+  Ollama Chat compacts within the next request.
   Unsupported transports are refused. Worker nudges, exact messages and
   compaction run on the server, including with the mic off; scripted screen
   actions need the owning hands-free browser.

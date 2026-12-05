@@ -30,7 +30,8 @@ function deliveredInputs(events: OllamaHistoryEvent[]): string | undefined {
     }
   }
   // A steer can be delivered before an older queued input in the same batch.
-  return records.sort((a, b) => a.sequence - b.sequence).map(({ record }) => record).join('\n');
+  records.sort((a, b) => a.sequence - b.sequence);
+  return records.map(({ record }) => record).join('\n');
 }
 
 export async function compactDurableOllama(args: {
@@ -38,10 +39,12 @@ export async function compactDurableOllama(args: {
   config: CompactionConfig; window: number | undefined;
   parse: (transcript: string) => Message[];
   estimate: (messages: Message[]) => number;
-  summarize: (messages: Message[], continuity: string) => Promise<{ text: string; source: string }>;
+  summarize: (messages: Message[], continuity: string, recapBudget: number) => Promise<{ text: string; source: string } | null>;
   emit: (notice: string) => void;
   signal?: AbortSignal;
   forced?: boolean;
+  settled?: boolean;
+  projected?: ReturnType<typeof projectOllamaHistory>;
 }): Promise<void> {
   const { messages, context, config, cwd, workflowId, parse, emit } = args;
   const policy = context.policy ?? { enabled: config.enabled, thresholdPercent: config.contextFillThreshold * 100 };
@@ -50,17 +53,22 @@ export async function compactDurableOllama(args: {
   const stored = readOllamaBoundary(cwd, workflowId);
   if (!mayCreateCut && !stored) return;
   const label = args.forced ? 'Ollama manual compaction' : 'Ollama auto-compaction';
-  const history = projectOllamaHistory(context.events, workflowId, context.activeInputSeqs, true);
-  if (!history.valid) { emit(`${label} deferred: ${history.reason}. Original history remains available.`); return; }
+  const history = args.projected ?? projectOllamaHistory(context.events, workflowId, context.activeInputSeqs, true, args.settled);
+  const nextAction = args.settled ? ' Use HANDOFF if the conversation needs to continue now.' : '';
+  if (!history.valid) { emit(`${label} deferred: ${history.reason}. Original history remains available.${nextAction}`); return; }
   const cuts = history.cuts;
-  const parsed = new Map<number, Message[]>();
+  // Bound scratch space even when the search checks several large prefixes.
+  let parsed: { throughSeq: number; messages: Message[] } | undefined;
   const cutMessages = (cut: (typeof cuts)[number]): Message[] => {
-    let value = parsed.get(cut.throughSeq);
-    if (!value) { value = parse(renderTranscript(cut.events, { preserveThinking: true, separateFileContext: true }).trim()); parsed.set(cut.throughSeq, value); }
-    return value;
+    if (parsed?.throughSeq !== cut.throughSeq) {
+      parsed = { throughSeq: cut.throughSeq,
+        messages: parse(renderTranscript(cut.events, { preserveThinking: true, separateFileContext: true }).trim()) };
+    }
+    return parsed.messages;
   };
   const start = messages.findIndex(m => m.role !== 'system');
-  const matches = (prefix: Message[]) => start >= 0 && prefix.length > 0 && JSON.stringify(messages.slice(start, start + prefix.length)) === JSON.stringify(prefix);
+  const matches = (prefix: Message[]) => start >= 0 && prefix.length > 0 && messages.length - start >= prefix.length
+    && prefix.every((message, index) => JSON.stringify(message) === JSON.stringify(messages[start + index]));
   let prior: OllamaBoundary | null = null;
   let priorCount = 0;
   let priorSeed: Message | undefined;
@@ -69,12 +77,12 @@ export async function compactDurableOllama(args: {
     if (matching && matches(cutMessages(matching))) {
       const inputs = deliveredInputs(matching.events);
       if (inputs === undefined || byteLength(stored.summary) > MAX_CONTINUITY_BYTES) {
-        emit(`${label} deferred: the saved summary exceeds the continuity budget. Original history is retained.`);
+        emit(`${label} deferred: the saved summary exceeds the continuity budget. Original history is retained.${nextAction}`);
         return;
       }
       const seed = compactionSeedMessage(stored.summary, stored.foldedCount, inputs);
       if (byteLength(seed.content) > MAX_CONTINUITY_BYTES || (args.window && args.estimate([seed]) >= args.window)) {
-        emit(`${label} deferred: the saved summary exceeds the continuity budget. Original history is retained.`);
+        emit(`${label} deferred: the saved summary exceeds the continuity budget. Original history is retained.${nextAction}`);
         return;
       }
       messages.splice(start, cutMessages(matching).length, seed);
@@ -85,7 +93,14 @@ export async function compactDurableOllama(args: {
   // shapes every Agent request even when no new compaction is requested.
   if (!mayCreateCut) return;
   const used = args.estimate(messages), window = args.window;
-  if (!Number.isFinite(window) || !window || window <= 0 || !Number.isFinite(used) || used <= 0) return;
+  if (!Number.isFinite(window) || !window || window <= 0) {
+    if (args.settled) emit(`${label} deferred: the effective context window is unknown (estimated history: ${used.toLocaleString()} tokens). Check the model's context setting or start it on its configured host, then click COMPACT again.`);
+    return;
+  }
+  if (!Number.isFinite(used) || used <= 0) {
+    if (args.settled) emit(`${label} deferred: there is no completed history to summarize. Continue the conversation, then click COMPACT again.`);
+    return;
+  }
   const threshold = policy.thresholdPercent / 100;
   if (!args.forced && !context.policy && shouldWarnContext(used, window, config.warnThreshold, threshold)) {
     const percent = Math.round(used / window * 100);
@@ -101,7 +116,8 @@ export async function compactDurableOllama(args: {
   }
   if (used / window < threshold - 0.05) cycle.fired = false;
   if (!args.forced && (used / window < threshold || cycle.fired)) return;
-  const historyCount = parse(renderTranscript(history.events, { preserveThinking: true, separateFileContext: true }).trim()).length;
+  const historyCount = args.settled ? messages.length + priorCount - (priorSeed ? 1 : 0)
+    : parse(renderTranscript(history.events, { preserveThinking: true, separateFileContext: true }).trim()).length;
   const available = cuts.filter(c => !prior || c.throughSeq > prior.throughSeq);
   const limit = Math.max(0, historyCount - config.keepLastMessages);
   const priorSummary = prior?.summary ?? '';
@@ -130,43 +146,55 @@ export async function compactDurableOllama(args: {
   const defer = () => emit(`${label} deferred: operator inputs and recaps exceed the continuity budget. Original history remains available. Consider HANDOFF.`);
   if (!candidate) {
     if (withinTail) { cycle.fired = true; defer(); }
-    else emit(`${label} deferred: no additional closed execution prefix fits outside the retained tail. Consider HANDOFF if the recent messages fill the window.`);
+    else emit(`${label} deferred: no additional closed execution prefix fits outside the retained tail. Continue the conversation before trying COMPACT again, or use HANDOFF if the recent messages fill the window.`);
     return;
   }
   const evidence = cutMessages(candidate).slice(priorCount);
   const older = priorSeed ? [priorSeed, ...evidence] : evidence;
-  if (!matches(older)) { emit(`${label} deferred: replay messages did not match the execution prefix.`); return; }
+  if (!matches(older)) { emit(`${label} deferred: replay messages did not match the execution prefix.${nextAction}`); return; }
   // One attempt per high-water cycle, including failed or ineffective summaries.
   cycle.fired = true;
   const continuity = formatCompactionContext(priorSummary, candidateInputs);
-  const summary = await args.summarize(evidence, continuity);
+  const foldedCount = cutMessages(candidate).length;
+  const currentSeedBytes = byteLength(compactionSeedMessage(priorSummary, foldedCount, candidateInputs).content);
+  const summary = await args.summarize(evidence, continuity, MAX_CONTINUITY_BYTES - currentSeedBytes);
   if (args.signal?.aborted || !context.stillOwner()) return;
+  if (!summary) { defer(); return; }
   if (!summary.text.trim()) {
-    emit(`${label} deferred: no usable summary was produced. Original history remains available.`);
+    emit(`${label} deferred: no usable summary was produced. Original history remains available.${nextAction}`);
     return;
   }
   if (byteLength(priorSummary) + byteLength(summary.text) > MAX_CONTINUITY_BYTES) { defer(); return; }
   const recap = [priorSummary, summary.text].filter(Boolean).join('\n\n---\n\n');
-  const foldedCount = cutMessages(candidate).length;
   const seed = compactionSeedMessage(recap, foldedCount, candidateInputs);
   if (byteLength(seed.content) > MAX_CONTINUITY_BYTES || args.estimate([seed]) >= window) { defer(); return; }
   const next: OllamaBoundary = { version: 2, projectDigest: ollamaProjectDigest(cwd), workflowId,
     sessionEpoch: history.epoch, throughSeq: candidate.throughSeq, digest: candidate.digest,
     summary: recap, foldedCount };
-  const after = assembleCompacted({ system: messages.slice(0, start), older, tail: messages.slice(start + older.length) }, recap, config);
+  const tail = messages.slice(start + older.length);
+  const after = args.settled
+    ? [...messages.slice(0, start), seed, ...tail]
+    : assembleCompacted({ system: messages.slice(0, start), older, tail }, recap, config);
   after[start] = seed;
-  const stillNearThreshold = args.estimate(after) / window >= threshold - 0.05;
+  const afterUsed = args.estimate(after);
+  if (args.settled && afterUsed >= used) {
+    emit(`${label} deferred: the recap would not reduce the estimated history (${used.toLocaleString()} → ${afterUsed.toLocaleString()} tokens). Continue the conversation or use HANDOFF.`);
+    return;
+  }
+  const stillNearThreshold = afterUsed / window >= threshold - 0.05;
   try {
     const saved = await saveOllamaBoundary(cwd, next, () => !args.signal?.aborted && context.stillOwner(), () => {
-      messages.splice(0, messages.length, ...after);
+      if (!args.settled) messages.splice(0, messages.length, ...after);
       cycle.digest = next.digest;
       cycle.fired = stillNearThreshold;
       const trigger = args.forced ? 'manual COMPACT' : `threshold ${policy.thresholdPercent}%`;
-      emit(`ollama_compacted: summarized ${next.foldedCount} history messages via ${summary.source} at ${Math.round(used / window * 100)}% context (${trigger}). Original events remain recoverable.`);
+      if (args.settled) {
+        emit(`ollama_compacted: saved a recap of ${next.foldedCount} history messages via ${summary.source}. Estimated history: ${used.toLocaleString()} → ${afterUsed.toLocaleString()} tokens (${Math.round(used / window * 100)}% → ${Math.round(afterUsed / window * 100)}% of the ${window.toLocaleString()}-token window). Recent messages and the original transcript are kept.`);
+      } else emit(`ollama_compacted: summarized ${next.foldedCount} history messages via ${summary.source} at ${Math.round(used / window * 100)}% context (${trigger}). Original events remain recoverable.`);
       reportCompaction({ workflowId, source: 'ollama' });
     });
-    if (!saved) emit(`${label} deferred: cancellation or a newer summary prevented the save.`);
+    if (!saved) emit(`${label} deferred: cancellation or a newer summary prevented the save.${nextAction}`);
   } catch {
-    emit(`${label} failed to save its summary boundary; original events remain intact.`);
+    emit(`${label} failed to save its summary boundary; original events remain intact.${nextAction}`);
   }
 }

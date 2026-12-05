@@ -494,9 +494,9 @@ input/idle/cancellation guards. A finishing clause stops after its actions;
 dispatch is never described as successful project completion. Wait predicates
 must describe the new state: after compaction, wait for compacting=false/idle,
 not for the old 40% trigger to remain true. Provider-native compaction preserves
-a summary; Ollama instead arms it at the next turn. Its requested continuation
-starts that turn, which compacts before doing the work; never wait on the
-in-place `compactions_finished` counter before starting that Ollama turn.
+a summary. Ollama Agent saves its recap before the requested continuation.
+Ollama Chat still compacts within the next request and does not increment
+`compactions_finished`.
 Unsupported transports are
 refused. Script continuation is explicit; the manual Native auto-continue toggle
 does not inject an extra continuation into a scripted compact.

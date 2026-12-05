@@ -426,8 +426,9 @@ export class VoiceExecutor {
         const t=this.target({action:'status',target:a.target??'',value:''},true);
         if(typeof t==='string')throw Error(t);
         const job=s.jobs[t.id];if(!job||job.config.incognito||job.config.voiceOperator)throw Error('Choose a normal worker.');
-        if(this.busy(job)||job.compacting)throw Error('Worker is busy or compacting; wait for idle.');
         const p=job.config.primaryProvider;
+        const ollamaAgent=p==='ollama'&&job.config.kind!=='chat';
+        if((this.busy(job)&&!ollamaAgent)||job.compacting)throw Error('Worker is busy or compacting; wait for idle.');
 
         if(p==='codex'&&(job.config.codexTransport??s.settings?.codex?.transport??'exec')!=='appserver')throw Error('Codex compaction needs app-server transport.');
         if(p==='claude'&&(job.config.claudeTransport??s.settings?.claude?.transport??'cli')!=='native')throw Error('Claude compaction needs Native transport.');
@@ -437,7 +438,7 @@ export class VoiceExecutor {
           const unsubscribe=useAppStore.subscribe((next)=>{const current=next.jobs[t.id];if(current?.busy||current?.compacting){clearTimeout(timer);unsubscribe();resolve();}});
           s.wsSendRaw!({type:'compact_workflow',workflowId:t.id});
         });
-        return `Compaction requested for ${t.name}; wait for its completion state. Ollama performs it at the start of the next turn.`;
+        return `Compaction requested for ${t.name}. ${p==='ollama'&&!ollamaAgent?'Ollama Chat applies it to the next request.':'Check the tab for the result.'}`;
       }
       case 'arco_usage': return readVoiceUsage(a.provider);
       case 'arco_activity': return activityToolRequest(call.workflowId,a);
