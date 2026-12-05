@@ -235,7 +235,10 @@ request durations separately. These diagnostics distinguish fixture overhead fro
 the time spent in the product without changing pass criteria. The input-delivery
 fixture logs cleanup stages and, if its process stays open, the active resource
 types. A per-file timeout capture can use those lines to distinguish stalled
-cleanup from a process that stays open after cleanup.
+cleanup from a process that stays open after cleanup. On Windows, that file
+runs in the unit runner's existing per-file process without Node's extra test
+subprocess. Its combined output goes to a temporary file to avoid the nested
+capture pipes. The existing wall-clock limit still detects a stalled process.
 
 Pure-logic modules ship a co-located `*.test.ts` run under the Node built-in runner: `node --conditions development --import tsx --test <file>`. Each is wired as a `test:<name>` script (root `package.json` + `server/package.json`), e.g. `npm run test:cursor-models`. Convention: add a co-located test for each new deterministic parser, budgeter, or matcher. Run the relevant `test:*` script and `npm run typecheck`; run the aggregate unit suite with `npm run test:unit`.
 
