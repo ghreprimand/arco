@@ -9,7 +9,7 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 - Keep the operator's instructions, later corrections and earlier recaps across repeated Ollama compactions.
 
-- Show current cluster instructions on every standard Gemini member turn, including resumed turns.
+- Send current cluster instructions to Gemini on every standard member turn, including after resume, without adding them to chat.
 
 - Open quoted Gemini outputs from the same cluster, and find tracked nested files before the conversation search reaches its limit.
 

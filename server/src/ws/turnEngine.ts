@@ -2811,8 +2811,9 @@ export async function handleUserMessage(
       });
       const dispatchCurrent = () => workflows.get(workflowId) === wf && ownsBusy(wf, busyToken) && (dispatchedWorkerId === undefined || primaryTurn.workerId === dispatchedWorkerId);
       const geminiSkills = wf.primary.provider === 'antigravity-cli' && (!memberClusterId || standardGeminiMember || !geminiWake) && !wf.primarySessionId ? primarySkillsManifest : '';
-      const geminiAdditions = geminiControl ? '' : [geminiContext, visibleGeminiPlan, geminiSkills].filter(Boolean).join('\n\n');
-      if (geminiAdditions && dispatchCurrent()) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content: geminiAdditions });
+      const visibleGeminiAdditions = geminiControl ? '' : [visibleGeminiPlan, geminiSkills].filter(Boolean).join('\n\n');
+      const geminiAdditions = [geminiContext, visibleGeminiAdditions].filter(Boolean).join('\n\n');
+      if (visibleGeminiAdditions && dispatchCurrent()) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content: visibleGeminiAdditions });
       const turn = runPrimaryTurn(
         {
           workflowId,

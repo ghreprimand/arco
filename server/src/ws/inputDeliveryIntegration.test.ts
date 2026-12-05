@@ -318,7 +318,7 @@ test('Gemini NUDGE requires a single-use ticket for the exact text', async()=>{
 });
 
 
-test('a resumed Gemini Director gets the current visible cluster block and literal controls stay exact', async () => {
+test('a resumed Gemini Director gets the current cluster instructions without a chat notice and literal controls stay exact', async () => {
   const f = await fixture('antigravity-cli');
   const store = await import('../clusterStore.js');
   const { setClusterPlanBody } = await import('../clusterPlanBridge.js');
@@ -357,12 +357,14 @@ test('a resumed Gemini Director gets the current visible cluster block and liter
       'Revised fixture plan',
     ]) assert.equal(resumed.split(line).length - 1, 1, line);
     assert.doesNotMatch(resumed, /Original fixture/);
-    const events = await replayEvents(f.cwd, f.id, 0);
-    const visible = events.find(event => event.type === 'system_notice' && event.content.includes('Revised fixture policy'));
-    assert.ok(visible && visible.type === 'system_notice');
-    assert.equal(resumed, visible.content + '\n\n' + input);
     f.pending[1].finish('done');
     await run;
+    await flushAll();
+    const events = await replayEvents(f.cwd, f.id, 0);
+    for (const event of [...f.messages(), ...events]) {
+      if (event.type === 'system_notice') assert.doesNotMatch(event.content, /(?:Original|Revised) fixture|Your workflow ID in this cluster|Arco cluster director contract/);
+    }
+    assert.ok(events.some(event => event.type === 'user_message_echo' && event.content === input));
 
     run = send('/compact');
     await f.wait(3);
