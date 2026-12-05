@@ -96,14 +96,9 @@ export interface PeerListEntry {
   // display name ("Director") from a role ("Coordinator role...") and target
   // peer_send correctly.
   role?: string;
-  // optional operator-set builder-tier hint. Surfaces in
-  // peer_list so the director (an LLM) can match task complexity to
-  // builder capability. Pure metadata: the director decides routing,
-  // not the server.
-  //   light    — quick edits / renames / simple commands
-  //   standard — normal feature work
-  //   heavy    — architectural changes / complex refactors
-  // Absent when the operator hasn't set a tier ("no opinion").
+  // Optional operator-set Work size. peer_list exposes it so the Director
+  // can match members to tasks and choose assignment boundaries.
+  // The server does not route work from this metadata.
   tier?: MemberTier;
   // optional operator-set focus (sub-specialty). Free-form
   // text that complements `tier` and a member's role: while role/tier

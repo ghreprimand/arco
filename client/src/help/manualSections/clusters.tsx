@@ -751,9 +751,8 @@ export const clusters: Section[] = [
   body: (
   <>
   <p>
-  Work size guides which tasks the director gives a member. It does not
-  change the member's model or effort and matters most when several
-  members can take the same work.
+  Work size tells the Director how much approved work to give a member in one assignment.
+  It also helps the Director choose between members who can take the same work.
   </p>
   <p>
   Template review offers a choice only for repeated roles: Research
@@ -763,18 +762,18 @@ export const clusters: Section[] = [
   <p>
   A <strong>work-size hint</strong> is an operator-set label on each
   cluster member. The director (an LLM running on one of the members)
-  reads it from <Code>peer_list</Code> and uses it to match task
-  complexity to member capacity. Three values:
+  reads it from <Code>peer_list</Code> when planning a handoff.
+  The three sizes are:
   </p>
   <ul>
   <li>
-  <strong>LIGHT</strong> - quick edits, renames and simple commands.
+  <strong>LIGHT</strong> - one small deliverable, such as an edit or a rename.
   </li>
   <li>
-  <strong>STANDARD</strong> - normal feature work.
+  <strong>STANDARD</strong> - one coherent milestone.
   </li>
   <li>
-  <strong>HEAVY</strong> - large or architectural changes and complex refactors.
+  <strong>HEAVY</strong> - the complete approved outcome, its required checks and one handoff for review.
   </li>
   </ul>
   <h4 className="manual-sub">Setting one</h4>
@@ -790,7 +789,7 @@ export const clusters: Section[] = [
   </ol>
   <p>
   With no tier, the member appears in <Code>peer_list</Code> without a{' '}
-  <Code>tier</Code> field - "no opinion." The row also shows a small
+  <Code>tier</Code> field. The Director chooses the assignment boundary. The row also shows a small
   badge next to the IDLE / WORKING status when a tier is set.
   </p>
   <h4 className="manual-sub">What the director sees</h4>
@@ -799,10 +798,10 @@ export const clusters: Section[] = [
   row carries <Code>workflowId</Code>, <Code>displayName</Code>,{' '}
   <Code>pendingForThem</Code>, and, when set, <Code>role</Code>,{' '}
   <Code>tier</Code> and <Code>focus</Code>.
-  The <Code>peer_list</Code> tool description tells the model what
-  each value means. Work size guides task choice; it does not change
-  model or effort. The dispatcher does not auto-assign from work size,
-  and there is no quality gating.
+  Related approved steps stay with one owner, who records progress on the board.
+  The worker reports early for a blocker, decision or approval. Work size
+  does not change role, model, effort, permissions, review requirements or wake behavior.
+  The dispatcher does not auto-assign from Work size.
   </p>
   <Note>
   Tier complements <Code>role</Code> rather than replacing it. Role

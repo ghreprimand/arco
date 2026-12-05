@@ -1,4 +1,4 @@
-import { PEER_SEND_GUARD_DESCRIPTION } from '@arco/shared';
+import { PEER_LIST_DESCRIPTION, PEER_SEND_GUARD_DESCRIPTION } from '@arco/shared';
 // docs/PROTOCOL_CLUSTER.md - Native peer tools.
 //
 // Three tools registered into the worker's tool list ONLY when
@@ -95,8 +95,7 @@ export function getPeerToolDefinitions(opts?: {
   const defs: ClaudeToolDef[] = [
     {
       name: 'peer_list',
-      description:
-        'List the other members of the cluster you belong to. Returns each peer\'s workflowId, 8-char display name, pending mailbox depth, optional role, optional builder-tier hint, and optional focus string (sub-specialty). Use `role` to identify coordinator/director/reviewer responsibilities; use `tier` to match task complexity to builder capability: `light` = quick edits, renames, simple commands; `standard` = normal feature work; `heavy` = architectural changes, complex refactors. Use `focus` to disambiguate same-role peers — it\'s a free-form description of what THIS specific peer specializes in (e.g. "React frontend, Zustand patterns" or "database performance, sqlc"). When choosing between similar peers, prefer the one whose focus matches the task. Role/tier/focus are absent when the operator hasn\'t set them. Cluster mode only.',
+      description: PEER_LIST_DESCRIPTION,
       input_schema: {
         type: 'object',
         properties: {},

@@ -489,7 +489,7 @@ export const clusterHelp: Record<string, HelpEntry> = {
   },
   'cluster.member.tier': {
     title: 'Work size',
-    body: <p>A hint for the director about the size of work this member takes: LIGHT for quick edits, STANDARD for normal feature work, HEAVY for large or architectural changes. UNSET gives no hint. It does not change model or effort. REPLACE starts from the current member&apos;s; ADD FRESH starts unset.</p>,
+    body: <p>The Director uses this to size one assignment. LIGHT covers a small deliverable, STANDARD a milestone, and HEAVY the approved outcome through its checks and one handoff for review. UNSET leaves the choice to the Director. REPLACE starts from the current member&apos;s; ADD FRESH starts unset.</p>,
     manualSection: 'cluster-member-replacement',
   },
   'cluster.member.focus': {
@@ -674,15 +674,15 @@ export const clusterHelp: Record<string, HelpEntry> = {
     title: 'Work size for the director',
     body: (
       <>
-        <p>A hint for the director about how big a task suits this member: <C>LIGHT</C> for quick edits and simple commands, <C>STANDARD</C> for normal feature work, <C>HEAVY</C> for large or architectural changes. Click the active size again to clear it.</p>
-        <p>It guides how the director hands out work, most when several members could take the same task. It does not change the member&apos;s model or effort.</p>
+        <p>Choose how much approved work the Director gives this member in one assignment. <C>LIGHT</C> covers a small deliverable, <C>STANDARD</C> a milestone, and <C>HEAVY</C> the approved outcome through its checks and one handoff for review.</p>
+        <p>Click the active size again to clear it. Work size does not change role, model, effort, permissions, required review or when the member wakes.</p>
       </>
     ),
     manualSection: 'cluster-tiers',
   },
   'cluster.right-panel.tier-unset': {
     title: 'Clear work size',
-    body: <p>Clears the work size, meaning no preference. The director then chooses by role and name.</p>,
+    body: <p>Clears Work size. The Director chooses the assignment boundary.</p>,
     manualSection: 'cluster-tiers',
   },
   'cluster.right-panel.tier-badge': {

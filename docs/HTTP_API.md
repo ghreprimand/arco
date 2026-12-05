@@ -1075,7 +1075,7 @@ All `peer/<op>` routes answer `404 { error: 'unknown_cluster' }` for an unknown 
 
 ### `GET /api/clusters/:id/peer/list?workflowId=<wfid>`
 
-List the other members as `workflowId` sees them: `[{ workflowId, displayName, pendingForThem, role?, tier?, focus? }]`. `workflowId` must be a cluster member (`400 { error: 'workflowId must be a cluster member' }`). A BLIND, ISOLATED or researcher caller gets `[]`. In a research project a researcher row shows only the letter, the role `Researcher` and, unless the project is blind and not yet revealed, its provider. Thin wrapper over `clusterPeerOps.peerList`. Used by the CLI MCP child to answer `peer_list` tool calls.
+List the other members as `workflowId` sees them: `[{ workflowId, displayName, pendingForThem, role?, tier?, focus? }]`. `workflowId` must be a cluster member (`400 { error: 'workflowId must be a cluster member' }`). A BLIND, ISOLATED or researcher caller gets `[]`. In a research project a researcher row shows only the letter, the role `Researcher` and, unless the project is blind and not yet revealed, its provider. The optional `tier` is Work size. Directors use it to choose the member and assignment boundary. Thin wrapper over `clusterPeerOps.peerList`. Used by the CLI MCP child to answer `peer_list` tool calls.
 
 ### `POST /api/clusters/:id/peer/send`
 

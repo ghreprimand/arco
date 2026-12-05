@@ -215,7 +215,7 @@ scripts/arco logs [N]  # tail -f -n N of the log (default 100)`}</Pre>
   [<strong key="dir">Director</strong>, 'A member whose role hint is DIRECTOR or begins with Director or Coordinator. By convention it creates tasks, assigns workers and watches progress. At most one per cluster for new work. A met sign-off closes a task when Board auto-done is on; direct done and archived changes remain operator-only.'],
   [<strong key="cl6">Cluster plan</strong>, "Shared text of up to 32 KB included in every member's instructions each turn. It is cached for about 5 minutes."],
   [<strong key="cl7">MAIL ALERTS</strong>, 'An optional per-cluster notice (off by default) shown when a member has been idle for 10 seconds or more with unread mail. It never prompts workers.'],
-  [<strong key="ws">Work size</strong>, 'Optional light / standard / heavy hint on a non-director member. Guides which tasks the director assigns; does not change model or effort. Template review offers it only for repeated roles.'],
+  [<strong key="ws">Work size</strong>, 'Optional light / standard / heavy hint on a non-director member. Guides task choice and assignment size; does not change model or effort. Template review offers it only for repeated roles.'],
   [<strong key="lcap">Local capacity</strong>, 'Connections setting per Ollama or llama.cpp runtime: how many cluster members may use it at once (1-16, default 1). Creating, adding or replacing a member over capacity is refused unless ARCO_CLUSTER_ALLOW_MULTIPLE_LOCAL=1.'],
   ]}
   />

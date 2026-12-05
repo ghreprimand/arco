@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildTurnWaitInstructions } from '@arco/shared';
+import { buildClusterCoordination, buildTurnWaitInstructions } from '@arco/shared';
 import { test } from 'node:test';
 import { buildClusterDirectorDoctrine, isClusterDirectorRole } from './clusterDirector.js';
 
@@ -14,7 +14,7 @@ test('combined director instructions defer long checks and turn endings to the w
   assert.doesNotMatch(combined, /60 seconds|do not wait inside a turn|do not run .*CI waits|delegate it via peer_send and end your turn/i);
   assert.match(text!, /a second implementation of existing logic, a wrapper that only passes calls through/);
   assert.match(text!, /An assignment never asks for something the project's own rules forbid.*state the delivery those rules require\. When the work truly needs an exception, ask the operator first/);
-  assert.match(text!, /When you assign work, ask for one report at the end, or one at an agreed milestone, plus blockers.*Never ask members to coordinate with each other by message for routine things/);
+  assert.match(text!, /Ask for one report at the agreed assignment boundary, with earlier reports for blockers, decisions or approvals.*Never ask members to coordinate with each other by message for routine things/);
 });
 
 test('non-director roles get no director doctrine', () => {
@@ -39,4 +39,15 @@ test('directors delegate exploratory outputs to cluster peers and name the idle 
   assert.match(text, /Do not produce those outputs yourself or substitute provider-local subagents for cluster peers/);
   assert.match(text, /Inspect the outputs peers return and keep review and landing with you/);
   assert.match(text, /If AUTO-PICKUP is off and the recipient is idle, name that member in your reply and tell the operator to use NUDGE on them/);
+});
+
+test('Work size sets the assignment boundary and the worker reports at that boundary', () => {
+  const doctrine = buildClusterDirectorDoctrine('Director role.')!;
+  assert.match(doctrine, /LIGHT covers one small deliverable\. STANDARD covers a coherent milestone\. HEAVY covers the complete approved outcome through its required checks and one handoff for review/);
+  assert.match(doctrine, /If Work size is unset, the Director chooses the boundary/);
+  assert.match(doctrine, /Keep related approved steps with one owner/);
+  const worker = buildClusterCoordination('balanced', undefined, 'Implementer role.');
+  assert.match(worker, /Complete related steps and required checks through the agreed assignment boundary/);
+  assert.match(worker, /Report once for review at that boundary/);
+  assert.match(worker, /Pause and report early for a real blocker or a required decision or approval/);
 });

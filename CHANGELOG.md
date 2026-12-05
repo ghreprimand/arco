@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Directors use Work size to group approved steps into one assignment and set when the worker hands it back for review.
+
 - Gemini COMPACT labels context measured during the command and points to the next turn for retained usage. Inline ICO rejection notices explain how to continue in the same Agent tab.
 - Directors delegate exploratory assets, media, scripts, prototypes and review pages to cluster peers. When AUTO-PICKUP is off, they name the idle recipient who needs NUDGE.
 

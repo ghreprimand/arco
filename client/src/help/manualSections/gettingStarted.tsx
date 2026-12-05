@@ -380,12 +380,12 @@ export const gettingStarted: Section[] = [
   <li>Provider - only enabled, connected Claude, Codex, Cursor, Gemini, Ollama or llama.cpp. AUTO-PICKUP can wake a Gemini member for eligible incoming mail. A saved or preset provider that is no longer connected stays visible, marked <Code>(not connected)</Code>. Creation waits until every member has an enabled, connected provider, with a reason and an Open Connections link.</li>
   <li>Model and effort (per-provider pickers).</li>
   <li>Role - free-form, up to 120 characters (for example "director" or "tester"); at most one director.</li>
-  <li>Work size - light, standard, heavy or unset. It is a hint for the director and does not change model or effort.</li>
+  <li>Work size - light, standard, heavy or unset. It helps the Director choose the member and size the assignment.</li>
   <li>Permissions (with the AUTO / SAFE explanation), fast mode and filter where the provider supports them, and output style; it is not offered for Antigravity CLI.</li>
   </ul>
   <Note kind="tip">
   A cluster can have at most one director (roles beginning with Director or
-  Coordinator count). Work size guides which tasks the director gives a member; it
+  Coordinator count). Work size guides task choice and assignment size; it
   does not change model or effort. Arco does not auto-route work from role or work
   size beyond that director limit. Local capacity for Ollama and llama.cpp is set
   in Connections as <Code>Cluster members that may use this runtime at once</Code>.

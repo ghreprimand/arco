@@ -285,14 +285,9 @@ export interface ClusterMember {
   // Empty / whitespace clears (no block). Director-vs-worker is emergent;
   // this is just a label that nudges framing.
   role?: string;
-  // Builder-tier capability hint (2026-05-11). Optional enum that pairs
-  // with `role` so the cluster director (an LLM reading peer_list) can
-  // match task complexity to builder capability. Operator-set in the
-  // Members sub-tab; persisted alongside `role` in cluster meta.json.
-  // Pure metadata — the server does NO routing. Undefined ≡ no opinion.
-  //   light    — quick edits, renames, simple commands
-  //   standard — normal feature work
-  //   heavy    — architectural changes, complex refactors
+  // Optional operator-set Work size. peer_list exposes it so the Director
+  // can match members to tasks and choose assignment boundaries.
+  // The server does not route work from this metadata.
   tier?: 'light' | 'standard' | 'heavy';
   // Optional per-instance sub-specialty (2026-05-11). Free-form text ≤160
   // chars that complements `role`: where `role` is the canonical category

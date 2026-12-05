@@ -558,7 +558,7 @@ export const miscHelp: Record<string, HelpEntry> = {
           (peer_list / peer_send / peer_read). Set a per-member <em>role</em>{' '}
           for human-readable framing ("director", "tester") and a per-member{' '}
           <em>work size</em> (light / standard / heavy) so the director can
-          match task size. Work size does not change model or effort. Arco does
+          match task size and choose the assignment boundary. Work size does not change model or effort. Arco does
           not auto-route work from role or work size beyond the director limit.
         </p>
       </>
@@ -660,7 +660,7 @@ export const miscHelp: Record<string, HelpEntry> = {
         <p>
           <C>+ ADD MEMBER</C> appends a fresh row seeded from{' '}
           <strong>Defaults for new members</strong>. Cluster requires at least 2
-          members. A cluster may have at most one director, including roles beginning with Director or Coordinator. Work size guides the director's task assignments without changing model or effort; it matters most when several members can take the same work.
+          members. A cluster may have at most one director, including roles beginning with Director or Coordinator. Work size guides task choice and assignment size without changing model or effort; it matters most when several members can take the same work.
         </p>
       </>
     ),
