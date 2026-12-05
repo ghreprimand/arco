@@ -779,12 +779,14 @@ export const clusters: Section[] = [
   <h4 className="manual-sub">Setting one</h4>
   <ol>
   <li>
-  On each member row in MEMBERS, click a tier pill (LIGHT / STANDARD /
-  HEAVY). The active pill is highlighted.
+  Below EFFICIENCY in the right pane, select a worker in WORK SIZE.
+  If the pane shows a SETTINGS summary, open it first. The same controls
+  are also on each eligible MEMBERS row.
   </li>
   <li>
-  Click the active pill again to clear the tier, or use{' '}
-  <Code>UNSET</Code> on the right.
+  Select LIGHT, STANDARD or HEAVY. Select the active size again or use
+  <Code>UNSET</Code> to clear it. Hover over an option or focus it with the
+  keyboard for an explanation, or use <Code>?</Code> to show all four definitions.
   </li>
   </ol>
   <p>

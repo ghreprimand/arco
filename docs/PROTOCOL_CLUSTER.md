@@ -450,7 +450,7 @@ The operator picked a role for a member via the `SET` popover in `ClusterRightPa
 
 ### `cluster_member_tier_set` ->
 
-Operator edited a member's work-size hint from the Members sub-tab. `tier` is one of `'light' | 'standard' | 'heavy'` (`MEMBER_TIERS`) or `null` to clear. Server rejects unknown strings. The Director sees `tier` on `peer_list` rows and uses it to size an assignment; it does not change model or effort, and the dispatcher does not auto-route from it. Mirrors `cluster_member_role_set` in handler shape - server persists in meta.json and rebroadcasts `cluster_state` so every observer sees the new value inline.
+The operator edited a member's Work size from the row below Efficiency or from Members. The shortcut targets the named worker without switching conversations. `tier` is one of `'light' | 'standard' | 'heavy'` (`MEMBER_TIERS`) or `null` to clear. Server rejects unknown strings. The Director sees `tier` on `peer_list` rows and uses it to size an assignment; it does not change model or effort, and the dispatcher does not auto-route from it. Mirrors `cluster_member_role_set` in handler shape - server persists in meta.json and rebroadcasts `cluster_state` so every observer sees the new value inline.
 
 ```ts
 {

@@ -200,6 +200,40 @@ async def main():
         await expect(page.get_by_text('Other snapshot', exact=True)).to_be_visible()
         await page.get_by_role('button', name='This project only', exact=True).click()
         await expect(page.get_by_text('Other snapshot', exact=True)).to_have_count(0)
+        # Work size in the settings area and Members edits the same named worker.
+        await page.evaluate("""async () => {
+          const React = (await import('/node_modules/.vite/deps/react.js')).default;
+          const {ClusterRightPanel} = await import('/src/components/ClusterRightPanel/index.tsx');
+          s.getState().setClusterFocusedMember('c1', 'lead-codex');
+          window.tierChanges = [];
+          function Panel() {
+            const cluster = s(state => state.clusters.c1);
+            return React.createElement(ClusterRightPanel, {
+              cluster, onSetEfficiency: () => {},
+              onSetMemberTier: (clusterId, workflowId, tier) => {
+                tierChanges.push([clusterId, workflowId, tier]);
+                s.getState().setClusterState(clusterId, {
+                  ...cluster, members: cluster.members.map(m => m.workflowId === workflowId ? {...m, tier: tier ?? undefined} : m),
+                });
+              },
+            });
+          }
+          fixtureRoot.render(React.createElement(Panel));
+        }""")
+        picker = page.get_by_role('combobox', name='Work size worker')
+        await expect(picker).to_have_value('')
+        await picker.select_option('helper-native')
+        shortcut = page.locator('.cluster-work-size-row')
+        roster = page.locator('[data-member-tier]').get_by_role('group', name='Work size for Helper', exact=True)
+        await shortcut.get_by_role('button', name='HEAVY', exact=True).click()
+        await expect(roster.get_by_role('button', name='HEAVY', exact=True)).to_have_attribute('aria-pressed', 'true')
+        standard = roster.get_by_role('button', name='STANDARD', exact=True)
+        await standard.click()
+        await expect(shortcut.get_by_role('button', name='STANDARD', exact=True)).to_have_attribute('aria-pressed', 'true')
+        await shortcut.get_by_role('button', name='STANDARD', exact=True).press('Enter')
+        await expect(roster.get_by_role('button', name='UNSET', exact=True)).to_have_attribute('aria-pressed', 'true')
+        assert await page.evaluate('s.getState().clusterFocusedMember.c1') == 'lead-codex'
+        assert await page.evaluate('tierChanges') == [['c1', 'helper-native', 'heavy'], ['c1', 'helper-native', 'standard'], ['c1', 'helper-native', None]]
         assert not errors, errors
         assert not blocked, blocked
         await browser.close()

@@ -44,6 +44,7 @@ import { ClusterHandoffsTab } from './ClusterHandoffsTab';
 import { ClusterReviewsList } from './ClusterReviewsList';
 import { MailboxModal } from './MailboxModal';
 import { EfficiencyControl } from './EfficiencyControl';
+import { WorkSizeControl } from './WorkSizeControl';
 import { SkillsControl } from './SkillsControl';
 import { ProjectTrustChip } from './ProjectTrustChip';
 import { ProgressControl } from './ProgressControl';
@@ -416,6 +417,9 @@ export function ClusterRightPanel({ cluster, compactSettings = false, tabRequest
               messageGuard={cluster.messageGuard}
               onSetEfficiency={onSetEfficiency}
             />
+          )}
+          {!cluster.research && onSetEfficiency && onSetMemberTier && (
+            <WorkSizeControl key={cluster.clusterId} cluster={cluster} onSetTier={onSetMemberTier} />
           )}
           <SkillsControl cluster={cluster} />
           {/* DD7 — cluster-wide project trust for the pinned cwd. Self-hiding

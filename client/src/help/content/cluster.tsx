@@ -670,6 +670,11 @@ export const clusterHelp: Record<string, HelpEntry> = {
     body: <p>The same list as SET, shown once a role is set. The current preset is highlighted; CUSTOM reopens the text box with the current wording.</p>,
     manualSection: 'cluster-roles',
   },
+  'cluster.right-panel.work-size-target': {
+    title: 'Work size worker',
+    body: <p>Select the worker whose Work size you want to change. The selection here does not switch the conversation. Use <C>?</C> to read each option on a touch screen.</p>,
+    manualSection: 'cluster-tiers',
+  },
   'cluster.right-panel.tier-pill': {
     title: 'Work size for the director',
     body: (

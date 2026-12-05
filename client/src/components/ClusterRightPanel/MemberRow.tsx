@@ -1,10 +1,11 @@
 import { usePhoneLayout } from '../../layout/layoutRange';
 import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../../stores/appStore';
-import { ROLE_PRESETS, presetForText, MEMBER_TIERS, isClusterDirector, clusterDirectorProblem } from '@arco/shared';
+import { ROLE_PRESETS, presetForText, isClusterDirector, clusterDirectorProblem } from '@arco/shared';
 import type { ClusterStatePayload, MemberTier } from '@arco/shared';
 import { ResearchRemoveDialog } from '../research/ResearchRemoveDialog';
 import { ReplaceMemberDialog } from './ReplaceMemberDialog';
+import { WorkSizeOptions } from './WorkSizeControl';
 import { useKeepInWindow } from '../../layout/keepInWindow';
 import { ScratchCloseDialog } from '../ScratchCloseDialog';
 
@@ -560,63 +561,12 @@ export function MemberRow({
       )}
 
       {!cluster.research && onSetTier && !isClusterDirector(member.role) && (
-        <div data-member-tier="" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10px' }}>
-          <span
-            className="display-font"
-            style={{ color: 'var(--color-fg-muted)', letterSpacing: '1px' }}
-            title="Light means quick edits, standard means normal feature work, and heavy means large or architectural changes. This guides the director's task assignments, does not change model or effort, and matters most when several members can take the same work."
-          >
+        <div data-member-tier="" className="cluster-member-work-size" style={{ fontSize: '10px' }}>
+          <span className="display-font" style={{ color: 'var(--color-fg-muted)', letterSpacing: '1px' }}>
             WORK SIZE (FOR THE DIRECTOR)
           </span>
-          {MEMBER_TIERS.map((t) => {
-            const active = member.tier === t;
-            return (
-              <button
-                key={t}
-                onClick={() => onSetTier(cluster.clusterId, member.workflowId, active ? null : t)}
-                data-help="cluster.right-panel.tier-pill"
-                className="display-font"
-                title={
-                  t === 'light'
-                    ? 'Light: quick edits, renames, simple commands. Click again to unset.'
-                    : t === 'standard'
-                      ? 'Standard: normal feature work. Click again to unset.'
-                      : 'Heavy: architectural changes, complex refactors. Click again to unset.'
-                }
-                style={{
-                  padding: '3px 8px',
-                  background: active ? 'var(--color-accent-primary-a06)' : 'transparent',
-                  border: '1px solid ' + (active ? 'var(--color-accent-primary)' : 'var(--color-border-hairline)'),
-                  color: active ? 'var(--color-accent-primary)' : 'var(--color-fg-muted)',
-                  cursor: 'pointer',
-                  fontSize: '9px',
-                  letterSpacing: '1px',
-                }}
-              >
-                {t.toUpperCase()}
-              </button>
-            );
-          })}
-          <button
-            onClick={() => onSetTier(cluster.clusterId, member.workflowId, null)}
-            disabled={!member.tier}
-            data-help="cluster.right-panel.tier-unset"
-            className="display-font"
-            title="Unset the tier (no opinion). The director sees no tier field for this peer."
-            style={{
-              marginLeft: 'auto',
-              padding: '3px 8px',
-              background: 'transparent',
-              border: '1px solid transparent',
-              color: member.tier ? 'var(--color-warning)' : 'var(--color-fg-muted)',
-              cursor: member.tier ? 'pointer' : 'default',
-              fontSize: '9px',
-              letterSpacing: '1px',
-              opacity: member.tier ? 1 : 0.5,
-            }}
-          >
-            UNSET
-          </button>
+          <WorkSizeOptions memberName={member.displayName} value={member.tier}
+            onChange={(tier) => onSetTier(cluster.clusterId, member.workflowId, tier)} />
         </div>
       )}
 

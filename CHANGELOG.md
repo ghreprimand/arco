@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Set a worker's Work size below Efficiency in the cluster right pane, with explanations for every option.
+
 - Directors use Work size to group approved steps into one assignment and set when the worker hands it back for review.
 
 - Gemini COMPACT labels context measured during the command and points to the next turn for retained usage. Inline ICO rejection notices explain how to continue in the same Agent tab.
