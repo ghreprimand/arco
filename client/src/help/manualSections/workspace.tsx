@@ -904,6 +904,7 @@ export const workspace: Section[] = [
   <p>Conversation links can open recorded Gemini outputs from the same cluster. If a filename search is incomplete,
   select a listed path to open it or choose SEARCH MORE to look for other matches. Expand Search details to see where Arco looked.
   Use the exact path if the search reaches its limit. Choose DOWNLOAD FILE for formats the viewer cannot display.</p>
+  <p>If an older Gemini file is missing from Outputs, run a turn in the producing session to refresh its Outputs, then reopen the full link.</p>
   <p>In a saved Gemini Chat, open the exact link to a recorded output from that Chat. HTML conversation links open a static preview. Choose SOURCE to read the original HTML and PREVIEW to return.
   The preview can show permitted stylesheets, images, audio and video from the HTML file&apos;s folder or its subfolders.
   Scripts, active links and network requests are blocked. Use DOWNLOAD FILE to keep the original.</p>

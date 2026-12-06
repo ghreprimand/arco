@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { readdir, realpath } from 'node:fs/promises';
+import { opendir, realpath } from 'node:fs/promises';
 import { arcoHome } from '../../arcoHome.js';
 import { atomicWriteFile, withFileLock } from '../../atomicFile.js';
 import { openCheckedFile } from '../../checkedFile.js';
@@ -12,6 +12,8 @@ import { assertSpellingSafe, FileAccessError } from '../../fileAccessPolicy.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BYTES = 25 * 1024 * 1024;
+const MAX_NAMES = 2000;
+const MAX_SCAN_ENTRIES = 16384;
 const skipped = new Set(['scratch', 'logs', 'worktrees', 'raw-tools']);
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -39,6 +41,7 @@ async function manifest(cwd: string, workflowId: string) {
   return path.join(arcoHome(), 'gemini-artifacts-' + digest(JSON.stringify([await realpath(cwd), workflowId])) + '.json');
 }
 
+// Keep the flat name array readable by older Arco builds after a rollback.
 async function names(file: string): Promise<string[]> {
   const handle = await openCheckedFile(file).catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -48,7 +51,8 @@ async function names(file: string): Promise<string[]> {
   try {
     if ((await handle.stat()).size > 8 * 1024 * 1024) throw new FileAccessError();
     const rows: unknown = JSON.parse(await handle.readFile('utf8'));
-    if (!Array.isArray(rows) || rows.length > 2000 || !rows.every(row => typeof row === 'string' && validName(row))) throw new FileAccessError();
+    if (!Array.isArray(rows) || rows.length > MAX_NAMES
+      || !rows.every(row => typeof row === 'string' && validName(row))) throw new FileAccessError();
     return rows;
   } finally { await handle.close(); }
 }
@@ -71,29 +75,44 @@ async function openArtifact(root: string, key: string) {
 
 export async function collectGeminiArtifacts(opts: { sessionId: string; storeCwd: string; workflowId: string }) {
   const session = opts.sessionId.toLowerCase();
-  if (!UUID.test(session)) return;
+  if (!UUID.test(session)) return true;
   const root = await brainRoot();
-  const found: string[] = [];
-  async function walk(prefix: string, depth: number) {
-    const dir = path.join(root, ...prefix.split('/'));
-    if (await realpath(dir).catch(() => '') !== dir) return;
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (found.length >= 200) break;
-      const key = prefix + '/' + entry.name;
-      if (!validName(key)) continue;
-      if (entry.isDirectory() && depth < 3 && !skipped.has(entry.name.toLowerCase())) await walk(key, depth + 1);
-      else if (entry.isFile()) {
-        const opened = await openArtifact(root, key).catch(() => null);
-        if (opened) { await opened.handle.close(); found.push(key); }
+  const file = await manifest(opts.storeCwd, opts.workflowId);
+  return withFileLock(file, async () => {
+    const previous = await names(file);
+    const found = new Set<string>();
+    let visited = 0;
+    let complete = true;
+
+    async function walk(prefix: string, depth: number) {
+      const dir = path.join(root, ...prefix.split('/'));
+      if (await realpath(dir).catch(() => '') !== dir) return;
+      for await (const entry of await opendir(dir)) {
+        if (++visited > MAX_SCAN_ENTRIES || found.size >= MAX_NAMES) {
+          complete = false;
+          return;
+        }
+        const key = prefix + '/' + entry.name;
+        if (!validName(key)) continue;
+        if (entry.isDirectory() && depth < 3 && !skipped.has(entry.name.toLowerCase())) {
+          await walk(key, depth + 1);
+          if (!complete) return;
+        } else if (entry.isFile()) {
+          const opened = await openArtifact(root, key).catch(() => null);
+          if (opened) { await opened.handle.close(); found.add(key); }
+        }
       }
     }
-  }
-  await walk(session, 0);
-  const file = await manifest(opts.storeCwd, opts.workflowId);
-  await withFileLock(file, async () => {
-    const previous = await names(file);
-    const next = previous.filter(key => !key.startsWith(session + '/')).concat(found).slice(-2000);
-    if (JSON.stringify(next) !== JSON.stringify(previous)) await atomicWriteFile(file, JSON.stringify(next), { mode: 0o600, skipMkdir: true });
+
+    await walk(session, 0);
+    const prefix = session + '/';
+    const oldSessionKeys = previous.filter(key => key.startsWith(prefix));
+    const sessionKeys = complete ? [...found] : [...new Set([...oldSessionKeys, ...found])].slice(0, MAX_NAMES);
+    const keys = previous.filter(key => !key.startsWith(prefix)).concat(sessionKeys).slice(-MAX_NAMES);
+    if (JSON.stringify(keys) !== JSON.stringify(previous)) {
+      await atomicWriteFile(file, JSON.stringify(keys), { mode: 0o600, skipMkdir: true });
+    }
+    return complete;
   });
 }
 

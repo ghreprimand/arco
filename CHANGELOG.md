@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Gemini sessions register more than 200 outputs. A new turn in the producing session can restore omitted files to Outputs and reopen their original conversation links.
+
 - Incomplete conversation file searches put open and search actions ahead of the search details.
 - Forwarding sent peer mail uses the full saved body so file links survive.
 

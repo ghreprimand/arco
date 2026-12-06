@@ -112,7 +112,9 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
           return await respond({ path: opened.file, workflowId: id, artifact: true, name: ctx.producer }, opened.handle, opened.info.size, scope, ctx);
         } finally { await opened.handle.close(); }
       }
-      throw new FileAccessError();
+      return json(res, 403, { type: 'error',
+        error: 'Gemini file is unavailable from this conversation. If it belongs to a saved Gemini session, run a turn in the producing session to refresh its Outputs, then reopen the full link.',
+      });
     }
 
     if (scope) {

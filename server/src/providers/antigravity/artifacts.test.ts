@@ -61,6 +61,26 @@ test('a folder replaced with a link after registration cannot redirect a read', 
   symlinkSync(outside, path.join(brain, 'media'), process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(openGeminiArtifact(project, workflowId, { key: sessionId + '/media/chart.png' }));
 });
+test('a mature session keeps earlier outputs and records files past the old per-session limit', async () => {
+  const mature = 'bc610c5f-77ae-4a38-ae0b-b0756c5502a9';
+  const dir = path.join(appData, 'brain', mature);
+  const earlier = 'zz-older/remembered.html';
+  mkdirSync(path.join(dir, 'zz-older'), { recursive: true });
+  writeFileSync(path.join(dir, earlier), 'earlier');
+  const options = { sessionId: mature, storeCwd: project, workflowId };
+  assert.equal(await collectGeminiArtifacts(options), true);
+  const noise = path.join(dir, 'middle');
+  mkdirSync(noise);
+  for (let i = 0; i < 200; i++) writeFileSync(path.join(noise, `fixture-${i}.txt`), '');
+  const later = 'zz-older/review.html';
+  writeFileSync(path.join(dir, later), 'later');
+  assert.equal(await collectGeminiArtifacts(options), true);
+  for (const relative of [earlier, later]) {
+    const { handle } = await openGeminiArtifact(project, workflowId, { key: mature + '/' + relative });
+    await handle.close();
+  }
+});
+
 test('a chat link into a session folder names the session artifact, never hidden or working files', () => {
   const session = `/srv/fixture-profile/.gemini/antigravity-cli/brain/${sessionId}`;
   assert.equal(geminiSessionKey(`${session}/review.html`), `${sessionId}/review.html`);

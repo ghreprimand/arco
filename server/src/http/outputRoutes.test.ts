@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -272,6 +273,63 @@ test('a Director can quote and reopen the exact recorded Gemini output of a peer
     workflowCwds.delete(viewer);
     workflowCwds.delete(producer);
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('collecting another Gemini session cannot register an omitted file for the original session', async () => {
+  const { collectGeminiArtifacts } = await import('../providers/antigravity/artifacts.js');
+  const viewer = 'legacy-gemini-director', producer = 'legacy-gemini-peer';
+  const session = 'abcdef00-0000-4000-8000-000000000092';
+  const otherSession = 'abcdef00-0000-4000-8000-000000000093';
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const report = path.join(brain, session, 'reports', 'review.html');
+  const other = path.join(brain, otherSession, 'later.html');
+  for (const [id, cwd] of [[viewer, project], [producer, otherProject]]) {
+    const store = path.join(cwd, '.arco', 'workflows', id);
+    mkdirSync(store, { recursive: true });
+    writeFileSync(path.join(store, 'meta.json'), JSON.stringify({ name: id }));
+    workflowCwds.set(id, cwd);
+  }
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, producer], memberCwds: { [producer]: otherProject } });
+  const digest = createHash('sha256').update(JSON.stringify([otherProject, producer])).digest('hex');
+  const file = path.join(process.env.ARCO_HOME!, `gemini-artifacts-${digest}.json`);
+  const names = Array.from({ length: 200 }, (_, i) => session + `/fixture-${i}.txt`);
+  const open = (target: string) => fetch(base + '/api/file-content?' + new URLSearchParams({
+    path: target, workflowId: viewer, sourceWorkflowId: producer, previewHtml: '1',
+  }));
+  try {
+    writeFileSync(file, JSON.stringify(names));
+    for (const target of [report, other]) {
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, '<h1>Gemini review</h1>');
+    }
+    // A turn using the old build in the other session rewrites the same
+    // workflow-wide record. This provides no observation of the first file.
+    const recorded = [...names, otherSession + '/later.html'];
+    writeFileSync(file, JSON.stringify(recorded));
+    assert.equal((await open(report)).status, 403);
+    assert.equal((await open(other)).status, 200);
+    writeFileSync(path.join(path.dirname(other), 'added.html'), '<h1>Another session output</h1>');
+    await collectGeminiArtifacts({ sessionId: otherSession, storeCwd: otherProject, workflowId: producer });
+    const refused = await open(report);
+    assert.equal(refused.status, 403);
+    assert.match((await refused.json() as { error: string }).error, /run a turn in the producing session/);
+    const refreshed = [...recorded, otherSession + '/added.html'];
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sort(), refreshed.sort());
+    await collectGeminiArtifacts({ sessionId: session, storeCwd: otherProject, workflowId: producer });
+    const response = await open(report);
+    assert.equal(response.status, 200);
+    const preview = await response.json() as { resolvedPath: string; htmlPreview: string };
+    assert.equal(preview.resolvedPath, report);
+    assert.match(preview.htmlPreview, /<h1>Gemini review<\/h1>/);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sort(), [session + '/reports/review.html', otherSession + '/added.html', otherSession + '/later.html']);
+    await deleteCluster(cluster.clusterId);
+    assert.equal((await open(report)).status, 403);
+  } finally {
+    await deleteCluster(cluster.clusterId);
+    workflowCwds.delete(viewer);
+    workflowCwds.delete(producer);
+    rmSync(file, { force: true });
   }
 });
 

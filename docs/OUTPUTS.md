@@ -89,17 +89,21 @@ Outputs to keep a separate copy. Edits to the original appear on refresh.
 Removing the original removes it from the list. A preview already open keeps
 the content it loaded.
 
-Only regular files up to 25 MiB are eligible, up to 200 per session and
-three folders deep. Hidden entries, uploads, logs, scratch folders,
+Only regular files up to 25 MiB are eligible, up to three folders deep.
+A workflow can retain up to 2,000 registered names, including from a single
+session. A bounded turn-end scan keeps previously registered names if it
+reaches its limit. Hidden entries, uploads, logs, scratch folders,
 worktrees, metadata sidecars, resolved snapshots and hard or symbolic links
-are excluded. Fenced researchers keep their files private. Arco retains up
-to 2,000 registered names per workflow. It checks the opened file again for
-each preview or download and reads at most its inspected size.
+are excluded. Fenced researchers keep their files private. Every preview and
+download checks the opened file and reads at most its inspected size.
 
 Gemini chat links use local `file://` URLs. The viewer decodes the name once,
 including escaped spaces, `#` and `%`, and looks it up in the workflow's
-registered session files. The session folder is never added to the browser,
-editor or media roots. The workflow's other output files keep their usual
+registered session files. If an older record omitted a file, resume the
+producing Gemini session, run a turn, and open the same full link again.
+The file must pass the usual registration checks. The same output record
+format works after a program rollback. The session folder is never added
+to the browser, editor or media roots. The workflow's other output files keep their usual
 editing and transfer controls.
 
 Ordinary changed project files are not classified as generated. Unsupported

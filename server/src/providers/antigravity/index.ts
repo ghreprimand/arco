@@ -120,7 +120,8 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
     if (this.config.antigravityHandoffWriter || this.artifactsCollected || !this.sessionId || !workflowId || !storeCwd || this.config.clusterAccessMode === 'researcher') return;
     this.artifactsCollected = true;
     try {
-      await collectGeminiArtifacts({ sessionId: this.sessionId, storeCwd, workflowId });
+      const complete = await collectGeminiArtifacts({ sessionId: this.sessionId, storeCwd, workflowId });
+      if (!complete) this.emit('system_notice', 'Gemini Outputs reached its registration limit. Save files that are missing from Outputs in this workflow\'s artifacts folder.');
     } catch { this.emit('system_notice', 'Gemini artifacts from this turn could not be listed in Outputs.'); }
   }
   // docs/RESEARCH.md "Gemini researchers": a researcher runs only inside the
