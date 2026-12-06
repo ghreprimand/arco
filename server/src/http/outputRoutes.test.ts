@@ -313,7 +313,7 @@ test('collecting another Gemini session cannot register an omitted file for the 
     await collectGeminiArtifacts({ sessionId: otherSession, storeCwd: otherProject, workflowId: producer });
     const refused = await open(report);
     assert.equal(refused.status, 403);
-    assert.match((await refused.json() as { error: string }).error, /run a turn in the producing session/);
+    assert.match((await refused.json() as { error: string }).error, /Refresh Gemini Outputs/);
     const refreshed = [...recorded, otherSession + '/added.html'];
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sort(), refreshed.sort());
     await collectGeminiArtifacts({ sessionId: session, storeCwd: otherProject, workflowId: producer });
@@ -330,6 +330,64 @@ test('collecting another Gemini session cannot register an omitted file for the 
     workflowCwds.delete(viewer);
     workflowCwds.delete(producer);
     rmSync(file, { force: true });
+  }
+});
+
+test('an exact conversation link can refresh the recorded producing Gemini session and open its image', async () => {
+  const { collectGeminiArtifacts } = await import('../providers/antigravity/artifacts.js');
+  const viewer = 'gemini-refresh-viewer', producer = 'gemini-refresh-peer';
+  const sessionId = 'abcdef00-0000-4000-8000-000000000082';
+  const unknownId = 'abcdef00-0000-4000-8000-000000000083';
+  const root = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  const session = path.join(root, sessionId);
+  const target = path.join(session, 'nested', 'saved image.png');
+  const anchor = path.join(session, 'anchor.txt');
+  const hidden = path.join(session, '.hidden', 'private.png');
+  const unknown = path.join(root, unknownId, 'unregistered.png');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  for (const [id, cwd] of [[viewer, project], [producer, otherProject]]) {
+    const store = path.join(cwd, '.arco', 'workflows', id);
+    mkdirSync(store, { recursive: true });
+    writeFileSync(path.join(store, 'meta.json'), JSON.stringify({ name: id }));
+    workflowCwds.set(id, cwd);
+  }
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, producer], memberCwds: { [producer]: otherProject } });
+  const url = (file: string, source = producer) => base + '/api/file-content?' + new URLSearchParams({
+    path: file, workflowId: viewer, sourceWorkflowId: source, exact: '1',
+  });
+  try {
+    mkdirSync(session, { recursive: true });
+    writeFileSync(anchor, 'observed by the producing turn');
+    await collectGeminiArtifacts({ sessionId, storeCwd: otherProject, workflowId: producer });
+    for (const file of [target, hidden, unknown]) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, png);
+    }
+    const blocked = await fetch(url(target));
+    assert.equal(blocked.status, 403);
+    const { refreshUrl } = await blocked.json() as { refreshUrl: string };
+    assert.equal(new URL(refreshUrl, base).searchParams.get('sourceWorkflowId'), producer);
+    assert.equal((await fetch(url(unknown), { method: 'POST' })).status, 403);
+    assert.equal((await fetch(url(hidden), { method: 'POST' })).status, 403);
+    assert.equal((await fetch(url(target, viewer), { method: 'POST' })).status, 403);
+    const refreshed = await fetch(base + refreshUrl, { method: 'POST' });
+    assert.equal(refreshed.status, 200);
+    assert.deepEqual(await refreshed.json(), {
+      type: 'image', dataUrl: 'data:image/png;base64,' + png.toString('base64'), size: png.length,
+      resolvedPath: target, artifactOwner: producer,
+    });
+    rmSync(target);
+    const gone = await fetch(url(target));
+    assert.equal(gone.status, 404);
+    assert.equal((await gone.json() as { refreshUrl?: string }).refreshUrl, undefined);
+    await deleteCluster(cluster.clusterId);
+    assert.equal((await fetch(base + refreshUrl, { method: 'POST' })).status, 403);
+  } finally {
+    await deleteCluster(cluster.clusterId);
+    workflowCwds.delete(viewer);
+    workflowCwds.delete(producer);
+    rmSync(session, { recursive: true, force: true });
+    rmSync(path.join(root, unknownId), { recursive: true, force: true });
   }
 });
 

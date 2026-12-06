@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { contentSurfaceSize, WorkSurfaceControls } from './workSurface/WorkSurfaceControls';
 import { usePhoneLayout } from '../layout/layoutRange';
@@ -16,7 +16,7 @@ type FilePayload =
   | { type: 'binary'; size: number; resolvedPath?: string; downloadUrl?: string }
   | { type: 'too-large'; size: number; kind: 'text' | 'image'; resolvedPath?: string }
   | { type: 'choices'; choices: Array<{ workflowId?: string; name: string; resolvedPath?: string; readUrl?: string }>; truncated?: boolean; error?: string; searchMoreUrl?: string }
-  | { type: 'error'; error: string };
+  | { type: 'error'; error: string; refreshUrl?: string };
 type ViewerPayload = FilePayload & { artifactOwner?: string };
 
 interface Props {
@@ -97,6 +97,8 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
   const [artifactChoice, setArtifactChoice] = useState<string | null>(null);
   const [choiceUrl, setChoiceUrl] = useState<string | null>(null);
   const [searchUrl, setSearchUrl] = useState<string | null>(null);
+  const refreshController = useRef<AbortController | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [mediaError, setMediaError] = useState(false);
   useEffect(() => { setArtifactChoice(null); setChoiceUrl(null); setSearchUrl(null); setMediaError(false); }, [path, fallback?.workflowId, fallback?.cwd, fallback?.sourceWorkflowId]);
   // A6 editing state. `editing` flips the buffer writable + reveals Save;
@@ -117,6 +119,43 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
   // D5 — the read-only scroll container, used for the startLine jump.
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
+  const applyPayload = useCallback((next: ViewerPayload) => {
+    setPayload(next);
+    // Seed the edit baseline from text payloads; reset edit UI on (re)load.
+    if (next.type === 'text') {
+      setBuffer(next.content);
+      setLoadedText(next.content);
+      if (next.htmlPreview !== undefined) setRawMode(false);
+    }
+    setEditing(initialEditing && next.type === 'text');
+    setSaveError(null);
+  }, [initialEditing]);
+
+  useEffect(() => {
+    setRefreshing(false);
+    return () => {
+      refreshController.current?.abort();
+      refreshController.current = null;
+    };
+  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl]);
+
+  async function refreshGeminiOutputs() {
+    if (payload?.type !== 'error' || !payload.refreshUrl || refreshController.current) return;
+    const controller = new AbortController();
+    refreshController.current = controller;
+    setRefreshing(true);
+    try {
+      const response = await fetch(payload.refreshUrl, { method: 'POST', signal: controller.signal });
+      const next = await response.json() as ViewerPayload;
+      if (!controller.signal.aborted) applyPayload(next);
+    } catch {
+      if (!controller.signal.aborted) applyPayload({ ...payload, error: 'Gemini Outputs could not be refreshed. Try again.' });
+    } finally {
+      if (refreshController.current === controller) refreshController.current = null;
+      if (!controller.signal.aborted) setRefreshing(false);
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     const params = new URLSearchParams({ path });
@@ -129,21 +168,10 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
     }
     fetch(choiceUrl || searchUrl || readUrl || `/api/file-content?${params.toString()}`)
       .then((r) => r.json() as Promise<ViewerPayload>)
-      .then((p) => {
-        if (cancelled) return;
-        setPayload(p);
-        // Seed the edit baseline from text payloads; reset edit UI on (re)load.
-        if (p.type === 'text') {
-          setBuffer(p.content);
-          setLoadedText(p.content);
-          if (p.htmlPreview !== undefined) setRawMode(false);
-        }
-        setEditing(initialEditing && p.type === 'text');
-        setSaveError(null);
-      })
-      .catch((e) => { if (!cancelled) setPayload({ type: 'error', error: String(e) }); });
+      .then((p) => { if (!cancelled) applyPayload(p); })
+      .catch((e) => { if (!cancelled) applyPayload({ type: 'error', error: String(e) }); });
     return () => { cancelled = true; };
-  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl, previewHtml, initialEditing, artifactChoice, choiceUrl, searchUrl, reloadToken]);
+  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl, previewHtml, applyPayload, artifactChoice, choiceUrl, searchUrl, reloadToken]);
 
   const dirty = editing && buffer !== loadedText;
 
@@ -642,7 +670,13 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
 
           {payload?.type === 'error' && (
             <div style={{ ...infoStyle, color: 'var(--color-danger)' }}>
-              Error: {payload.error}
+              <div role="status">Error: {payload.error}</div>
+              {payload.refreshUrl && (
+                <button type="button" data-help="fileviewer.refresh-gemini" disabled={refreshing}
+                  onClick={() => void refreshGeminiOutputs()} style={{ marginTop: 8, minHeight: 44 }}>
+                  {refreshing ? 'REFRESHING…' : 'REFRESH GEMINI OUTPUTS'}
+                </button>
+              )}
             </div>
           )}
         </div>

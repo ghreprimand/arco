@@ -1,6 +1,6 @@
-// The CLI owns its session files. Only names observed at turn completion are
-// recorded, independently of writable project metadata. No Gemini directory
-// becomes a general file, media, editor or download root.
+// The CLI owns its session files. Arco binds outputs to a workflow at turn
+// completion, independently of writable project metadata. An explicit refresh
+// can rescan a session already identified by that private record.
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -73,13 +73,29 @@ async function openArtifact(root: string, key: string) {
   } catch (error) { await handle.close(); throw error; }
 }
 
-export async function collectGeminiArtifacts(opts: { sessionId: string; storeCwd: string; workflowId: string }) {
+interface GeminiArtifactSession { sessionId: string; storeCwd: string; workflowId: string }
+
+export function collectGeminiArtifacts(opts: GeminiArtifactSession) {
+  return scanGeminiArtifacts(opts, false);
+}
+
+export function refreshGeminiArtifacts(opts: GeminiArtifactSession) {
+  return scanGeminiArtifacts(opts, true);
+}
+
+async function scanGeminiArtifacts(opts: GeminiArtifactSession, knownOnly: boolean) {
   const session = opts.sessionId.toLowerCase();
   if (!UUID.test(session)) return true;
   const root = await brainRoot();
   const file = await manifest(opts.storeCwd, opts.workflowId);
   return withFileLock(file, async () => {
     const previous = await names(file);
+    const prefix = session + '/';
+    const oldSessionKeys = previous.filter(key => key.startsWith(prefix));
+    if (knownOnly && oldSessionKeys.length === 0) throw new FileAccessError();
+    const otherKeys = previous.filter(key => !key.startsWith(prefix));
+    // Refreshing an older session does not evict another session's names.
+    const budget = knownOnly ? MAX_NAMES - otherKeys.length : MAX_NAMES;
     const found = new Set<string>();
     let visited = 0;
     let complete = true;
@@ -88,7 +104,7 @@ export async function collectGeminiArtifacts(opts: { sessionId: string; storeCwd
       const dir = path.join(root, ...prefix.split('/'));
       if (await realpath(dir).catch(() => '') !== dir) return;
       for await (const entry of await opendir(dir)) {
-        if (++visited > MAX_SCAN_ENTRIES || found.size >= MAX_NAMES) {
+        if (++visited > MAX_SCAN_ENTRIES || found.size >= budget) {
           complete = false;
           return;
         }
@@ -105,10 +121,8 @@ export async function collectGeminiArtifacts(opts: { sessionId: string; storeCwd
     }
 
     await walk(session, 0);
-    const prefix = session + '/';
-    const oldSessionKeys = previous.filter(key => key.startsWith(prefix));
-    const sessionKeys = complete ? [...found] : [...new Set([...oldSessionKeys, ...found])].slice(0, MAX_NAMES);
-    const keys = previous.filter(key => !key.startsWith(prefix)).concat(sessionKeys).slice(-MAX_NAMES);
+    const sessionKeys = complete ? [...found] : [...new Set([...oldSessionKeys, ...found])].slice(0, budget);
+    const keys = otherKeys.concat(sessionKeys).slice(-MAX_NAMES);
     if (JSON.stringify(keys) !== JSON.stringify(previous)) {
       await atomicWriteFile(file, JSON.stringify(keys), { mode: 0o600, skipMkdir: true });
     }
@@ -133,6 +147,18 @@ export async function listGeminiArtifacts(cwd: string, workflowId: string, byNam
     }
   }
   return rows;
+}
+
+// A requested path can pick a previously registered session. Ownership comes
+// only from the private workflow record, even for archived provider sessions.
+export async function recordedGeminiSession(cwd: string, workflowId: string, key: string, file: string) {
+  if (!validName(key) || !path.isAbsolute(file)) return undefined;
+  const root = await brainRoot();
+  if (path.relative(path.join(root, ...key.split('/')), file) !== '') return undefined;
+  const session = key.slice(0, 36);
+  const keys = await names(await manifest(cwd, workflowId));
+  return keys.some(name => name.startsWith(session + '/'))
+    ? { sessionId: session, recorded: keys.includes(key) } : undefined;
 }
 
 export async function openGeminiArtifact(cwd: string, workflowId: string, selector: { key: string; path?: string } | { id: string }) {

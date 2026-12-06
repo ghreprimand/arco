@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { FileHandle } from 'node:fs/promises';
 import { openCheckedFile } from '../checkedFile.js';
 import { FileAccessError } from '../fileAccessPolicy.js';
-import { geminiSessionKey, openGeminiArtifact } from '../providers/antigravity/artifacts.js';
+import { geminiSessionKey, openGeminiArtifact, recordedGeminiSession, refreshGeminiArtifacts } from '../providers/antigravity/artifacts.js';
 import { outputContext } from '../outputs.js';
 import { conversationSearchPass, conversationOutputContext, conversationPeerIds, conversationScope, resolveConversationFile, type ConversationScope, type FileMatch } from './conversationFiles.js';
 import { sendFileBytes } from './fileBytes.js';
@@ -23,7 +23,8 @@ function json(res: ServerResponse, status: number, body: unknown): true {
 }
 
 export async function tryHandleFileContent(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
-  if (req.url?.split('?')[0] !== ROUTE || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
+  if (req.url?.split('?')[0] !== ROUTE || !['GET', 'HEAD', 'POST'].includes(req.method || '')) return false;
+  const refreshing = req.method === 'POST';
   const params = new URL(req.url, 'http://localhost').searchParams;
   const asked = params.get('path') || '';
   const cwd = params.get('cwd') || '';
@@ -84,6 +85,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
   try {
     if ((source && !viewer) || (legacyOwner && exact) || (exact && !path.isAbsolute(asked))) throw new FileAccessError();
     const key = geminiSessionKey(asked);
+    if (refreshing && (!key || !source || !exact || bytes)) throw new FileAccessError();
     if (key !== undefined && (!key || !viewer || legacyOwner || !path.isAbsolute(asked))) throw new FileAccessError();
 
     let match: FileMatch;
@@ -94,26 +96,53 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
       throw err;
     }) : undefined;
 
+    if (refreshing && !scope && source !== viewer) throw new FileAccessError();
+
     if (key) {
       // A quoted link can name another current member's output. A selected
       // preview or download stays pinned to the owner confirmed at resolution.
       const ids = scope ? [scope.source.workflowId, ...(exact && source ? [] : conversationPeerIds(scope))] : [viewer];
+      const recovery: string[] = [];
+      let recordedUnavailable = false;
+      let missing = false;
       for (const id of ids) {
         const ctx = await (scope
           ? scope.member(id).then(conversationOutputContext)
           : outputContext(cwd, id)).catch(() => null);
         if (!ctx) continue;
-        const opened = await openGeminiArtifact(ctx.cwd, id, { key, path: asked }).catch(err => {
-          if (err instanceof FileAccessError || ['ENOENT', 'ENOTDIR'].includes(err.code)) return undefined;
-          throw err;
+        const open = () => openGeminiArtifact(ctx.cwd, id, { key, path: asked }).catch(err => {
+          if (['ENOENT', 'ENOTDIR'].includes(err.code)) missing = true;
+          else if (!(err instanceof FileAccessError)) throw err;
+          return undefined;
         });
+        let opened = await open();
+        if (!opened && !bytes && !missing) {
+          const session = await recordedGeminiSession(ctx.cwd, id, key, asked);
+          if (session?.recorded) recordedUnavailable = true;
+          else if (session && refreshing) {
+            // The collector rechecks ownership inside its manifest lock.
+            await refreshGeminiArtifacts({ sessionId: session.sessionId, storeCwd: ctx.cwd, workflowId: id });
+            opened = await open();
+          } else if (session) recovery.push(id);
+        }
         if (!opened) continue;
         try {
           return await respond({ path: opened.file, workflowId: id, artifact: true, name: ctx.producer }, opened.handle, opened.info.size, scope, ctx);
         } finally { await opened.handle.close(); }
       }
+      if (missing) return json(res, 404, { type: 'error', error: `File not found: ${asked}` });
+      if (recordedUnavailable) return json(res, 403, {
+        type: 'error', error: 'This recorded Gemini file does not pass the current file checks.',
+      });
+      if (!refreshing && recovery.length === 1) return json(res, 403, {
+        type: 'error',
+        error: 'This file is unavailable in the recorded Gemini outputs. Refresh Gemini Outputs to look for it again.',
+        refreshUrl: selectedUrl({ path: asked, workflowId: recovery[0] }),
+      });
       return json(res, 403, { type: 'error',
-        error: 'Gemini file is unavailable from this conversation. If it belongs to a saved Gemini session, run a turn in the producing session to refresh its Outputs, then reopen the full link.',
+        error: refreshing
+          ? 'The Gemini output is still unavailable after refresh. Check that the file exists and can be registered.'
+          : 'Gemini file is unavailable from this conversation. If it belongs to a saved Gemini session, run a turn in the producing session to refresh its Outputs, then reopen the full link.',
       });
     }
 

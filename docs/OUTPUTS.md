@@ -99,9 +99,11 @@ download checks the opened file and reads at most its inspected size.
 
 Gemini chat links use local `file://` URLs. The viewer decodes the name once,
 including escaped spaces, `#` and `%`, and looks it up in the workflow's
-registered session files. If an older record omitted a file, resume the
-producing Gemini session, run a turn, and open the same full link again.
-The file must pass the usual registration checks. The same output record
+registered session files. If a recorded session omitted a file, choose
+**REFRESH GEMINI OUTPUTS** in the file viewer. Arco checks that same session
+again and reopens the full path without running a model turn. The file must
+pass the usual registration checks. The action is available for older sessions
+that still have a private output record. Other sessions keep their records. The same output record
 format works after a program rollback. The session folder is never added
 to the browser, editor or media roots. The workflow's other output files keep their usual
 editing and transfer controls.

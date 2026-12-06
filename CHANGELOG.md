@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Refresh Gemini Outputs from an unavailable conversation link without sending a model message.
+
 - Gemini sessions register more than 200 outputs. A new turn in the producing session can restore omitted files to Outputs and reopen their original conversation links.
 
 - Incomplete conversation file searches put open and search actions ahead of the search details.
