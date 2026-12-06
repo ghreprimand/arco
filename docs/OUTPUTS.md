@@ -14,8 +14,9 @@ when a browser cannot display a file, including TGA textures. A quoted link can 
 the exact Gemini output recorded for another member of the same cluster. In a
 saved Gemini Chat, open the exact link to an output recorded for that Chat. A
 filename search checks recorded outputs and tracked project files before walking
-folders. If the search reaches its limit, use the exact path or select one of the
-matches already found. Missing files report where Arco looked.
+folders. If the initial search is incomplete, select a listed path or choose
+**SEARCH MORE** to search a wider range. Use the exact path when the wider
+search reaches its limit. Missing files report where Arco looked.
 
 Conversation links to `.html` and `.htm` open in **PREVIEW**. Select **SOURCE**
 to read the original markup. The static preview can display inline CSS,

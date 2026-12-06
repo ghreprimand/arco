@@ -902,7 +902,7 @@ export const workspace: Section[] = [
     body: (
       <>
   <p>Conversation links can open recorded Gemini outputs from the same cluster. If a filename search is incomplete,
-  select a listed path or use the exact path in the conversation. Choose DOWNLOAD FILE for a texture or another
+  select a listed path or choose SEARCH MORE. Use the exact path if the wider search reaches its limit. Choose DOWNLOAD FILE for a texture or another
   format the viewer cannot display.</p>
   <p>In a saved Gemini Chat, open the exact link to a recorded output from that Chat. HTML conversation links open a static preview. Choose SOURCE to read the original HTML and PREVIEW to return.
   The preview can show permitted stylesheets, images, audio and video from the HTML file&apos;s folder or its subfolders.

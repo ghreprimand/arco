@@ -5,7 +5,7 @@ import { openCheckedFile } from '../checkedFile.js';
 import { FileAccessError } from '../fileAccessPolicy.js';
 import { geminiSessionKey, openGeminiArtifact } from '../providers/antigravity/artifacts.js';
 import { outputContext } from '../outputs.js';
-import { conversationOutputContext, conversationPeerIds, conversationScope, resolveConversationFile, type ConversationScope, type FileMatch } from './conversationFiles.js';
+import { conversationSearchPass, conversationOutputContext, conversationPeerIds, conversationScope, resolveConversationFile, type ConversationScope, type FileMatch } from './conversationFiles.js';
 import { sendFileBytes } from './fileBytes.js';
 import { readExplorerHandle } from './fileRead.js';
 import { resolveBrowserRead } from './readConfinement.js';
@@ -116,23 +116,27 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     }
 
     if (scope) {
-      const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner });
-      if (!exact && (found.matches.length > 1 || (found.truncated && found.matches.length > 0))) {
+      const pass = conversationSearchPass(params.get('searchPass'));
+      const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner, pass });
+      const locations = found.searched.map(root => root.artifacts ? `${root.member.name} artifacts (${root.dir})` : root.dir);
+      if (found.recordedMembers.length) locations.push(`recorded Gemini outputs for ${found.recordedMembers.join(', ')}`);
+      const search = locations.length ? ` Searched: ${[...new Set(locations)].join(', ')}.` : '';
+      const incomplete = `Search incomplete: ${asked}.${search}`;
+      if (!exact && (found.matches.length > 1 || found.nextPass !== undefined || ((pass > 0 || found.truncated) && found.matches.length > 0))) {
+        if (found.nextPass !== undefined) params.set('searchPass', String(found.nextPass));
         return json(res, 200, {
           type: 'choices',
           choices: found.matches.map(item => ({
             workflowId: item.workflowId, name: item.name ?? 'Project', resolvedPath: item.path, readUrl: selectedUrl(item),
           })),
-          ...(found.truncated ? { truncated: true } : {}),
+          ...(found.truncated ? { truncated: true, error: incomplete } : {}),
+          ...(found.nextPass !== undefined ? { searchMoreUrl: ROUTE + '?' + params } : {}),
         });
       }
       const chosen = found.matches[0];
       if (!chosen) {
-        const locations = found.searched.map(root => root.artifacts ? `${root.member.name} artifacts (${root.dir})` : root.dir);
-        if (found.recordedMembers.length) locations.push(`recorded Gemini outputs for ${found.recordedMembers.join(', ')}`);
-        const search = locations.length ? ` Searched: ${[...new Set(locations)].join(', ')}.` : '';
         const error = found.truncated
-          ? `Search incomplete: ${asked}.${search} Search reached its limit. Use a more specific path.`
+          ? incomplete + ' Search reached its limit. Use a more specific path.'
           : `File not found: ${asked}.${search}`;
         return json(res, 404, { type: 'error', error });
       }

@@ -15,7 +15,7 @@ type FilePayload =
   | { type: 'audio' | 'video' | 'pdf'; url: string; size: number; resolvedPath?: string; downloadUrl?: string }
   | { type: 'binary'; size: number; resolvedPath?: string; downloadUrl?: string }
   | { type: 'too-large'; size: number; kind: 'text' | 'image'; resolvedPath?: string }
-  | { type: 'choices'; choices: Array<{ workflowId?: string; name: string; resolvedPath?: string; readUrl?: string }>; truncated?: boolean }
+  | { type: 'choices'; choices: Array<{ workflowId?: string; name: string; resolvedPath?: string; readUrl?: string }>; truncated?: boolean; error?: string; searchMoreUrl?: string }
   | { type: 'error'; error: string };
 type ViewerPayload = FilePayload & { artifactOwner?: string };
 
@@ -96,8 +96,9 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
   const [rawMode, setRawMode] = useState(false);
   const [artifactChoice, setArtifactChoice] = useState<string | null>(null);
   const [choiceUrl, setChoiceUrl] = useState<string | null>(null);
+  const [searchUrl, setSearchUrl] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState(false);
-  useEffect(() => { setArtifactChoice(null); setChoiceUrl(null); setMediaError(false); }, [path, fallback?.workflowId, fallback?.cwd, fallback?.sourceWorkflowId]);
+  useEffect(() => { setArtifactChoice(null); setChoiceUrl(null); setSearchUrl(null); setMediaError(false); }, [path, fallback?.workflowId, fallback?.cwd, fallback?.sourceWorkflowId]);
   // A6 editing state. `editing` flips the buffer writable + reveals Save;
   // default is Locked (read-only). `buffer` holds the live edit; `loadedText`
   // is the last-saved/loaded baseline so the dirty flag is a simple compare.
@@ -126,7 +127,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
       if (fallback.sourceWorkflowId) params.set('sourceWorkflowId', fallback.sourceWorkflowId);
       if (artifactChoice) params.set('artifactOwner', artifactChoice);
     }
-    fetch(choiceUrl || readUrl || `/api/file-content?${params.toString()}`)
+    fetch(choiceUrl || searchUrl || readUrl || `/api/file-content?${params.toString()}`)
       .then((r) => r.json() as Promise<ViewerPayload>)
       .then((p) => {
         if (cancelled) return;
@@ -142,7 +143,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
       })
       .catch((e) => { if (!cancelled) setPayload({ type: 'error', error: String(e) }); });
     return () => { cancelled = true; };
-  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl, previewHtml, initialEditing, artifactChoice, choiceUrl, reloadToken]);
+  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl, previewHtml, initialEditing, artifactChoice, choiceUrl, searchUrl, reloadToken]);
 
   const dirty = editing && buffer !== loadedText;
 
@@ -599,7 +600,12 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
 
           {payload?.type === 'choices' && (
             <div style={infoStyle}>
-              <p>{payload.truncated ? 'Search reached its limit. Use a more specific path if the file is not listed.' : 'Several files match. Choose one:'}</p>
+              <p style={{ overflowWrap: 'anywhere' }}>
+                {payload.truncated
+                  ? (payload.error ?? 'Search reached its limit.')
+                  : 'Choose a matching file:'}
+                {payload.truncated && !payload.searchMoreUrl && ' Use a more specific path if the file is not listed.'}
+              </p>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
                 {payload.choices.map((choice) => (
                   <button
@@ -611,6 +617,17 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
                     {choice.name}{choice.workflowId ? ` (${choice.workflowId.slice(0, 8)})` : ''}{choice.resolvedPath && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>{choice.resolvedPath}</span>}
                   </button>
                 ))}
+                {payload.searchMoreUrl && (
+                  <button
+                    type="button"
+                    data-help="fileviewer.search-more"
+                    disabled={searchUrl === payload.searchMoreUrl}
+                    onClick={() => setSearchUrl(payload.searchMoreUrl ?? null)}
+                    style={{ background: 'transparent', border: '1px solid var(--color-border-hairline)', borderRadius: '3px', color: 'var(--color-fg)', minHeight: '44px', padding: '8px 12px' }}
+                  >
+                    {searchUrl === payload.searchMoreUrl ? 'SEARCHING…' : 'SEARCH MORE'}
+                  </button>
+                )}
               </div>
             </div>
           )}

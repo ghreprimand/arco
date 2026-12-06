@@ -1947,11 +1947,16 @@ export const miscHelp: Record<string, HelpEntry> = {
     Use SOURCE for content that needs scripts or external resources.</p>,
     manualSection: 'editing-a-file',
   },
+  'fileviewer.search-more': {
+    title: 'Search more',
+    body: <p>Continue an incomplete filename search with a wider limit. Select an exact path from the matches, or use the full path in the conversation if the file is still missing.</p>,
+    manualSection: 'editing-a-file',
+  },
   'fileviewer.toggle-edit': {
     title: 'Edit / Lock toggle',
     body: (
       <><p>Open the exact conversation link to view a recorded Gemini output from your cluster.
-        If a filename search reaches its limit, select a listed path or use the exact path.
+        If a filename search is incomplete, select a listed path or choose SEARCH MORE.
         Use <strong>DOWNLOAD FILE</strong> for unsupported formats such as TGA.</p>
         <p>
         Files open <strong>Locked</strong> (read-only) by default so you can't

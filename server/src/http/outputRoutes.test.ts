@@ -356,3 +356,56 @@ test('a tracked nested texture resolves before the bounded walk and downloads by
     workflowCwds.delete(id);
   }
 });
+
+test('an incomplete filename search finds other members and can widen before selecting an exact path', async () => {
+  const viewer = 'wide-viewer', indexed = 'wide-indexed', walked = 'wide-walked';
+  const cwd = path.join(sandbox, 'wide-search');
+  const root = (id: string) => path.join(cwd, '.arco', 'workflows', id);
+  const artifact = (id: string) => path.join(root(id), 'artifacts');
+  for (const id of [viewer, indexed, walked]) {
+    mkdirSync(artifact(id), { recursive: true });
+    writeFileSync(path.join(root(id), 'meta.json'), JSON.stringify({ name: id }));
+    workflowCwds.set(id, cwd);
+  }
+  const cluster = await createCluster({ cwd, memberWorkflowIds: [viewer, indexed, walked] });
+  const deep = (folder: string) => path.join(folder, ...Array(15).fill('nested'));
+  const saved = path.join(deep(artifact(indexed)), 'agent-prompt.md');
+  const other = path.join(artifact(walked), 'nested', 'agent-prompt.md');
+  const deeper = path.join(deep(cwd), 'agent-prompt.md');
+  const hiddenByDepth = path.join(deep(cwd), 'another-prompt.md');
+  for (const file of [saved, other, deeper, hiddenByDepth]) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'synthetic prompt');
+  }
+  writeFileSync(path.join(root(indexed), 'outputs.json'), JSON.stringify({
+    version: 1, offset: 0, entries: [{
+      id: 'f'.repeat(32), workflowId: indexed, cwd, path: saved, title: 'Prompt', name: 'agent-prompt.md',
+      producer: indexed, source: 'artifact event', category: 'documents', createdAt: 1, updatedAt: 1,
+    }],
+  }));
+  // More files than the original shared budget in the first artifact tree.
+  // The other artifact roots must still be searched.
+  for (let i = 0; i < 8200; i++) writeFileSync(path.join(artifact(viewer), `noise-${i}.txt`), '');
+  const open = (file: string) => fetch(base + '/api/file-content?' + new URLSearchParams({
+    path: file, workflowId: viewer, sourceWorkflowId: viewer,
+  }));
+  type Choices = { type: string; searchMoreUrl: string; choices: Array<{ resolvedPath: string; readUrl: string }> };
+  try {
+    const empty = await (await open('another-prompt.md')).json() as Choices;
+    assert.equal(empty.type, 'choices');
+    assert.deepEqual(empty.choices, []);
+    const widened = await (await fetch(base + empty.searchMoreUrl)).json() as Choices;
+    assert.equal(widened.choices[0].resolvedPath, hiddenByDepth);
+    const results = await (await open('agent-prompt.md')).json() as Choices;
+    assert.deepEqual(results.choices.map(row => row.resolvedPath).sort(), [saved, other].sort());
+    const expanded = await (await fetch(base + results.searchMoreUrl)).json() as Choices;
+    assert.deepEqual(expanded.choices.map(row => row.resolvedPath).sort(), [saved, other, deeper].sort());
+    const selected = expanded.choices.find(row => row.resolvedPath === saved)!;
+    assert.equal((await (await fetch(base + selected.readUrl)).json() as { content: string }).content, 'synthetic prompt');
+    await deleteCluster(cluster.clusterId);
+    assert.equal((await fetch(base + selected.readUrl)).status, 403);
+  } finally {
+    for (const id of [viewer, indexed, walked]) workflowCwds.delete(id);
+    await deleteCluster(cluster.clusterId);
+  }
+});
