@@ -2357,6 +2357,7 @@ export const clusters: Section[] = [
   an arbitrary chunk of the current tab&apos;s chat into a peer&apos;s
   mailbox <em>from</em> the current member.
   </p>
+  <p>Use <Code>FORWARD</Code> on selected messages to send them as peer mail. Forwarding sent mail includes its saved full body and file links when available. Older sent mail may only have a saved preview.</p>
   <h4 className="manual-sub">Choose messages and recipients</h4>
   <p>
   The modal picks:

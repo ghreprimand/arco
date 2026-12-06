@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ChatMessage } from '@arco/shared';
-import { DEFAULT_TRANSCRIPT_INCLUDE, formatRow } from './transcriptFormat';
+import { DEFAULT_TRANSCRIPT_INCLUDE, formatForwardedRow, formatRow } from './transcriptFormat';
 import { useMessageSelectionStore } from '../stores/messageSelectionStore';
 
 const msg = (role: ChatMessage['role'], content: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
@@ -21,6 +21,15 @@ test('each switch removes its own rows', () => {
   assert.notEqual(formatRow(msg('peer-sent', 'x'), 'A', { ...DEFAULT_TRANSCRIPT_INCLUDE, sentEchoes: true }), null);
   assert.equal(formatRow(msg('peer-sent', 'x'), 'A', { ...DEFAULT_TRANSCRIPT_INCLUDE, mail: false, sentEchoes: true }), null);
 });
+test('forwarding sent mail keeps full file links when the saved preview was clipped', () => {
+  const link = '[Open report](/fixture/member/artifacts/nested/report.html)';
+  const content = 'Report details. '.repeat(30) + link;
+  const preview = content.slice(0, 200) + '...';
+  const sent = msg('peer-sent', preview, { senderDisplayName: 'Director', peerFullContent: content });
+  assert.equal(formatForwardedRow(sent, 'Builder'), '[peer-sent → Director] ' + content);
+  assert.equal(formatForwardedRow({ ...sent, peerFullContent: undefined }, 'Builder'), formatRow(sent, 'Builder'));
+});
+
 test('selection toggles per tab and clears', () => {
   const s = useMessageSelectionStore.getState();
   s.toggle('t1', 'a'); s.toggle('t1', 'b'); s.toggle('t2', 'c'); s.toggle('t1', 'a');

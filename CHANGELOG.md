@@ -5,6 +5,9 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Incomplete conversation file searches put open and search actions ahead of the search details.
+- Forwarding sent peer mail uses the full saved body so file links survive.
+
 - Ollama Agent COMPACT starts on click or queues until the active turn finishes. The tab shows progress, the saved recap result and estimated history before and after. Pre-turn estimates use tokens when the serving window is unknown.
 
 - Open exact links to recorded Gemini outputs, including HTML previews, in saved Chat.

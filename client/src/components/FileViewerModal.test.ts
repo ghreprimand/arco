@@ -140,19 +140,35 @@ test('the viewer offers distinct paths and loads the chosen PDF with its authori
   }
 });
 
-test('a truncated search warns even when it found one path', async () => {
+test('an incomplete search offers to open a single listed result or keep searching', async () => {
   const Component = await viewer();
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'http://localhost' });
   const previous = Object.getOwnPropertyDescriptors(globalThis);
   const install = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   for (const key of ['window', 'document', 'HTMLElement', 'Event', 'navigator']) install(key, (dom.window as any)[key]);
   install('IS_REACT_ACT_ENVIRONMENT', true);
-  install('fetch', async () => Response.json({ type: 'choices', truncated: true, choices: [{ name: 'Project', resolvedPath: '/project/a.txt', readUrl: '/api/file-content?choice=a' }] }));
+  const requests: string[] = [];
+  install('fetch', async (url: string) => {
+    requests.push(url);
+    return Response.json(requests.length === 1 ? {
+      type: 'choices', truncated: true, error: 'Search incomplete: a.txt. Searched: /project.',
+      searchMoreUrl: '/api/file-content?searchPass=1',
+      choices: [{ name: 'Project', resolvedPath: '/project/a.txt', readUrl: '/api/file-content?choice=a' }],
+    } : { type: 'text', content: 'Opened the chosen result.', size: 25 });
+  });
   const root = createRoot(dom.window.document.getElementById('root')!);
   try {
     await act(async () => root.render(React.createElement(Component, { path: 'a.txt', onClose() {} })));
-    assert.match(dom.window.document.body.textContent || '', /Search reached its limit/);
-    assert.match(dom.window.document.body.textContent || '', /\/project\/a\.txt/);
+    const { document } = dom.window;
+    assert.match(document.body.textContent || '', /Search incomplete\. Select a path below to open it\. Choose SEARCH MORE/);
+    assert.equal(document.querySelector('details')?.open, false);
+    assert.equal(document.querySelector('details summary')?.textContent, 'Search details');
+    assert.equal(requests.length, 1);
+    const choice = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('/project/a.txt'));
+    assert.match(choice?.textContent || '', /^Open a\.txt/);
+    await act(async () => choice!.click());
+    assert.equal(requests[1], '/api/file-content?choice=a');
+    assert.match(document.body.textContent || '', /Opened the chosen result/);
   } finally {
     await act(async () => root.unmount()); dom.window.close();
     for (const key of ['window', 'document', 'HTMLElement', 'Event', 'navigator', 'IS_REACT_ACT_ENVIRONMENT', 'fetch']) {

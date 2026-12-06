@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { DialogShell } from './DialogShell';
 import type { ChatMessage, ClusterStatePayload } from '@arco/shared';
 import { useMessageSelectionStore, EMPTY_SELECTION } from '../stores/messageSelectionStore';
-import { formatRow } from '../utils/transcriptFormat';
+import { formatForwardedRow } from '../utils/transcriptFormat';
 
 const MAX_BYTES = 32 * 1024;
 
@@ -47,7 +47,7 @@ export function ForwardDialog({ cluster, fromWorkflowId, messages, onConfirm, on
     const lines: string[] = [];
     for (const m of messages) {
       if (!picked.has(m.id)) continue;
-      const row = formatRow(m, senderName);
+      const row = formatForwardedRow(m, senderName);
       if (row) lines.push(row);
     }
     const body = lines.join('\n\n');

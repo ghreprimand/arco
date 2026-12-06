@@ -600,11 +600,11 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
 
           {payload?.type === 'choices' && (
             <div style={infoStyle}>
-              <p style={{ overflowWrap: 'anywhere' }}>
-                {payload.truncated
-                  ? (payload.error ?? 'Search reached its limit.')
-                  : 'Choose a matching file:'}
-                {payload.truncated && !payload.searchMoreUrl && ' Use a more specific path if the file is not listed.'}
+              <p>
+                {payload.truncated && (payload.searchMoreUrl ? 'Search incomplete. ' : 'Search reached its limit. ')}
+                {payload.choices.length > 0 && 'Select a path below to open it. '}
+                {payload.searchMoreUrl ? 'Choose SEARCH MORE to look for other matches.'
+                  : payload.truncated && 'Use the full path if the file is missing.'}
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
                 {payload.choices.map((choice) => (
@@ -614,7 +614,9 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
                     onClick={() => { setPayload(null); if (choice.readUrl) setChoiceUrl(choice.readUrl); else if (choice.workflowId) setArtifactChoice(choice.workflowId); }}
                     style={{ background: 'transparent', border: '1px solid var(--color-border-hairline)', borderRadius: '3px', color: 'var(--color-fg)', cursor: 'pointer', minHeight: '40px', padding: '8px 12px', textAlign: 'left' }}
                   >
-                    {choice.name}{choice.workflowId ? ` (${choice.workflowId.slice(0, 8)})` : ''}{choice.resolvedPath && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>{choice.resolvedPath}</span>}
+                    Open {choice.resolvedPath?.split(/[\\/]/).pop() || filename}
+                    <span style={{ display: 'block' }}>{choice.name}{choice.workflowId ? ` (${choice.workflowId.slice(0, 8)})` : ''}</span>
+                    {choice.resolvedPath && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>{choice.resolvedPath}</span>}
                   </button>
                 ))}
                 {payload.searchMoreUrl && (
@@ -629,6 +631,12 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
                   </button>
                 )}
               </div>
+              {payload.error && (
+                <details style={{ marginTop: '10px', overflowWrap: 'anywhere' }}>
+                  <summary>Search details</summary>
+                  <p>{payload.error}</p>
+                </details>
+              )}
             </div>
           )}
 

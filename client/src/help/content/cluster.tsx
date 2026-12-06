@@ -310,7 +310,8 @@ export const clusterHelp: Record<string, HelpEntry> = {
     body: (
       <p>
         Send the selected messages to one or more cluster members, with an
-        optional note above them. The text counts against the 32 KB cap;
+        optional note above them. Sent peer mail uses the saved full message when
+        available. The text counts against the 32 KB cap;
         it is delivered once per recipient as a normal peer message from this
         member and is outside the model message guard.
       </p>

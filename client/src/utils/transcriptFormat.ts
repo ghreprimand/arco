@@ -48,6 +48,12 @@ export function formatRow(m: ChatMessage, selfName: string, include: TranscriptI
   return `[${selfName}]\n${m.content}`;
 }
 
+// Explicit forwarding sends the saved body. Older sent rows only have a preview.
+export function formatForwardedRow(message: ChatMessage, senderName: string): string | null {
+  const content = message.role === 'peer-sent' ? message.peerFullContent ?? message.content : message.content;
+  return formatRow({ ...message, content }, senderName);
+}
+
 // Find turn boundaries — each user message starts a new turn. Returns the
 // index array of user-message positions in chronological order; turn N
 // (1-indexed from end) covers boundaries[boundaries.length - N] through

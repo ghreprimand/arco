@@ -1949,7 +1949,7 @@ export const miscHelp: Record<string, HelpEntry> = {
   },
   'fileviewer.search-more': {
     title: 'Search more',
-    body: <p>Continue an incomplete filename search with a wider limit. Select an exact path from the matches, or use the full path in the conversation if the file is still missing.</p>,
+    body: <p>Continue an incomplete filename search with a wider limit. Select a result to open it. Expand Search details to see where Arco looked. Use the full path in the conversation if the file is still missing.</p>,
     manualSection: 'editing-a-file',
   },
   'fileviewer.toggle-edit': {
