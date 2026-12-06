@@ -1943,6 +1943,7 @@ export const miscHelp: Record<string, HelpEntry> = {
     title: 'HTML preview and source',
     body: <p>Choose SOURCE for the original markup and PREVIEW for the static page.
     Preview includes permitted local stylesheets, images, audio and video near the file.
+    In a saved Gemini Chat, use the exact link to a recorded output from that Chat.
     Use SOURCE for content that needs scripts or external resources.</p>,
     manualSection: 'editing-a-file',
   },

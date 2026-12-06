@@ -11,7 +11,8 @@ Peer messages keep their line breaks and file links. On desktop, audio opens in 
 video fits a larger viewing area without cropping. Resizing and **Reset size**
 use separate saved sizes for audio, video and documents. Use **DOWNLOAD FILE**
 when a browser cannot display a file, including TGA textures. A quoted link can open
-the exact Gemini output recorded for another member of the same cluster. A
+the exact Gemini output recorded for another member of the same cluster. In a
+saved Gemini Chat, open the exact link to an output recorded for that Chat. A
 filename search checks recorded outputs and tracked project files before walking
 folders. If the search reaches its limit, use the exact path or select one of the
 matches already found. Missing files report where Arco looked.

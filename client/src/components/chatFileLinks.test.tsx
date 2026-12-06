@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { linkTextFiles, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
+import { linkTextFiles, projectlessGeminiFileUrl, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
 
 const empty = (): WrittenFilesIndex => ({ byBasename: new Map(), byTail: new Map() });
 
@@ -66,4 +66,13 @@ test('a filename inside a sentence links only when it is a known file', async ()
 test('Antigravity replies use the ordinary agent label', async () => {
   const { assistantLabel } = await import('./chatMessageLabel');
   assert.equal(assistantLabel(false, true, true), assistantLabel(false, false, false));
+});
+
+test('a projectless Chat requests only the exact recorded Gemini target with its viewer identity', () => {
+  const path = '/fixture/.gemini/antigravity-cli/brain/22222222-2222-4222-8222-222222222222/nested/review.html';
+  const url = new URL(projectlessGeminiFileUrl(path, 'saved-chat')!, 'http://localhost');
+  assert.equal(url.pathname, '/api/file-content');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { path, workflowId: 'saved-chat', exact: '1', previewHtml: '1' });
+  assert.equal(projectlessGeminiFileUrl('review.html', 'saved-chat'), undefined);
+  assert.equal(projectlessGeminiFileUrl('/fixture/project/review.html', 'saved-chat'), undefined);
 });

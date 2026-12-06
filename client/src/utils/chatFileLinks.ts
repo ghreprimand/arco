@@ -49,6 +49,14 @@ export function chatLinkTarget(href: string): string {
   try { return decodeURIComponent(href); } catch { return href; }
 }
 
+const GEMINI_OUTPUT_PATH_RE = /[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i;
+
+export function projectlessGeminiFileUrl(file: string, workflowId: string): string | undefined {
+  if (!(file.startsWith('/') || WINDOWS_ABSOLUTE_RE.test(file)) || !GEMINI_OUTPUT_PATH_RE.test(file)) return undefined;
+  const params = new URLSearchParams({ path: file, workflowId, exact: '1', previewHtml: '1' });
+  return `/api/file-content?${params}`;
+}
+
 export function resolveChatFilePath(
   raw: string,
   cwd: string | undefined,
@@ -68,7 +76,7 @@ export function resolveChatFilePath(
   // A link into an Antigravity session folder names one session's file. The
   // viewer request reads that session's registered file (docs/OUTPUTS.md); a
   // same-named file of another session in the index must not stand in for it.
-  if (/[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i.test(t)) return t;
+  if (GEMINI_OUTPUT_PATH_RE.test(t)) return t;
 
   // An explicit path identifies a particular file and must not be replaced by
   // an unrelated indexed file with the same basename.

@@ -5,6 +5,7 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Open exact links to recorded Gemini outputs, including HTML previews, in saved Chat.
 - Open HTML conversation links as static pages in the file viewer, with a Source toggle and authorized local images, styles and media.
 
 - Set a worker's Work size below Efficiency in the cluster right pane, with explanations for every option.

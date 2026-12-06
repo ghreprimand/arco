@@ -23,7 +23,7 @@ import { LongUserMessage } from './LongUserMessage';
 import { AttachmentPill } from './AttachmentPill';
 import { FileViewerModal } from './FileViewerModal';
 import { linkifyText } from '../utils/linkify';
-import { chatLinkTarget, linkTextFiles, looksLikeFilename, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
+import { chatLinkTarget, linkTextFiles, looksLikeFilename, projectlessGeminiFileUrl, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
 export type { WrittenFilesIndex };
 import { useOperatorLabel } from '../utils/operatorLabel';
 import { useTerminalStore } from '../stores/terminalStore';
@@ -802,6 +802,7 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
         <FileViewerModal
           path={viewerPath}
           previewHtml
+          readUrl={!jobCwd && jobId ? projectlessGeminiFileUrl(viewerPath, jobId) : undefined}
           onClose={() => setViewerPath(null)}
           fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId } : undefined}
         />
