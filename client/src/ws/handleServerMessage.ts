@@ -2,7 +2,7 @@ import { useDirectorContinueStore } from '../stores/directorContinueStore';
 import { finishClusterCreation } from '../utils/clusterCreation';
 import { finishTranscriptWorkerRequest } from '../utils/transcriptWorkerRequest';
 import { finishQueuedMessageEdit } from '../utils/queuedMessageEdit';
-import { PRIMARY_PROVIDERS, isClusterDirector } from '@arco/shared';
+import { PRIMARY_PROVIDERS, isClusterDirector, formatContextAction, questionMessageId, reviewArtifactChatRow } from '@arco/shared';
 import { beginPlanReview } from '../components/terminalInput/planDraft';
 import { rememberPublicChoice } from '../utils/publicProject';
 import { usePlanGenesisStore } from '../stores/planGenesisStore';
@@ -15,7 +15,7 @@ import { setClaudeQuestionIds, notifyQuestion } from '../questions/waitingQuesti
 import { isReplayedMessage, whileReplaying } from '../stores/replayContext';
 import { markAskNoticeAnswered, parseAskNotice } from '../components/AskUserQuestionNotice';
 import { handleAttentionEvent, clearQuestionAlert } from '../alerts/desktopAlerts';
-import { applyOperatorQuestion, reconcileOperatorQuestions, questionMessageId } from './operatorQuestions';
+import { applyOperatorQuestion, reconcileOperatorQuestions } from './operatorQuestions';
 import { useAppStore } from '../stores/appStore';
 import { useDraftStore } from '../stores/draftStore';
 import { applyWorkspace, sendWorkspaceSync } from './workspaceSync';
@@ -978,34 +978,10 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
           // cluster turn with mail waiting / every armed plan-mode turn; the
           // Activity row above is its surface, a divider per turn is noise.
           if (msg.action === 'turn_notice') break;
-          const triggerLabel: Record<string, string> = {
-            'operator': 'operator',
-            'auto-threshold': 'auto-threshold',
-            'model': 'model',
-            'recovery': 'recovery',
-            'api': 'anthropic',
-          };
-          const actionLabel: Record<string, string> = {
-            'clear_thinking': 'clear thinking',
-            'clear_tool_uses': 'clear tool uses',
-            'compact': 'compact',
-            'sandbox_redirect': 'sandbox redirect',
-            'first_edit_gate': 'first edit gate',
-            'prune_orphan_tool_use': 'prune orphan tool_use',
-            'scrub_empty_text_blocks': 'scrub empty text blocks',
-            'strip_trailing_thinking': 'strip trailing thinking',
-            'system_delta': 'system prompt update appended',
-            'tool_set_change': 'tool set change appended',
-            'thinking_dropped_by_api': 'thinking dropped by API',
-            'strip_thinking_binding_mismatch': 'strip thinking (binding mismatch)',
-          };
-          const action = actionLabel[msg.action] ?? msg.action;
-          const trigger = triggerLabel[msg.trigger] ?? msg.trigger;
-          const detail = msg.detail ? ` · ${msg.detail}` : '';
           store.addMessage(msg.workflowId, {
             id: crypto.randomUUID(),
             role: 'ctx-divider',
-            content: `${action} (${trigger})${detail}`,
+            content: formatContextAction(msg.action, msg.trigger, msg.detail),
             isStreaming: false,
             eventSeq: (msg as { seq?: number }).seq,
             timestamp: eventTime(msg) ?? Date.now(),
@@ -1899,17 +1875,8 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
           // to peers receiving an operator-forwarded transcript. The header
           // + body land in the same row so transcript-send naturally carries
           // the full review to whoever it's sent to.
-          const reviewRowId = crypto.randomUUID();
-          const header = msg.error
-            ? `[REVIEW] Failed: ${msg.error}`
-            : `[REVIEW ${msg.verdict ?? 'DONE'}] ${msg.artifactName}`;
-          store.addMessage(msg.workflowId, {
-            id: reviewRowId,
-            role: 'system',
-            content: header,
-            isStreaming: false,
-            timestamp: msg.completedAt,
-          });
+          const row = reviewArtifactChatRow(msg, (msg as { seq?: number }).seq);
+          store.addMessage(msg.workflowId, row);
           if (!msg.error && msg.artifactName) {
             const job = store.jobs[msg.workflowId];
             const cwd = job?.config.workingDirectory ?? '';
@@ -1919,8 +1886,8 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
                 .then((r) => r.ok ? r.json() as Promise<{ contents: string }> : Promise.reject(r.statusText))
                 .then((d) => {
                   if (!d.contents) return;
-                  useAppStore.getState().updateMessage(msg.workflowId, reviewRowId, {
-                    content: `${header}\n\n${d.contents}`,
+                  useAppStore.getState().updateMessage(msg.workflowId, row.id, {
+                    content: `${row.content}\n\n${d.contents}`,
                   });
                 })
                 .catch(() => {

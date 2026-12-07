@@ -293,6 +293,16 @@ export const clusters: Section[] = [
   composer, and primitive bar.
   </p>
   <p>
+  When a standard member opens or reconnects, scroll to read the 24 hours of saved
+  turns ending at its newest saved turn. Select <Code>Load earlier turns</Code> at
+  a gap beyond that window. Select it again to read the preceding page.
+  A large turn may span several pages. Select <Code>Read full saved message</Code>
+  on a long message. Use <Code>Previous part</Code> and <Code>Next part</Code>.
+  </p>
+  <p>
+  Expand <Code>PRIOR SESSIONS</Code> to read earlier sessions.
+  </p>
+  <p>
   <strong>What a card shows:</strong>
   </p>
   <ul>

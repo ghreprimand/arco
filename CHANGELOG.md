@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Standard cluster member conversations restore recent saved turns during scrolling after reopening or reconnecting. Load earlier turns expands older gaps, and long saved messages can be read in parts.
+
 - Refresh Gemini Outputs from an unavailable conversation link without sending a model message.
 
 - Gemini sessions register more than 200 outputs. A new turn in the producing session can restore omitted files to Outputs and reopen their original conversation links.

@@ -9,6 +9,9 @@ import { isHandoffSeed } from './HandoffSeedPill';
 import { useAppStore, type JobState } from '../stores/appStore';
 import { useChatFollowStore } from '../stores/chatFollowStore';
 import { projectChatMessages } from '../utils/displayMessages';
+import { mergeWorkerHistory, nextWorkerViewportPage, placeWorkerHistoryRows, useWorkerChatHistory,
+  workerHistoryGaps, workerRowEstimate, type ConversationGap } from '../hooks/useWorkerChatHistory';
+import { SavedChatTextDialog } from './SavedChatTextDialog';
 
 // One virtualized row. Either a real chat message, or the synthetic
 // "prior sessions" collapse pill. Stored as a discriminated union so the
@@ -16,7 +19,9 @@ import { projectChatMessages } from '../utils/displayMessages';
 // render time.
 type ChatRow =
   | { kind: 'message'; key: string; message: ChatMessageType }
-  | { kind: 'prior-sessions-pill'; key: 'prior-sessions' };
+  | { kind: 'prior-sessions-pill'; key: 'prior-sessions' }
+  | { kind: 'history-placeholder'; key: string; message: ChatMessageType; height: number; before: number }
+  | { kind: 'history-gap'; key: string; gap: ConversationGap };
 
 
 interface Props {
@@ -83,9 +88,23 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   // composer auto-growing on keystroke). Without the memo, every keystroke
   // produces a new `displayMessages` array, the auto-scroll effects downstream
   // fire, and the virtualizer's scroll recalc causes one-line jitter in chat.
+  const preserveHistoryScroll = useRef<() => void>(() => {});
+  const workerAccess = useAppStore(s => Object.values(s.clusters)
+    .flatMap(cluster => cluster.members)
+    .find(member => member.workflowId === job.id));
+  const isClusterWorker = !!workerAccess && (!workerAccess.accessMode || workerAccess.accessMode === 'standard')
+    && !job.config.incognito && job.config.kind !== 'chat';
+  const workerHistory = useWorkerChatHistory(job.id, job.config.workingDirectory, job.snapshotReceived === true,
+    isClusterWorker, () => preserveHistoryScroll.current());
+  const [savedText, setSavedText] = useState<{ workflowId: string; seq: number }>();
   const displayMessages = useMemo(() => {
-    return projectChatMessages(job, presentation);
-  }, [job.sessionChat, job.messages, presentation]);
+    const messages = workerHistory.rows ? mergeWorkerHistory(job.messages, workerHistory.rows) : job.messages;
+    return projectChatMessages({ ...job, messages }, presentation);
+  }, [job.sessionChat, job.messages, workerHistory.rows, presentation]);
+  const historyTimeline = useMemo(() => placeWorkerHistoryRows(displayMessages, workerHistory.positions ?? []),
+    [displayMessages, workerHistory.positions]);
+  const historyGaps = useMemo(() => workerHistory.ranges ? workerHistoryGaps(historyTimeline.messages, workerHistory.ranges) : null,
+    [historyTimeline, workerHistory.ranges]);
 
   // RETRY anchor for the chat presentation: the id of the last assistant row
   // and the operator message that produced it. Only that row gets the action,
@@ -213,33 +232,41 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   // server changes that seed string this grouping silently goes dormant and
   // the chat falls back to the pre-compression flat view.
   const { visibleRows, priorMessageCount, handoffCount } = useMemo(() => {
+    const { messages, positions } = historyTimeline;
     const seedIdxs: number[] = [];
-    for (let i = 0; i < displayMessages.length; i++) {
-      const m = displayMessages[i];
-      if (m.role === 'user' && !m.toolUse && isHandoffSeed(m.content)) {
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      if (m.role === 'user' && !m.toolUse && (positions.get(m.id)?.handoffSeed || isHandoffSeed(m.content))) {
         seedIdxs.push(i);
       }
     }
+    const withGaps = (items: ChatMessageType[]) => {
+      const rows: ChatRow[] = [];
+      for (const message of items) {
+        const gap = historyGaps?.get(message.id);
+        if (gap) rows.push({ kind: 'history-gap', key: gap.key, gap });
+        const position = positions.get(message.id);
+        if (position?.placeholder) rows.push({ kind: 'history-placeholder', key: message.id, message,
+          height: position.height, before: position.before });
+        else rows.push({ kind: 'message', key: message.id, message });
+      }
+      return rows;
+    };
     if (seedIdxs.length === 0) {
-      const rows: ChatRow[] = displayMessages.map((m) => ({
-        kind: 'message',
-        key: m.id,
-        message: m,
-      }));
-      return { visibleRows: rows, priorMessageCount: 0, handoffCount: 0 };
+      return { visibleRows: withGaps(messages), priorMessageCount: 0, handoffCount: 0 };
     }
     const lastSeedIdx = seedIdxs[seedIdxs.length - 1];
     // Prior region includes the last seed itself — the seed marks the
     // boundary, not the first message of the new session.
-    const prior = displayMessages.slice(0, lastSeedIdx + 1);
-    const current = displayMessages.slice(lastSeedIdx + 1);
+    const prior = messages.slice(0, lastSeedIdx + 1);
+    const current = messages.slice(lastSeedIdx + 1);
     const pillRow: ChatRow = { kind: 'prior-sessions-pill', key: 'prior-sessions' };
     const rows: ChatRow[] = [
       pillRow,
       ...(priorSessionsExpanded
-        ? prior.map<ChatRow>((m) => ({ kind: 'message', key: m.id, message: m }))
+        ? withGaps(prior)
         : []),
-      ...current.map<ChatRow>((m) => ({ kind: 'message', key: m.id, message: m })),
+      ...withGaps(current),
     ];
     return {
       visibleRows: rows,
@@ -249,7 +276,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
       priorMessageCount: prior.filter((m) => !m.toolUse && !m.turnChanges).length,
       handoffCount: seedIdxs.length,
     };
-  }, [displayMessages, priorSessionsExpanded]);
+  }, [historyTimeline, priorSessionsExpanded, historyGaps]);
 
   const virtualizer = useVirtualizer({
     count: visibleRows.length,
@@ -264,16 +291,8 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     estimateSize: (index) => {
       const row = visibleRows[index];
       if (!row) return 120;
-      if (row.kind === 'prior-sessions-pill') return 44;
-      const m = row.message;
-      if (m.toolUse) return 36;
-      if (m.role === 'system') return 44;
-      if (m.role === 'user') return 80;
-      // Assistant: coarse heuristic on content length. Clamped so a one-
-      // liner isn't estimated at 0px (causing overlap) and a giant dump
-      // isn't estimated at screen height (causing huge blank gaps).
-      const len = m.content?.length ?? 0;
-      return Math.max(90, Math.min(640, 70 + Math.floor(len / 3)));
+      if (row.kind === 'history-placeholder') return row.height;
+      return row.kind === 'message' ? workerRowEstimate(row.message) : 44;
     },
     // Bumped from 6 to 16 so more off-screen rows get their real size
     // recorded before they enter the viewport during scroll-back, which
@@ -287,6 +306,43 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     // the wrong rows, leaving ghost gaps in the render.
     getItemKey: (index) => visibleRows[index]?.key ?? index,
   });
+  const virtualItems = virtualizer.getVirtualItems();
+  const viewportTop = virtualizer.scrollOffset ?? 0;
+  const viewportBottom = viewportTop + (virtualizer.scrollRect?.height ?? 0);
+  const viewportItems = virtualItems.filter(item => item.end > viewportTop && item.start < viewportBottom);
+  const viewportPage = nextWorkerViewportPage(viewportItems
+    .map(item => historyTimeline.positions.get(visibleRows[item.index]?.key)), workerHistory.failedPages);
+  const placeholderStatus = viewportItems.find(item => visibleRows[item.index]?.kind === 'history-placeholder')?.key;
+  const { readVisible, viewportLoading } = workerHistory;
+  useEffect(() => {
+    if (viewportPage !== undefined && !viewportLoading) void readVisible(viewportPage);
+  }, [viewportPage, viewportLoading, readVisible]);
+
+  const historyAnchor = useRef<{ key: string; offset: number } | undefined>(undefined);
+  const clickedGap = useRef<string | undefined>(undefined);
+  preserveHistoryScroll.current = () => {
+    const el = scrollRef.current;
+    if (!el || pinnedToBottom.current) return;
+    const items = virtualizer.getVirtualItems();
+    const gap = clickedGap.current;
+    clickedGap.current = undefined;
+    const anchorItem = gap ? items.find(v => v.key === gap && v.end > el.scrollTop && v.start < el.scrollTop + el.clientHeight) : undefined;
+    const item = anchorItem ?? items.find(v => {
+      const kind = visibleRows[v.index]?.kind;
+      return v.end > el.scrollTop && (kind === 'message' || kind === 'history-placeholder');
+    });
+    const row = item && visibleRows[item.index];
+    if (row && item) historyAnchor.current = { key: row.key, offset: item.start - el.scrollTop };
+  };
+  useLayoutEffect(() => {
+    const anchor = historyAnchor.current;
+    if (!anchor) return;
+    historyAnchor.current = undefined;
+    const index = visibleRows.findIndex(row => row.key === anchor.key);
+    if (index < 0) return;
+    const offset = virtualizer.getOffsetForIndex(index, 'start')?.[0];
+    if (offset !== undefined) virtualizer.scrollToOffset(offset - anchor.offset);
+  }, [visibleRows, virtualizer]);
 
   // Phase 8 — HISTORY → ChatPanel scroll-and-flash. HistoryTab calls
   // store.flashChatMessage when the operator selects a row mapped to a chat
@@ -468,7 +524,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
         zIndex: 5,
       }}
     >
-      {displayMessages.length === 0 && (
+      {historyTimeline.messages.length === 0 && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
           <span className="display-font" style={{ fontSize: '12px', color: 'var(--color-fg-muted)', letterSpacing: '2px' }}>
             Send a message to begin
@@ -498,14 +554,19 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
           </span>
         </div>
       )}
+      {workerHistory.failed === null && (
+        <button type="button" data-help="chat.load-earlier" className="display-font" onClick={workerHistory.retry}>
+          Could not load saved turns. Retry
+        </button>
+      )}
       <div ref={innerRef} style={{ height: virtualizer.getTotalSize(), width: '100%', maxWidth: presentation === 'chat' ? '860px' : undefined, margin: presentation === 'chat' ? '0 auto' : undefined, position: 'relative' }}>
-        {virtualizer.getVirtualItems().map((vi) => {
+        {virtualItems.map((vi) => {
           const row = visibleRows[vi.index];
           if (!row) return null;
           return (
             <div
               key={row.key}
-              ref={virtualizer.measureElement}
+              ref={row.kind === 'history-placeholder' ? undefined : virtualizer.measureElement}
               data-index={vi.index}
               style={{
                 position: 'absolute',
@@ -531,6 +592,27 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
                   expanded={priorSessionsExpanded}
                   onToggle={() => setPriorSessionsExpanded((v) => !v)}
                 />
+              ) : row.kind === 'history-gap' ? (
+                <div data-help="chat.load-earlier" style={{ padding: '6px 12px', textAlign: 'center' }}>
+                  <button type="button" className="display-font" aria-disabled={workerHistory.pending !== undefined}
+                    onClick={() => {
+                      if (workerHistory.pending !== undefined) return;
+                      pinnedToBottom.current = false;
+                      clickedGap.current = row.key;
+                      void workerHistory.load(row.gap.before).finally(() => { clickedGap.current = undefined; });
+                    }}>
+                    {workerHistory.pending === row.gap.before ? 'Loading earlier turns…'
+                      : workerHistory.failed === row.gap.before ? 'Retry loading earlier turns' : 'Load earlier turns'}
+                  </button>
+                </div>
+              ) : row.kind === 'history-placeholder' ? (
+                row.key === placeholderStatus && (
+                  <div style={{ height: Math.min(row.height, 44), display: 'grid', placeItems: 'center' }}>
+                    {workerHistory.failedPages.has(row.before)
+                      ? <button type="button" onClick={() => workerHistory.retryPage(row.before)}>Retry loading saved turns</button>
+                      : <span role="status" style={{ color: 'var(--color-fg-muted)' }}>Loading saved turns…</span>}
+                  </div>
+                )
               ) : row.message.turnChanges ? (
                 <div data-help="chat.turn-changes" style={{ padding: '4px 12px' }}>
                   <CheckpointActions workflowId={job.id} cwd={job.config.workingDirectory} busy={!!job.busy}
@@ -538,25 +620,37 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
                     turn={{ endRef: row.message.turnChanges.toRef, fileCount: row.message.turnChanges.fileCount, added: row.message.turnChanges.added, removed: row.message.turnChanges.removed, binaryFiles: row.message.turnChanges.binaryFiles, paths: row.message.turnChanges.paths, pathsTruncated: row.message.turnChanges.pathsTruncated, otherWriters: row.message.turnChanges.otherWriters, skippedLargeFiles: row.message.turnChanges.skippedLargeFiles }} />
                 </div>
               ) : (
-                <ChatMessage
-                  message={row.message}
-                  jobId={job.id}
-                  jobCwd={presentation === 'chat' ? undefined : job.config.workingDirectory}
-                  writtenFiles={writtenFiles}
-                  onCancelQueued={onCancelQueued}
-                  onMakeTask={onMakeTaskFromPeer}
-                  presentation={presentation}
-                  onEditMessage={onEditMessage}
-                  onRetryMessage={onRetryMessage}
-                  retryText={retryAnchor?.messageId === row.message.id ? retryAnchor.text : undefined}
-                  retryAttachments={retryAnchor?.messageId === row.message.id ? retryAnchor.attachments : undefined}
-                />
+                <>
+                  <ChatMessage
+                    message={row.message}
+                    jobId={job.id}
+                    jobCwd={presentation === 'chat' ? undefined : job.config.workingDirectory}
+                    writtenFiles={writtenFiles}
+                    onCancelQueued={onCancelQueued}
+                    onMakeTask={onMakeTaskFromPeer}
+                    presentation={presentation}
+                    onEditMessage={onEditMessage}
+                    onRetryMessage={onRetryMessage}
+                    retryText={retryAnchor?.messageId === row.message.id ? retryAnchor.text : undefined}
+                    retryAttachments={retryAnchor?.messageId === row.message.id ? retryAnchor.attachments : undefined}
+                  />
+                  {row.message.savedTextLength && row.message.eventSeq !== undefined && (
+                    <button type="button" data-help="chat.saved-text" style={{ margin: '0 12px 12px' }}
+                      onClick={() => setSavedText({ workflowId: job.id, seq: row.message.eventSeq! })}>
+                      Read full saved message
+                    </button>
+                  )}
+                </>
               )}
             </div>
           );
         })}
       </div>
     </div>
+      {savedText?.workflowId === job.id && (
+        <SavedChatTextDialog cwd={job.config.workingDirectory} workflowId={job.id} seq={savedText.seq}
+          onClose={() => setSavedText(undefined)} />
+      )}
       {showJumpToBottom && (
         <button
           type="button"

@@ -6,7 +6,7 @@ import { hasGuardrails } from '@arco/shared';
 import { getEffectivePublicProjectChoice } from '../publicProjectChoice.js';
 import { resolveWorkflowDocument } from './readConfinement.js';
 import type { ChatMessage } from '@arco/shared';
-import { readFile, stat } from 'fs/promises';
+import { open, readFile, stat } from 'fs/promises';
 import { IncomingMessage, ServerResponse } from 'http';
 import { homedir } from 'os';
 import { join, resolve, sep } from 'path';
@@ -37,6 +37,7 @@ import {
 import { listWorkflowMetas, readMeta, workflowConfigFromMeta, WFID_PATTERN } from '../workflowMeta.js';
 import { purgeWorkflow } from '../workflows/purgeWorkflow.js';
 import { readEventsPageBefore as readWorkflowEventsPageBefore } from '../workflowStore.js';
+import { readWorkerChatPage, readWorkerChatText } from '../workflows/chatHistoryPage.js';
 import { discoverSessions } from '../workflows/sessionDiscovery.js';
 import { discoverTerminalSessions } from '../workflows/terminalSessions.js';
 import {
@@ -421,10 +422,52 @@ export async function tryHandleWorkflowDataRoutes(
         res.end(JSON.stringify({ error: 'invalid workflowId' }));
         return true;
       }
-      const page = await readWorkflowEventsPageBefore(cwd, workflowId, beforeSeq, limit);
+      const view = url.searchParams.get('view');
+      const workerChat = view === 'worker-chat' || view === 'worker-chat-text';
+      if (workerChat) {
+        const worker = workflows.get(workflowId);
+        if (!worker || !clusterStore.getClusterIdForWorkflow(workflowId)
+          || worker.config.workingDirectory !== cwd
+          || !historyAccessAllowed(workflowId, worker.config)
+          || !await safeHistoryMeta(cwd, workflowId)) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Saved worker conversation unavailable' }));
+          return true;
+        }
+      }
+      const abort = new AbortController();
+      if (workerChat) res.once('close', () => abort.abort());
+      if (view === 'worker-chat-text') {
+        const seq = Number(url.searchParams.get('seq'));
+        const part = Number(url.searchParams.get('part'));
+        const text = await readWorkerChatText(cwd, workflowId, seq, part, abort.signal);
+        res.writeHead(text ? 200 : 404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(text ?? { error: 'Saved message text unavailable' }));
+        return true;
+      }
+      const page = workerChat
+        ? await readWorkerChatPage(cwd, workflowId, Number.isSafeInteger(beforeSeq) ? beforeSeq : undefined, abort.signal,
+          async (name, limit) => {
+            try {
+              const file = await open(await resolveWorkflowDocument(cwd, workflowId, 'artifacts', name), 'r');
+              try {
+                const buffer = Buffer.alloc(limit + 1);
+                const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+                const text = new TextDecoder().decode(buffer.subarray(0, Math.min(bytesRead, limit)));
+                return bytesRead > limit ? text + '\n\n[Open the review file to read the rest.]' : text;
+              } finally {
+                await file.close();
+              }
+            } catch {
+              // As with online reviews, missing artifacts leave the header.
+              return undefined;
+            }
+          })
+        : await readWorkflowEventsPageBefore(cwd, workflowId, beforeSeq, limit);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(page));
     } catch (err) {
+      if (res.destroyed) return true;
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err), events: [] }));
     }

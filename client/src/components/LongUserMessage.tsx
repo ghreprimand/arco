@@ -13,7 +13,7 @@ export function LongUserMessage({ message, onCancelQueued }: Props) {
   const [expanded, setExpanded] = useState(false);
   const operatorLabel = useOperatorLabel();
   const lineCount = message.content.split('\n').length;
-  const charCount = message.content.length;
+  const charCount = message.savedTextLength ?? message.content.length;
   const hasAttachments = !!message.attachments && message.attachments.length > 0;
 
   return (
@@ -130,6 +130,7 @@ export function LongUserMessage({ message, onCancelQueued }: Props) {
             }}
           >
             {linkifyText(message.content)}
+            {message.savedTextLength && <p>Preview of the first {message.content.length.toLocaleString()} characters.</p>}
           </div>
         )}
         {hasAttachments && (

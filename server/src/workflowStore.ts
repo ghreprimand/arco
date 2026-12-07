@@ -597,7 +597,7 @@ function withEventTs(entry: { ts?: unknown; [k: string]: unknown }): { [k: strin
 // Streaming consumers can retain their selected slice instead of materializing
 // the whole history. Sequence repair, sealed copies and pending flushes are the
 // same as the existing replay APIs.
-export async function* streamWorkflowEvents(cwd: string, wfid: string): AsyncGenerator<ServerMessage> {
+export async function* streamWorkflowEvents(cwd: string, wfid: string, fromSeq = 0): AsyncGenerator<ServerMessage> {
   if (!cwd) return;
   validateWfid(wfid);
   const buf = buffers.get(bufferKey(cwd, wfid));
@@ -605,8 +605,8 @@ export async function* streamWorkflowEvents(cwd: string, wfid: string): AsyncGen
     if (buf.flushTimer) { clearTimeout(buf.flushTimer); buf.flushTimer = null; }
     await flushBestEffort(buf);
   }
-  for await (const { line, step } of effectiveLines(workflowDir(cwd, wfid))) {
-    if (!step) continue;
+  for await (const { line, step } of effectiveLines(workflowDir(cwd, wfid), fromSeq)) {
+    if (!step || step.seq < fromSeq) continue;
     let entry: { seq?: number; ts?: number; [key: string]: unknown };
     try { entry = JSON.parse(line); } catch { continue; }
     if (typeof entry.seq !== 'number') continue;

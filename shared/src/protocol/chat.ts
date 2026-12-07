@@ -1,6 +1,7 @@
 // ── Chat row types ──
 
 import type { TurnChangesMessage } from './checkpoints.js';
+import type { ReviewArtifactReadyMessage } from './reviews.js';
 import type { OperatorQuestionState } from './operatorQuestions.js';
 import type { AuthRecoveryContext } from './models.js';
 import type { PrimaryPhase } from './providers.js';
@@ -24,6 +25,7 @@ export interface ChatMessage {
   authRecovery?: AuthRecoveryContext;
   operatorQuestion?: OperatorQuestionState;
   operatorQuestionError?: string;
+  historicalQuestion?: boolean;
   isStreaming: boolean;
   // Phase 2 — sender identity for peer-* rows. `senderWorkflowId` is hashed
   // by the renderer to pick a stable color per sender. `senderDisplayName`
@@ -67,6 +69,51 @@ export interface ChatMessage {
   // local events; sender timestamps do not establish receive order.
   eventSeq?: number;
   eventEndSeq?: number;
+  /** Saved text that exceeds the scrollback row budget is readable in parts. */
+  savedTextLength?: number;
   turnStartedAt?: number;
   turnChanges?: TurnChangesMessage;
+}
+
+export function formatContextAction(actionType: string, triggerType: string, detailText?: string): string {
+  const triggerLabel: Record<string, string> = {
+    'operator': 'operator',
+    'auto-threshold': 'auto-threshold',
+    'model': 'model',
+    'recovery': 'recovery',
+    'api': 'anthropic',
+  };
+  const actionLabel: Record<string, string> = {
+    'clear_thinking': 'clear thinking',
+    'clear_tool_uses': 'clear tool uses',
+    'compact': 'compact',
+    'sandbox_redirect': 'sandbox redirect',
+    'first_edit_gate': 'first edit gate',
+    'prune_orphan_tool_use': 'prune orphan tool_use',
+    'scrub_empty_text_blocks': 'scrub empty text blocks',
+    'strip_trailing_thinking': 'strip trailing thinking',
+    'system_delta': 'system prompt update appended',
+    'tool_set_change': 'tool set change appended',
+    'thinking_dropped_by_api': 'thinking dropped by API',
+    'strip_thinking_binding_mismatch': 'strip thinking (binding mismatch)',
+  };
+  const action = actionLabel[actionType] ?? actionType;
+  const trigger = triggerLabel[triggerType] ?? triggerType;
+  const detail = detailText ? ` · ${detailText}` : '';
+  return `${action} (${trigger})${detail}`;
+}
+
+export const questionMessageId = (requestId: string) => `operator-question-${requestId}`;
+
+export function operatorQuestionChatRow(question: OperatorQuestionState, eventSeq?: number): ChatMessage {
+  const content = `[${question.provider.toUpperCase()} QUESTION · ${question.status}] `
+    + question.questions.map(q => q.question).join('\n');
+  return { id: questionMessageId(question.requestId), role: 'system', content,
+    operatorQuestion: question, timestamp: question.createdAt, isStreaming: false, eventSeq };
+}
+
+export function reviewArtifactChatRow(event: ReviewArtifactReadyMessage, eventSeq?: number): ChatMessage {
+  return { id: `review-${event.reviewId}`, role: 'system',
+    content: event.error ? `[REVIEW] Failed: ${event.error}` : `[REVIEW ${event.verdict ?? 'DONE'}] ${event.artifactName}`,
+    timestamp: event.completedAt, isStreaming: false, eventSeq };
 }

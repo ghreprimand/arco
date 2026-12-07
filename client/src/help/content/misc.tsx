@@ -1750,14 +1750,19 @@ export const miscHelp: Record<string, HelpEntry> = {
     manualSection: 'spawn-action',
   },
   'chat.load-earlier': {
-    title: 'Load earlier messages',
+    title: 'Load earlier turns or messages',
     body: (
-      <p>
-        Chat hydrates tail-first: the last 200 messages are visible on
-        first open. Click here to page further back. Scroll position is
-        preserved across loads.
-      </p>
+      <>
+        <p>Scroll through the 24 hours of saved turns ending at the newest saved turn in a standard cluster member.
+          Select <C>Load earlier turns</C> at a gap beyond that window. Select it again for the preceding page.
+          A large turn may span several pages.</p>
+        <p><C>LOAD EARLIER MESSAGES</C> loads the next older page of provider session messages.</p>
+      </>
     ),
+  },
+  'chat.saved-text': {
+    title: 'Read full saved message',
+    body: <p>Use <C>Previous part</C> and <C>Next part</C> to read the full text of a saved message that is too large to load in one conversation row.</p>,
   },
   'chat.jump-to-bottom': {
     title: 'Jump to latest',

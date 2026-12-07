@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import type { ChatMessage } from '@arco/shared';
 import { capMessages, capSessionChat } from './appStore.js';
 import { isStarvedChat } from './memoryTrim.js';
+import { clipWorkerPage, indexWorkerPage, mergeWorkerHistory, nextWorkerViewportPage, placeWorkerHistoryRows,
+  workerHistoryGaps } from '../hooks/useWorkerChatHistory.js';
 
 function msg(id: string, timestamp: number, patch: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -146,4 +148,39 @@ test('a Claude helper keeps its own measured context across turns, never a usage
   assert.equal(useAppStore.getState().jobs[id].workers.w1.lastPromptTokens, 140_000);
   store.completeWorker(id, 'w1', 0.1, 1000, summed, undefined, 0);
   assert.equal(useAppStore.getState().jobs[id].workers.w1.lastPromptTokens, 140_000);
+});
+
+
+test('a complete saved answer supersedes a cached prefix or suffix and keeps a newer live continuation', () => {
+  const saved = msg('complete', 10, { content: 'one two three', eventSeq: 10, eventEndSeq: 12 });
+  const prefix = msg('cached', 10, { content: 'one two', eventSeq: 10, eventEndSeq: 11 });
+  const suffix = msg('suffix', 11, { content: 'two three', eventSeq: 11, eventEndSeq: 12 });
+  const live = msg('live', 11, { content: 'two three four', eventSeq: 11, eventEndSeq: 13, isStreaming: true });
+  assert.deepEqual(mergeWorkerHistory([prefix, suffix], [saved]), [saved]);
+  assert.deepEqual(mergeWorkerHistory([live], [saved]), [{ ...saved, content: 'one two three four', eventEndSeq: 13, isStreaming: true }]);
+});
+
+test('scrolling requests an uncached interior page and leaves manual expansion at the cutoff', () => {
+  const prompt = (seq: number) => msg(String(seq), seq, { eventSeq: seq, role: 'user' });
+  const page = (from: number, before: number, rows: ChatMessage[]) => ({
+    from, before, rows, turnStarts: rows.map(row => ({ seq: row.eventSeq!, at: row.timestamp })),
+  });
+  const oldest = clipWorkerPage(page(10, 40, [prompt(10), prompt(20), prompt(30)]), 20);
+  assert.equal(oldest.reachedCutoff, true);
+  const pages = [oldest.page, page(40, 60, [prompt(40), prompt(50)]), page(60, 100, [prompt(60), prompt(80)]),
+    page(100, 110, [prompt(100)])];
+  const indexes = pages.map((p, index) => ({ ...indexWorkerPage(p), loaded: index >= 2 }));
+  const before = placeWorkerHistoryRows([prompt(5), prompt(40), prompt(60), prompt(80), prompt(100)], indexes);
+  assert.deepEqual(before.messages.map(row => row.id), ['5', '20', '30', '40', '50', '60', '80', '100']);
+  const interior = before.messages.slice(2, 6).map(row => before.positions.get(row.id));
+  assert.equal(nextWorkerViewportPage([interior[1], interior[2], interior[3]], new Set()), 60);
+  assert.equal(before.messages.find(row => row.id === '50')?.content, '');
+  assert.equal(before.positions.get('40')?.placeholder, false);
+  const gaps = workerHistoryGaps(before.messages, [{ from: indexes[0].from, before: 110 }]);
+  assert.equal(gaps.get('20')?.before, 20);
+  assert.equal(gaps.get('50'), undefined);
+  const after = placeWorkerHistoryRows([...before.messages.filter(row => row.content), prompt(50)],
+    indexes.map(index => index.before === 60 ? { ...index, loaded: true } : index));
+  assert.equal(after.messages.find(row => row.id === '50')?.content, '50');
+  assert.equal(nextWorkerViewportPage([after.positions.get('50')], new Set()), undefined);
 });

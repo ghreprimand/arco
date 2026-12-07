@@ -397,7 +397,7 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
   }
 
   if (message.role === 'system') {
-    if (message.operatorQuestion && jobId) return <OperatorQuestionNotice workflowId={jobId} question={message.operatorQuestion} error={message.operatorQuestionError} />;
+    if (message.operatorQuestion && jobId) return <OperatorQuestionNotice workflowId={jobId} question={message.operatorQuestion} error={message.operatorQuestionError} readOnly={message.historicalQuestion} />;
     const authNotice = parseAuthNotice(message.content);
     if (authNotice) {
       return <AuthReloginNotice key={message.id} provider={authNotice.provider} body={authNotice.body} workflowId={jobId} messageId={message.id} authRecovery={message.authRecovery} />;

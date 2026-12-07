@@ -11,6 +11,7 @@ import {
 } from './workflowStore.js';
 import { listSegments, readLogHeadSync, readLogLines, readLogTail, readLogTailSync, readLogText, readLogTextSync, sealLiveLog, sealTestHooks, segmentName } from './eventLog.js';
 import { readCatchUpEvents } from './catchUp.js';
+import { readWorkerChatPage, readWorkerChatText, WORKER_CHAT_PAGE_BYTES } from './workflows/chatHistoryPage.js';
 import { removeProjectDir } from './testSupport/projectWrites.js';
 import { scanOperatorMessages } from './workflows/sessionIndex.js';
 import { readMemberActivity } from './management/clusterActivity.js';
@@ -112,6 +113,96 @@ test('sealing on write keeps one ordered history for every reader, across a rest
     const exact = await replayMessagesWithResumePolicy(cwd, id);
     assert.equal(exact.mode, 'exact');
     assert.equal(exact.messages.filter((m) => m.role === 'user').length, 41);
+  });
+});
+
+test('worker scrollback pages join the sealed and live log at complete turns', async () => {
+  await withProject(async (cwd, dir) => {
+    const workflowId = 'worker-scrollback';
+    await writeTurns(cwd, workflowId, 42);
+    assert.ok((await listSegments(dir(workflowId))).length > 1);
+
+    const tail = await readWorkerChatPage(cwd, workflowId);
+    const middle = await readWorkerChatPage(cwd, workflowId, tail.from);
+    const first = await readWorkerChatPage(cwd, workflowId, middle.from);
+    assert.equal(tail.before, 211);
+    assert.equal(tail.from, 131);
+    assert.equal(middle.from, 51);
+    assert.equal(first.from, 0);
+    const rows = [...first.rows, ...middle.rows, ...tail.rows];
+    assert.deepEqual(rows.filter(row => row.role === 'user').map(row => row.content),
+      Array.from({ length: 42 }, (_, index) => `question ${index}`));
+    assert.deepEqual(rows.filter(row => row.role === 'assistant').map(row => row.content),
+      Array.from({ length: 42 }, (_, index) => `answer ${index} `.repeat(20)));
+  });
+});
+
+test('worker scrollback keeps the original question and later answer and includes the saved review', async () => {
+  await withProject(async (cwd, dir) => {
+    const workflowId = 'worker-questions';
+    const question = { requestId: 'pick', provider: 'codex', threadId: 'thread', turnId: 'turn', itemId: 'item',
+      mode: 'blocking', questions: [{ id: 'branch', header: 'Branch', question: 'Which release?', allowOther: true, secret: false }],
+      status: 'pending', createdAt: 1200 };
+    const events = [
+      { seq: 1, type: 'user_message_echo', timestamp: 1100, content: 'Review the release' },
+      { seq: 2, type: 'operator_question', ts: 1200, question },
+      { seq: 3, type: 'review_artifact_ready', reviewId: 'r1', verdict: 'PASS', artifactName: 'review-r1.md', completedAt: 1250 },
+      { seq: 4, type: 'operator_question', ts: 1300, question: { ...question, status: 'answered', answers: { branch: ['release'] } } },
+    ];
+    await mkdir(dir(workflowId), { recursive: true });
+    await writeFile(path.join(dir(workflowId), 'events.jsonl'), events.map(event => JSON.stringify({ workflowId, ...event })).join('\n') + '\n');
+    const page = await readWorkerChatPage(cwd, workflowId, 4, undefined, async name => {
+      assert.equal(name, 'review-r1.md');
+      return 'The review passed.';
+    });
+    assert.deepEqual(page.rows.map(row => row.eventSeq), [1, 2, 3]);
+    assert.equal(page.rows[1].timestamp, 1200);
+    assert.equal(page.rows[1].historicalQuestion, true);
+    assert.equal(page.rows[1].operatorQuestion?.status, 'answered');
+    assert.deepEqual(page.rows[1].operatorQuestion?.answers, { branch: ['release'] });
+    assert.equal(page.rows[2].content, '[REVIEW PASS] review-r1.md\n\nThe review passed.');
+  });
+});
+
+test('an oversized worker turn can be read through bounded continuations without losing rows', async () => {
+  await withProject(async (cwd, dir) => {
+    const workflowId = 'oversized-turn';
+    const count = 350;
+    const longPrompt = 'x'.repeat(34_994) + 'MIDDLE-SAVED' + 'y'.repeat(34_994);
+    const oversized = 'a'.repeat(32 * 1024 - 1) + '😀' + 'b'.repeat(117_000) + 'MIDDLE-OVERSIZED' + 'c'.repeat(150_000);
+    const events = [{ seq: 1, type: 'user_message_echo', timestamp: 1000, content: longPrompt },
+      ...Array.from({ length: count }, (_, index) => ({
+        seq: index + 2, type: 'system_notice', content: index === 3 ? oversized : String(index) + '\"'.repeat(5000),
+      }))];
+    await mkdir(dir(workflowId), { recursive: true });
+    await writeFile(path.join(dir(workflowId), 'events.jsonl'), events.map(event => JSON.stringify({ workflowId, ...event })).join('\n') + '\n');
+    const tail = await readWorkerChatPage(cwd, workflowId);
+    assert.equal(tail.continued, true);
+    assert.ok(tail.from > 1);
+    const seen = [...tail.rows];
+    let before = tail.from;
+    assert.ok(Buffer.byteLength(JSON.stringify(tail)) <= WORKER_CHAT_PAGE_BYTES);
+    while (before > 0) {
+      const page = await readWorkerChatPage(cwd, workflowId, before);
+      assert.equal(page.before, before);
+      assert.ok(page.from < before);
+      assert.ok(Buffer.byteLength(JSON.stringify(page)) <= WORKER_CHAT_PAGE_BYTES);
+      seen.unshift(...page.rows);
+      before = page.from;
+    }
+    assert.deepEqual(seen.map(row => row.eventSeq), events.map(event => event.seq));
+    assert.equal(seen[0].content, longPrompt);
+    assert.equal(seen[4].savedTextLength, oversized.length);
+    const parts: string[] = [];
+    for (let index = 0; ; index++) {
+      const part = await readWorkerChatText(cwd, workflowId, 5, index);
+      if (!part) break;
+      assert.ok(part.text.length <= 32 * 1024 + 1);
+      assert.doesNotMatch(part.text, /[\ud800-\udbff]$|^[\udc00-\udfff]/);
+      parts.push(part.text);
+    }
+    assert.equal(parts.join(''), oversized);
+    assert.equal(await readWorkerChatText(cwd, workflowId, 5, -1), undefined);
   });
 });
 
