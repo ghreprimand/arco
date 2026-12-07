@@ -180,7 +180,7 @@ export function HistoryTab({ job }: Props) {
     setRowSheet(true);
     setRewindConfirm(false);
     if (entry.chatMessageId) {
-      flashChatMessage(job.id, entry.chatMessageId);
+      flashChatMessage(job.id, entry.chatMessageId, entry.seq);
     }
     // Review / handoff rows open the artifact in FileViewerModal — same UX
     // as clicking a file pill elsewhere in the app. Reviews live under

@@ -3,9 +3,15 @@ import type { ChatMessage } from '@arco/shared';
 import { orderConversation } from '../utils/eventTranscript';
 import { isHandoffSeed } from '../utils/handoffSeeds';
 
-const AUTOMATIC_HISTORY_MS = 24 * 60 * 60 * 1000;
+export const CLUSTER_HISTORY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_TURNS = 20;
+const LOCAL_PAGE_TURNS = 16;
+
+interface TurnStart {
+  seq?: number;
+  at: number;
+}
 const RECENT_PAGES = 2;
-const HISTORY_PROGRESS_MS = 1_000;
 const REVISITED_PAGES = 4;
 
 interface Range {
@@ -16,10 +22,11 @@ interface Range {
 interface Page extends Range {
   rows: ChatMessage[];
   newestTurnAt?: number;
-  turnStarts: { seq: number; at: number }[];
+  turnStarts: (TurnStart & { seq: number })[];
 }
 
 interface IndexedPage extends Range {
+  turnStarts: TurnStart[];
   positions: { row: ChatMessage; height: number; handoffSeed: boolean }[];
 }
 
@@ -33,6 +40,7 @@ export interface HistoryPosition {
 
 interface History {
   source: string;
+  before: number;
   automaticComplete: boolean;
   automatic: IndexedPage[];
   opened: IndexedPage[];
@@ -43,16 +51,6 @@ interface History {
 export interface ConversationGap {
   before: number;
   key: string;
-}
-
-function mergeRanges(ranges: Range[], next: Range): Range[] {
-  const merged: Range[] = [];
-  for (const range of [...ranges, { from: next.from, before: next.before }].sort((a, b) => a.from - b.from)) {
-    const prior = merged.at(-1);
-    if (prior && range.from <= prior.before) prior.before = Math.max(prior.before, range.before);
-    else merged.push({ ...range });
-  }
-  return merged;
 }
 
 function turnStamp(row: ChatMessage): string | undefined {
@@ -172,7 +170,7 @@ export function workerRowEstimate(row: ChatMessage): number {
 }
 
 export function indexWorkerPage(page: Page): IndexedPage {
-  return { from: page.from, before: page.before, positions: page.rows.map(row => ({
+  return { from: page.from, before: page.before, turnStarts: page.turnStarts, positions: page.rows.map(row => ({
     row: { id: row.id, role: row.role, content: turnStamp(row) ? row.content : '', isStreaming: false, timestamp: row.timestamp,
       eventSeq: row.eventSeq, turnStartedAt: row.turnStartedAt, queueKind: row.queueKind },
     height: workerRowEstimate(row),
@@ -180,12 +178,99 @@ export function indexWorkerPage(page: Page): IndexedPage {
   })) };
 }
 
-export function clipWorkerPage(page: Page, cutoff: number | undefined): { page: Page; reachedCutoff: boolean } {
-  if (cutoff === undefined) return { page, reachedCutoff: false };
-  const older = page.turnStarts.findLastIndex(turn => turn.at < cutoff);
-  if (older < 0) return { page, reachedCutoff: false };
-  const from = Math.max(page.from, page.turnStarts[older + 1]?.seq ?? page.before);
-  return { page: { ...page, from, rows: page.rows.filter(row => row.eventSeq! >= from) }, reachedCutoff: true };
+export function clipWorkerPage(page: Page, cutoff: number, remaining: number, activeAt?: number) {
+  const starts = page.turnStarts;
+  const recent = starts.filter(turn => turn.at >= cutoff || turn.at === activeAt);
+  const oldest = recent.at(-remaining);
+  const expired = recent.length !== starts.length;
+  const from = Math.max(page.from, oldest?.seq ?? (expired ? recent[0]?.seq ?? page.before : page.from));
+  // A page can begin inside its oldest turn. Count a turn only when the page
+  // includes its start, and keep paging through that turn if it is eligible.
+  const completed = recent.filter(turn => turn.seq >= from).length;
+  const done = from === 0 || expired || completed === remaining;
+  return { page: { ...page, from, rows: page.rows.filter(row => row.eventSeq! >= from) }, completed, done };
+}
+
+/** The view's age/count limit applies after the transcript sources are combined. */
+export function workerConversationWindow(
+  rows: ChatMessage[], savedStarts: TurnStart[], now: number, activeAt?: number,
+  opened?: TurnStart, jumpId?: string,
+) {
+  const startsBySeq = new Map<number, TurnStart>();
+  const startsByTime = new Map<number, TurnStart>();
+  for (const row of rows) {
+    if (row.role !== 'user' || row.queued || row.queueKind || row.automaticKind === 'subagent' || row.toolUse) continue;
+    const start = { seq: row.eventSeq, at: row.turnStartedAt ?? row.timestamp };
+    if (start.seq !== undefined) startsBySeq.set(start.seq, start);
+    else startsByTime.set(start.at, start);
+  }
+  const savedTimes = new Set(savedStarts.map(start => start.at));
+  for (const start of savedStarts) if (start.seq !== undefined) startsBySeq.set(start.seq, { ...start });
+  // An execution can begin from queued input without a new ordinary prompt.
+  // Live replies carry the provider start before the saved page is available.
+  let lastStart: TurnStart | undefined;
+  let lastExecution: number | undefined;
+  for (const row of rows) {
+    if (row.role === 'user' && !row.queueKind) {
+      lastStart = row.eventSeq === undefined ? startsByTime.get(row.timestamp) : startsBySeq.get(row.eventSeq);
+    }
+    const at = row.role === 'assistant' && !row.toolUse ? row.turnStartedAt : undefined;
+    if (at === undefined || at === lastExecution) continue;
+    if (!savedTimes.has(at)) {
+      if (lastStart) {
+        if (lastStart.seq === undefined) startsByTime.delete(lastStart.at);
+        lastStart.at = at;
+        if (lastStart.seq === undefined) startsByTime.set(at, lastStart);
+      } else {
+        const key = Number(row.parentTurnId?.split('-').at(-1));
+        const seq = row.eventSeq !== undefined && Number.isSafeInteger(key) && key > 0 && key <= row.eventSeq
+          ? key : row.eventSeq;
+        const start = { seq, at };
+        if (seq === undefined) startsByTime.set(at, start);
+        else startsBySeq.set(seq, start);
+      }
+    }
+    lastStart = undefined;
+    lastExecution = at;
+  }
+  // Session-only and cached prompts sometimes have no seq. Exact timestamp
+  // matches share the saved turn. Distinct legacy prompts remain navigable.
+  const sequenced = [...startsBySeq.values()].sort((a, b) => a.seq! - b.seq!);
+  for (const start of sequenced) startsByTime.delete(start.at);
+  const turns = [...sequenced, ...startsByTime.values()].sort((a, b) => a.at - b.at || (a.seq ?? 0) - (b.seq ?? 0));
+  const cutoff = now - CLUSTER_HISTORY_MS;
+  const recent = new Set(turns.filter(turn => turn.at >= cutoff && turn.at <= now).slice(-DEFAULT_TURNS));
+  const atOrBefore = (starts: TurnStart[], n: number, key: 'at' | 'seq') => {
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (starts[mid][key]! <= n) low = mid + 1;
+      else high = mid;
+    }
+    return starts[low - 1];
+  };
+  const owner = (row: ChatMessage) => {
+    if (row.eventSeq !== undefined && sequenced.length) return atOrBefore(sequenced, row.eventSeq, 'seq');
+    return atOrBefore(turns, row.turnStartedAt ?? row.timestamp, 'at');
+  };
+  const jump = jumpId ? rows.find(row => row.id === jumpId) : undefined;
+  const jumpTurn = jump && owner(jump);
+  const defaultFloor = [...recent][0];
+  const earlier = turns.filter(turn => turn.at < (opened?.at ?? defaultFloor?.at ?? Infinity));
+  const messages = rows.filter(row => {
+    if (row === jump || row.isStreaming || (row.operatorQuestion?.status === 'pending' && !row.historicalQuestion)) return true;
+    const turn = owner(row);
+    if (turn && (turn === jumpTurn || recent.has(turn))) return true;
+    if (activeAt !== undefined && (row.turnStartedAt === activeAt
+      || turn && turn === atOrBefore(turns, activeAt, 'at'))) return true;
+    if (opened && (opened.seq !== undefined && row.eventSeq !== undefined
+      ? row.eventSeq >= opened.seq : row.timestamp >= opened.at)) return true;
+    return !turn && row.timestamp >= cutoff;
+  });
+  const first = [...recent][0];
+  return { messages, before: first?.seq, earlier: earlier.at(-Math.min(earlier.length, LOCAL_PAGE_TURNS)),
+    expiresAt: first ? first.at + CLUSTER_HISTORY_MS + 1 : undefined };
 }
 
 export function placeWorkerHistoryRows(messages: ChatMessage[], indexed: (IndexedPage & { loaded: boolean })[]) {
@@ -224,33 +309,6 @@ export function nextWorkerViewportPage(positions: Iterable<HistoryPosition | und
   for (const [before, loaded] of pages) if (!loaded && !failed.has(before)) return before;
 }
 
-export function workerHistoryGaps(rows: ChatMessage[], ranges: Range[]): Map<string, ConversationGap> {
-  const gaps = new Map<string, ConversationGap>();
-  const head = ranges.at(-1)?.before;
-  if (head === undefined) return gaps;
-  // Real fetched ranges are the only evidence of coverage. A retained row can
-  // place a button in context but cannot certify that an interval was read.
-  const older = rows.filter(row => row.eventSeq !== undefined && row.eventSeq < head);
-  let checkedThrough = 0;
-  let index = 0;
-  for (const row of older) {
-    const seq = row.eventSeq!;
-    while (index < ranges.length && ranges[index].before <= seq) {
-      checkedThrough = ranges[index++].before;
-    }
-    const range = ranges[index];
-    if (range && seq >= range.from) {
-      if (range.from > checkedThrough) {
-        gaps.set(row.id, { before: range.from, key: `gap-before-range-${range.before}` });
-      }
-      checkedThrough = range.before;
-    } else if (row.role === 'user' && !row.queueKind && seq > checkedThrough) {
-      gaps.set(row.id, { before: seq, key: `gap-${row.id}` });
-    }
-  }
-  return gaps;
-}
-
 async function readWorkerPage(cwd: string, workflowId: string, before: number | undefined, signal: AbortSignal): Promise<Page> {
   const query = new URLSearchParams({ path: cwd, workflowId, view: 'worker-chat' });
   if (before !== undefined) query.set('beforeSeq', String(before));
@@ -264,7 +322,7 @@ async function readWorkerPage(cwd: string, workflowId: string, before: number | 
 }
 
 export function useWorkerChatHistory(
-  workflowId: string, cwd: string, ready: boolean, enabled: boolean, preserveScroll: () => void,
+  workflowId: string, cwd: string, ready: boolean, enabled: boolean, preserveScroll: () => void, activeAt?: number,
 ) {
   const source = JSON.stringify([workflowId, cwd]);
   const [history, setHistory] = useState<History>();
@@ -275,7 +333,8 @@ export function useWorkerChatHistory(
   const [retry, setRetry] = useState(0);
   const manualRequest = useRef<AbortController | null>(null);
   const viewportRequest = useRef<AbortController | null>(null);
-  const hadHistory = useRef<string | undefined>(undefined);
+  const active = useRef(activeAt);
+  active.current = activeAt;
   const preserve = useRef(preserveScroll);
   preserve.current = preserveScroll;
 
@@ -286,24 +345,17 @@ export function useWorkerChatHistory(
     setViewportLoading(false);
     if (!ready || !enabled) return;
     const controller = new AbortController();
-    const refresh = hadHistory.current === source;
-    let progressTimer: number | undefined;
-    const clearProgressTimer = () => {
-      window.clearTimeout(progressTimer);
-      progressTimer = undefined;
-    };
     void (async () => {
       let before: number | undefined;
-      let cutoff: number | undefined;
+      const cutoff = Date.now() - CLUSTER_HISTORY_MS;
+      let remaining = DEFAULT_TURNS;
+      let head = 0;
       const automatic: IndexedPage[] = [];
       const recent: Page[] = [];
       const publish = (automaticComplete: boolean) => {
-        clearProgressTimer();
-        const indexedPages = [...automatic];
-        const recentPages = [...recent];
         preserve.current();
         setHistory(previous => ({
-          source, automaticComplete, automatic: indexedPages, recent: recentPages,
+          source, before: head, automaticComplete, automatic, recent,
           opened: previous?.source === source ? previous.opened : [],
           revisited: previous?.source === source ? previous.revisited : [],
         }));
@@ -312,21 +364,17 @@ export function useWorkerChatHistory(
         while (!controller.signal.aborted) {
           const response = await readWorkerPage(cwd, workflowId, before, controller.signal);
           if (controller.signal.aborted) return;
-          if (cutoff === undefined && response.newestTurnAt !== undefined) cutoff = response.newestTurnAt - AUTOMATIC_HISTORY_MS;
-          const { page, reachedCutoff } = clipWorkerPage(response, cutoff);
+          if (before === undefined) head = response.before;
+          const { page, completed, done } = clipWorkerPage(response, cutoff, remaining, active.current);
+          remaining -= completed;
           if (page.from < page.before) {
             automatic.push(indexWorkerPage(page));
             if (recent.length < RECENT_PAGES) recent.push(page);
           }
-          const done = page.from === 0 || reachedCutoff;
-          if (done || (!refresh && automatic.length <= RECENT_PAGES)) {
-            publish(done);
-          } else if (!refresh && progressTimer === undefined) {
-            // Publish older indexes at most once per interval, even if the next read stalls.
-            progressTimer = window.setTimeout(() => publish(false), HISTORY_PROGRESS_MS);
-          }
           if (done) {
-            hadHistory.current = source;
+            // Keep cached live content interactive while assembling the saved
+            // window. Publish once so older rows cannot shift the pane twice.
+            publish(true);
             return;
           }
           before = page.from;
@@ -335,14 +383,13 @@ export function useWorkerChatHistory(
         }
       } catch {
         if (!controller.signal.aborted) {
-          if (progressTimer !== undefined) publish(false);
+          if (automatic.length) publish(false);
           setFailed(null);
         }
       }
     })();
     return () => {
       controller.abort();
-      clearProgressTimer();
       manualRequest.current?.abort();
       manualRequest.current = null;
       viewportRequest.current?.abort();
@@ -381,15 +428,15 @@ export function useWorkerChatHistory(
     const indexed = new Map([...current.opened, ...current.automatic].map(page => [page.before, page]));
     const bodies = new Map([...current.revisited, ...current.recent].map(page => [page.before, page]));
     const positions: (IndexedPage & { loaded: boolean })[] = [];
-    let ranges: Range[] = [];
+    let from = current.before;
     let rows: ChatMessage[] = [];
     for (const [before, position] of indexed) {
-      ranges = mergeRanges(ranges, position);
+      from = Math.min(from, position.from);
       const page = bodies.get(before);
       if (page) rows = mergeWorkerHistory(page.rows.filter(row => row.eventSeq! >= position.from), rows);
       positions.push({ ...position, loaded: !!page });
     }
-    return { ranges, rows, positions };
+    return { from, rows, positions, starts: positions.flatMap(page => page.turnStarts) };
   }, [current]);
   const readVisible = useCallback(async (before: number) => {
     if (!ready || !enabled || failedPages.has(before) || viewportRequest.current) return;
@@ -412,9 +459,22 @@ export function useWorkerChatHistory(
     }
   }, [ready, enabled, failedPages, cwd, workflowId, source]);
 
+  const readJump = useCallback(async (id: string, seq: number, signal: AbortSignal) => {
+    try {
+      const page = await readWorkerPage(cwd, workflowId, seq + 1, signal);
+      return page.rows.find(row => row.id === id);
+    } catch {
+      return undefined;
+    }
+  }, [cwd, workflowId]);
+  const earliest = visible?.from ?? current?.before;
+  const opened = current?.opened.reduce<IndexedPage | undefined>((oldest, page) =>
+    !oldest || page.from < oldest.from ? page : oldest, undefined);
   return {
-    rows: visible?.rows, ranges: current?.automaticComplete ? visible?.ranges : undefined, positions: visible?.positions,
-    pending, failed, load, retry: () => setRetry(value => value + 1),
+    rows: visible?.rows, positions: visible?.positions, starts: visible?.starts,
+    before: current?.automaticComplete ? earliest : undefined, head: current?.before,
+    opened: opened && { seq: opened.from, at: opened.turnStarts[0]?.at ?? opened.positions[0]?.row.timestamp ?? -Infinity },
+    pending, failed, load, readJump, retry: () => setRetry(value => value + 1),
     readVisible, viewportLoading, failedPages, retryPage: (before: number) => setFailedPages(previous => {
       const next = new Set(previous);
       next.delete(before);

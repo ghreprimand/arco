@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Open the latest 20 whole turns started in the past 24 hours in standard cluster conversations. Use Show earlier turns for more history. Active work and unanswered questions remain accessible.
+
 - Keep typing and scrolling responsive while a cluster member opens saved history.
 
 - Reduce typing and scrolling delays in long cluster conversations while other members stream.

@@ -254,6 +254,7 @@ interface Props {
   sourceWorkflowId?: string;
   onOpenFile?: (target: ConversationFileTarget) => void;
   preserveLineBreaks?: boolean;
+  animate?: boolean;
   // Built once per workflow in ChatPanel from every Read/Write/Edit tool call.
   // Powers chat-text filename clicks: when an agent writes a Write to
   // `<cwd>/reports/audit.md` and then says "I wrote `audit.md`", the resolver
@@ -290,7 +291,7 @@ function SeedMessage({ message, jobId, Pill }: {
   return <Pill content={message.content} workflowId={isLatest ? jobId : undefined} />;
 }
 
-function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile, preserveLineBreaks = false, writtenFiles, onCancelQueued, onMakeTask, presentation = 'workbench', retryText, retryAttachments, onEditMessage, onRetryMessage }: Props) {
+function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile, preserveLineBreaks = false, animate = true, writtenFiles, onCancelQueued, onMakeTask, presentation = 'workbench', retryText, retryAttachments, onEditMessage, onRetryMessage }: Props) {
   const isAntigravity = useAppStore(s => !!jobId && s.jobs[jobId]?.config.primaryProvider === 'antigravity-cli');
   const batchQuestionClosed = useAppStore((s) => {
     const job = jobId ? s.jobs[jobId] : undefined;
@@ -605,7 +606,7 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
       {...pressProps}
       data-message-selected={phone && selected ? '' : undefined}
       style={{
-        animation: 'fade-in-up 0.3s ease-out',
+        animation: animate ? 'fade-in-up 0.3s ease-out' : undefined,
         marginBottom: '16px',
         maxWidth: '100%',
         display: chatPresentation ? 'flex' : undefined,

@@ -293,16 +293,20 @@ export const clusters: Section[] = [
   composer, and primitive bar.
   </p>
   <p>
-  When a standard member opens or reconnects, scroll to read the 24 hours of saved
-  turns ending at its newest saved turn. Select <Code>Load earlier turns</Code> at
-  a gap beyond that window. Select it again to read the preceding page.
+  A standard cluster conversation opens the latest 20 whole turns started
+  in the past 24 hours, including in the Director's conversation.
+  Active work and unanswered questions remain accessible.
+  Select <Code>Show earlier turns</Code> to open the preceding page.
+  Select it again for more history. The text already in view stays in place.
+  </p>
+  <p>
   A large turn may span several pages. Select <Code>Read full saved message</Code>
   on a long message. Use <Code>Previous part</Code> and <Code>Next part</Code>.
   </p>
   <p>Turn duration appears once while saved turns load.
   </p>
   <p>
-  Expand <Code>PRIOR SESSIONS</Code> to read earlier sessions.
+  Outside standard cluster conversations, expand <Code>PRIOR SESSIONS</Code> to read earlier sessions.
   </p>
   <p>
   <strong>What a card shows:</strong>

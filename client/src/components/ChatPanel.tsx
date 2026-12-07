@@ -1,6 +1,6 @@
 import { SkillActivityIndicator } from './SkillActivityIndicator';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import type { ChatMessage as ChatMessageType } from '@arco/shared';
 import { ChatMessage } from './ChatMessage';
 import { CheckpointActions } from './CheckpointActions';
@@ -9,8 +9,10 @@ import { isHandoffSeed } from './HandoffSeedPill';
 import { useAppStore, type JobState } from '../stores/appStore';
 import { useChatFollowStore } from '../stores/chatFollowStore';
 import { projectChatMessages } from '../utils/displayMessages';
+import { orderConversation } from '../utils/eventTranscript';
+import type { WrittenFilesIndex } from '../utils/chatFileLinks';
 import { mergeWorkerHistory, nextWorkerViewportPage, placeWorkerHistoryRows, useWorkerChatHistory,
-  workerHistoryGaps, workerRowEstimate, type ConversationGap } from '../hooks/useWorkerChatHistory';
+  workerConversationWindow, workerRowEstimate, type ConversationGap } from '../hooks/useWorkerChatHistory';
 import { SavedChatTextDialog } from './SavedChatTextDialog';
 
 // One virtualized row. Either a real chat message, or the synthetic
@@ -77,6 +79,12 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   // Track whether the user is pinned to the bottom. If so, new content
   // auto-scrolls; if they've scrolled up to read history, we leave them alone.
   const pinnedToBottom = useRef(true);
+  const lastPinnedEnd = useRef<number | undefined>(undefined);
+  const pinScroll = (el: HTMLDivElement) => {
+    const end = Math.max(0, el.scrollHeight - el.clientHeight);
+    lastPinnedEnd.current = end;
+    el.scrollTop = end;
+  };
   const followRequest = useChatFollowStore((s) => s.request?.workflowId === job.id ? s.request.seq : 0);
 
   // Phase 1 context robustness — for Claude sessions, render from sessionChat
@@ -94,17 +102,60 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     .find(member => member.workflowId === job.id));
   const isClusterWorker = !!workerAccess && (!workerAccess.accessMode || workerAccess.accessMode === 'standard')
     && !job.config.incognito && job.config.kind !== 'chat';
+  const historyAnchor = useRef<{ key: string; offset: number } | undefined>(undefined);
+  const [tailDetached, setTailDetached] = useState(false);
+  const setPinned = useCallback((pinned: boolean) => {
+    pinnedToBottom.current = pinned;
+    if (pinned) historyAnchor.current = undefined;
+    if (isClusterWorker) setTailDetached(!pinned);
+  }, [isClusterWorker]);
+  const pinnedClusterTail = isClusterWorker && !tailDetached;
   const workerHistory = useWorkerChatHistory(job.id, job.config.workingDirectory, job.snapshotReceived === true,
-    isClusterWorker, () => preserveHistoryScroll.current());
+    isClusterWorker, () => preserveHistoryScroll.current(), job.busy ? job.turnStartedAt : undefined);
   const [savedText, setSavedText] = useState<{ workflowId: string; seq: number }>();
   const displayMessages = useMemo(() => {
     const messages = workerHistory.rows ? mergeWorkerHistory(job.messages, workerHistory.rows) : job.messages;
-    return projectChatMessages({ ...job, messages }, presentation);
-  }, [job.sessionChat, job.messages, workerHistory.rows, presentation]);
-  const historyTimeline = useMemo(() => placeWorkerHistoryRows(displayMessages, workerHistory.positions ?? []),
+    return projectChatMessages({ ...job, messages }, presentation, isClusterWorker);
+  }, [job.sessionChat, job.messages, workerHistory.rows, presentation, isClusterWorker]);
+  const combinedHistory = useMemo(() => placeWorkerHistoryRows(displayMessages, workerHistory.positions ?? []),
     [displayMessages, workerHistory.positions]);
-  const historyGaps = useMemo(() => workerHistory.ranges ? workerHistoryGaps(historyTimeline.messages, workerHistory.ranges) : null,
-    [historyTimeline, workerHistory.ranges]);
+  const flashTarget = useAppStore((s) => s.flashTarget?.jobId === job.id ? s.flashTarget : null);
+  const { readJump } = workerHistory;
+  const [jumpResult, setJumpResult] = useState<{ target: typeof flashTarget; row: ChatMessageType }>();
+  const jumpMissing = Boolean(flashTarget && !displayMessages.some(row => row.id === flashTarget.messageId));
+  useEffect(() => {
+    if (!isClusterWorker || !jumpMissing || !flashTarget?.eventSeq || !job.snapshotReceived) return;
+    const controller = new AbortController();
+    void readJump(flashTarget.messageId, flashTarget.eventSeq, controller.signal).then(row => {
+      if (row && !controller.signal.aborted) setJumpResult({ target: flashTarget, row });
+    });
+    return () => controller.abort();
+  }, [isClusterWorker, jumpMissing, flashTarget, job.snapshotReceived, readJump]);
+  const jumpRow = jumpMissing && jumpResult?.target === flashTarget ? jumpResult.row : undefined;
+  const foldInput = useMemo(() => jumpRow ? orderConversation([...combinedHistory.messages, jumpRow]) : combinedHistory.messages,
+    [combinedHistory.messages, jumpRow]);
+  const [windowAt, setWindowAt] = useState(Date.now);
+  const [cachedOpened, setCachedOpened] = useState<{ workflowId: string; at: number; seq?: number }>();
+  const opened = cachedOpened?.workflowId === job.id ? cachedOpened : workerHistory.opened;
+  const activeAt = job.busy ? job.turnStartedAt : undefined;
+  const folded = useMemo(() => isClusterWorker ? workerConversationWindow(foldInput,
+    workerHistory.starts ?? [], Math.max(windowAt, Date.now()), activeAt, opened, flashTarget?.messageId) : undefined,
+    [isClusterWorker, foldInput, workerHistory.starts, windowAt, activeAt, opened?.seq, opened?.at, flashTarget?.messageId]);
+  useEffect(() => {
+    if (!isClusterWorker) return;
+    const refresh = () => { preserveHistoryScroll.current(); setWindowAt(Date.now()); };
+    const timer = window.setTimeout(refresh, Math.max(0, Math.min(60_000, (folded?.expiresAt ?? Infinity) - Date.now())));
+    window.addEventListener('focus', refresh);
+    return () => { window.clearTimeout(timer); window.removeEventListener('focus', refresh); };
+  }, [isClusterWorker, folded?.expiresAt, windowAt]);
+  const historyTimeline = useMemo(() => folded ? { ...combinedHistory, messages: folded.messages } : combinedHistory,
+    [combinedHistory, folded]);
+  const savedBefore = workerHistory.before === undefined ? undefined
+    : opened ? workerHistory.before : Math.min(folded?.before ?? workerHistory.before, workerHistory.head ?? Infinity);
+  const earlierBefore = savedBefore !== undefined && savedBefore > 0 ? savedBefore : undefined;
+  const cachedEarlier = savedBefore === 0 || workerHistory.failed === null ? folded?.earlier : undefined;
+  const historyGap: ConversationGap | undefined = earlierBefore !== undefined || cachedEarlier
+    ? { before: earlierBefore ?? 0, key: 'cluster-earlier-turns' } : undefined;
 
   // RETRY anchor for the chat presentation: the id of the last assistant row
   // and the operator message that produced it. Only that row gets the action,
@@ -153,6 +204,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
       .catch(() => undefined);
     return () => ac.abort();
   }, [artifactCwd, job.id, job.busy, lastMessageId]);
+  const priorWrittenFiles = useRef<WrittenFilesIndex | undefined>(undefined);
   const writtenFiles = useMemo(() => {
     const byBasename = new Map<string, string>();
     const byTail = new Map<string, string>();
@@ -184,7 +236,11 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
       addUnique(byBasename, ambiguousBasenames, o.name, o.path);
       addUnique(byTail, ambiguousTails, o.name, o.path);
     }
-    return { byBasename, byTail };
+    const prior = priorWrittenFiles.current;
+    const same = (first: ReadonlyMap<string, string>, second: ReadonlyMap<string, string>) =>
+      first.size === second.size && [...first].every(([name, path]) => second.get(name) === path);
+    if (prior && same(byBasename, prior.byBasename) && same(byTail, prior.byTail)) return prior;
+    return priorWrittenFiles.current = { byBasename, byTail };
   }, [displayMessages, artifactFiles, job.writtenFilePaths]);
 
   // §10.7 follow-up — transcript peer→task bridge. The MAILBOX modal's → TASK
@@ -236,15 +292,13 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     const seedIdxs: number[] = [];
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
-      if (m.role === 'user' && !m.toolUse && (positions.get(m.id)?.handoffSeed || isHandoffSeed(m.content))) {
+      if (!isClusterWorker && m.role === 'user' && !m.toolUse && (positions.get(m.id)?.handoffSeed || isHandoffSeed(m.content))) {
         seedIdxs.push(i);
       }
     }
     const withGaps = (items: ChatMessageType[]) => {
-      const rows: ChatRow[] = [];
+      const rows: ChatRow[] = historyGap ? [{ kind: 'history-gap', key: historyGap.key, gap: historyGap }] : [];
       for (const message of items) {
-        const gap = historyGaps?.get(message.id);
-        if (gap) rows.push({ kind: 'history-gap', key: gap.key, gap });
         const position = positions.get(message.id);
         if (position?.placeholder) rows.push({ kind: 'history-placeholder', key: message.id, message,
           height: position.height, before: position.before });
@@ -276,8 +330,16 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
       priorMessageCount: prior.filter((m) => !m.toolUse && !m.turnChanges).length,
       handoffCount: seedIdxs.length,
     };
-  }, [historyTimeline, priorSessionsExpanded, historyGaps]);
+  }, [historyTimeline, priorSessionsExpanded, isClusterWorker, historyGap?.before]);
 
+  const tailRange: typeof defaultRangeExtractor = useCallback(range => {
+    if (!pinnedClusterTail) return defaultRangeExtractor(range);
+    // On mount the offset can still refer to the estimated head. Render the
+    // tail's overscan anyway, then use the range once it reaches the tail.
+    const end = range.count - 1;
+    const start = Math.max(0, (range.endIndex === end ? range.startIndex : end) - range.overscan);
+    return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+  }, [pinnedClusterTail]);
   const virtualizer = useVirtualizer({
     count: visibleRows.length,
     getScrollElement: () => scrollRef.current,
@@ -299,6 +361,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     // reduces residual jitter when the estimator is still off for a
     // particular row (long assistant answer, unexpectedly tall markdown).
     overscan: 16,
+    rangeExtractor: tailRange,
     // Stable key so measurement caches follow the logical row even when a
     // sort re-orders the array. Without this, new `session_entry` insertions
     // (common post-handoff: seed bubble + tool_uses + assistant reply all
@@ -306,7 +369,11 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     // the wrong rows, leaving ghost gaps in the render.
     getItemKey: (index) => visibleRows[index]?.key ?? index,
   });
+  // At the tail, this pane already pins its own scroll. Letting the
+  // virtualizer also correct the offset on measurement moves it for a frame.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = pinnedClusterTail ? () => false : undefined;
   const virtualItems = virtualizer.getVirtualItems();
+  const anchoredSuffix = pinnedClusterTail && (virtualItems[0]?.index ?? 0) > 0;
   const viewportTop = virtualizer.scrollOffset ?? 0;
   const viewportBottom = viewportTop + (virtualizer.scrollRect?.height ?? 0);
   const viewportItems = virtualItems.filter(item => item.end > viewportTop && item.start < viewportBottom);
@@ -318,38 +385,41 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     if (viewportPage !== undefined && !viewportLoading) void readVisible(viewportPage);
   }, [viewportPage, viewportLoading, readVisible]);
 
-  const historyAnchor = useRef<{ key: string; offset: number } | undefined>(undefined);
-  const clickedGap = useRef<string | undefined>(undefined);
+  const totalSize = virtualizer.getTotalSize();
   preserveHistoryScroll.current = () => {
     const el = scrollRef.current;
-    if (!el || pinnedToBottom.current) return;
-    const items = virtualizer.getVirtualItems();
-    const gap = clickedGap.current;
-    clickedGap.current = undefined;
-    const anchorItem = gap ? items.find(v => v.key === gap && v.end > el.scrollTop && v.start < el.scrollTop + el.clientHeight) : undefined;
-    const item = anchorItem ?? items.find(v => {
-      const kind = visibleRows[v.index]?.kind;
-      return v.end > el.scrollTop && (kind === 'message' || kind === 'history-placeholder');
-    });
-    const row = item && visibleRows[item.index];
-    if (row && item) historyAnchor.current = { key: row.key, offset: item.start - el.scrollTop };
+    if (!el || pinnedToBottom.current || historyAnchor.current) return;
+    const paneTop = el.getBoundingClientRect().top;
+    for (const item of virtualizer.getVirtualItems()) {
+      const row = visibleRows[item.index];
+      if (row?.kind !== 'message' && row?.kind !== 'history-placeholder') continue;
+      const box = el.querySelector(`[data-index="${item.index}"]`)?.getBoundingClientRect();
+      if (box && box.bottom > paneTop) {
+        historyAnchor.current = { key: row.key, offset: box.top - paneTop };
+        break;
+      }
+    }
   };
   useLayoutEffect(() => {
     const anchor = historyAnchor.current;
-    if (!anchor) return;
-    historyAnchor.current = undefined;
+    const el = scrollRef.current;
+    if (!anchor || !el) return;
     const index = visibleRows.findIndex(row => row.key === anchor.key);
-    if (index < 0) return;
-    const offset = virtualizer.getOffsetForIndex(index, 'start')?.[0];
-    if (offset !== undefined) virtualizer.scrollToOffset(offset - anchor.offset);
-  }, [visibleRows, virtualizer]);
+    if (index < 0) { historyAnchor.current = undefined; return; }
+    const node = el.querySelector(`[data-index="${index}"]`);
+    if (node) {
+      el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset;
+    } else {
+      const planned = virtualizer.getOffsetForIndex(index, 'start')?.[0];
+      if (planned !== undefined) el.scrollTop = planned - anchor.offset;
+    }
+  }, [visibleRows, totalSize, virtualizer]);
 
   // Phase 8 — HISTORY → ChatPanel scroll-and-flash. HistoryTab calls
   // store.flashChatMessage when the operator selects a row mapped to a chat
   // message id; we react by scrolling that row into view + applying a 2s
   // accent border. Effect re-runs when `at` is bumped so a second click on
   // the same row re-fires the flash.
-  const flashTarget = useAppStore((s) => s.flashTarget);
   const [flashedKey, setFlashedKey] = useState<string | null>(null);
   const handledFlash = useRef<typeof flashTarget>(null);
   useEffect(() => {
@@ -362,12 +432,13 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
       return;
     }
     handledFlash.current = flashTarget;
+    historyAnchor.current = undefined;
     virtualizer.scrollToIndex(idx, { align: 'center' });
-    pinnedToBottom.current = false;
+    setPinned(false);
     setFlashedKey(visibleRows[idx].key);
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flashTarget, job.id, priorSessionsExpanded]);
+  }, [flashTarget, job.id, priorSessionsExpanded, visibleRows]);
 
   useEffect(() => {
     if (!flashedKey) return;
@@ -383,8 +454,11 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    pinnedToBottom.current = distanceFromBottom < 40;
+    const end = Math.max(0, el.scrollHeight - el.clientHeight);
+    const distanceFromBottom = end - el.scrollTop;
+    // A resize can emit a scroll event during initial placement. The
+    // operator's wheel, touch, keyboard and scrollbar gestures detach first.
+    if (!isClusterWorker || !pinnedToBottom.current || lastPinnedEnd.current === end) setPinned(distanceFromBottom < 40);
     setShowJumpToBottom(distanceFromBottom > 200);
   };
 
@@ -394,7 +468,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     el.scrollTo({ top: el.scrollHeight - el.clientHeight, behavior: 'smooth' });
     // Pre-set pinned and hide the button so the UI reflects intent
     // immediately; onScroll will re-confirm once the smooth scroll lands.
-    pinnedToBottom.current = true;
+    setPinned(true);
     setShowJumpToBottom(false);
   };
 
@@ -406,7 +480,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   const handleLoadEarlier = () => {
     if (!onLoadEarlier || loadingEarlier) return;
     preScrollHeight.current = scrollRef.current?.scrollHeight ?? null;
-    pinnedToBottom.current = false;
+    setPinned(false);
     setLoadingEarlier(true);
     onLoadEarlier();
     // Self-clear after a second — responses are fast (local file read / in-mem
@@ -436,23 +510,21 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   // current content height, so the scroll correction is atomic with the paint.
   // Belt: a ResizeObserver catches any height change that didn't round-trip
   // through React state (defensive — shouldn't be necessary in practice).
-  const totalSize = virtualizer.getTotalSize();
   useLayoutEffect(() => {
     if (!followRequest) return;
     // Voice selection/send is the same intent as JUMP TO BOTTOM, including
     // when this panel was already mounted and detached while reading history.
     preScrollHeight.current = null;
-    pinnedToBottom.current = true;
+    setPinned(true);
     setShowJumpToBottom(false);
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight - el.clientHeight;
-  }, [job.id, followRequest]);
+    if (el) pinScroll(el);
+  }, [job.id, followRequest, setPinned]);
   useLayoutEffect(() => {
     if (!pinnedToBottom.current) return;
     const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight - el.clientHeight;
-  }, [totalSize, visibleRows.length]);
+    if (el) pinScroll(el);
+  }, [totalSize, visibleRows.length, pinnedClusterTail]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -460,7 +532,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     if (!el || !inner) return;
     const ro = new ResizeObserver(() => {
       if (!pinnedToBottom.current) return;
-      el.scrollTop = el.scrollHeight - el.clientHeight;
+      pinScroll(el);
     });
     ro.observe(inner);
     return () => ro.disconnect();
@@ -478,25 +550,38 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) pinnedToBottom.current = false;
+      historyAnchor.current = undefined;
+      if (e.deltaY < 0) setPinned(false);
     };
     const onTouchStart = () => {
-      pinnedToBottom.current = false;
+      historyAnchor.current = undefined;
+      setPinned(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '].includes(e.key) && e.target === el) {
+        historyAnchor.current = undefined;
+      }
       if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home') {
-        pinnedToBottom.current = false;
+        setPinned(false);
       }
     };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target === el && e.offsetX >= el.clientWidth) {
+        historyAnchor.current = undefined;
+        setPinned(false);
+      }
+    };
+    el.addEventListener('pointerdown', onPointerDown);
     el.addEventListener('wheel', onWheel, { passive: true });
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('keydown', onKeyDown);
     return () => {
+      el.removeEventListener('pointerdown', onPointerDown);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [setPinned]);
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -519,15 +604,17 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
       style={{
         flex: 1,
         overflowY: 'auto',
+        overflowAnchor: isClusterWorker ? 'none' : undefined,
         padding: '16px 20px',
         position: 'relative',
         zIndex: 5,
       }}
     >
-      {historyTimeline.messages.length === 0 && (
+      {visibleRows.length === 0 && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
           <span className="display-font" style={{ fontSize: '12px', color: 'var(--color-fg-muted)', letterSpacing: '2px' }}>
-            Send a message to begin
+            {isClusterWorker && workerHistory.before === undefined && workerHistory.failed !== null
+              ? 'Loading saved turns…' : 'Send a message to begin'}
           </span>
         </div>
       )}
@@ -559,7 +646,8 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
           Could not load saved turns. Retry
         </button>
       )}
-      <div ref={innerRef} style={{ height: virtualizer.getTotalSize(), width: '100%', maxWidth: presentation === 'chat' ? '860px' : undefined, margin: presentation === 'chat' ? '0 auto' : undefined, position: 'relative' }}>
+      <div ref={innerRef} style={{ height: pinnedClusterTail && !anchoredSuffix ? undefined : totalSize, width: '100%', maxWidth: presentation === 'chat' ? '860px' : undefined, margin: presentation === 'chat' ? '0 auto' : undefined, position: 'relative' }}>
+        <div style={anchoredSuffix ? { position: 'absolute', bottom: 0, width: '100%' } : undefined}>
         {virtualItems.map((vi) => {
           const row = visibleRows[vi.index];
           if (!row) return null;
@@ -569,11 +657,9 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
               ref={row.kind === 'history-placeholder' ? undefined : virtualizer.measureElement}
               data-index={vi.index}
               style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '100%',
-                transform: `translateY(${vi.start}px)`,
+                ...(pinnedClusterTail
+                  ? { minHeight: row.kind === 'history-placeholder' ? row.height : undefined }
+                  : { position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }),
                 // Phase 8 — flash highlight when HistoryTab selected the
                 // matching event. Border-only so layout doesn't shift.
                 ...(flashedKey === row.key
@@ -597,12 +683,15 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
                   <button type="button" className="display-font" aria-disabled={workerHistory.pending !== undefined}
                     onClick={() => {
                       if (workerHistory.pending !== undefined) return;
-                      pinnedToBottom.current = false;
-                      clickedGap.current = row.key;
-                      void workerHistory.load(row.gap.before).finally(() => { clickedGap.current = undefined; });
+                      setPinned(false);
+                      if (row.gap.before > 0) void workerHistory.load(row.gap.before);
+                      else if (cachedEarlier) {
+                        preserveHistoryScroll.current();
+                        setCachedOpened({ workflowId: job.id, at: cachedEarlier.at });
+                      }
                     }}>
                     {workerHistory.pending === row.gap.before ? 'Loading earlier turns…'
-                      : workerHistory.failed === row.gap.before ? 'Retry loading earlier turns' : 'Load earlier turns'}
+                      : workerHistory.failed === row.gap.before ? 'Retry loading earlier turns' : 'Show earlier turns'}
                   </button>
                 </div>
               ) : row.kind === 'history-placeholder' ? (
@@ -626,6 +715,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
                     jobId={job.id}
                     jobCwd={presentation === 'chat' ? undefined : job.config.workingDirectory}
                     writtenFiles={writtenFiles}
+                    animate={!isClusterWorker}
                     onCancelQueued={onCancelQueued}
                     onMakeTask={onMakeTaskFromPeer}
                     presentation={presentation}
@@ -645,6 +735,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
             </div>
           );
         })}
+        </div>
       </div>
     </div>
       {savedText?.workflowId === job.id && (

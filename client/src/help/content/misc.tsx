@@ -1751,11 +1751,11 @@ export const miscHelp: Record<string, HelpEntry> = {
     manualSection: 'spawn-action',
   },
   'chat.load-earlier': {
-    title: 'Load earlier turns or messages',
+    title: 'Show earlier turns or load earlier messages',
     body: (
       <>
-        <p>Scroll through the 24 hours of saved turns ending at the newest saved turn in a standard cluster member.
-          Select <C>Load earlier turns</C> at a gap beyond that window. Select it again for the preceding page. A turn shows one duration line while saved turns load.
+        <p>Standard cluster conversations open the latest 20 whole turns started in the past 24 hours.
+          Select <C>Show earlier turns</C> to open the preceding page. Select it again for more history.
           A large turn may span several pages.</p>
         <p><C>LOAD EARLIER MESSAGES</C> loads the next older page of provider session messages.</p>
       </>

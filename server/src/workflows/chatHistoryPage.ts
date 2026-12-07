@@ -22,6 +22,7 @@ interface Turn {
   rows: ChatMessage[];
   bytes: number;
   partial: boolean;
+  started?: boolean;
 }
 
 export interface WorkerChatPage {
@@ -83,6 +84,8 @@ function turnProjection(turn: Turn, reviews: WeakMap<ChatMessage, string>) {
         break;
       case 'primary_turn_started':
         turnStartedAt = event.startedAt;
+        turn.timestamp = event.startedAt;
+        turn.started = true;
         parentTurnId = `turn-${event.workflowId}-${seq}`;
         streams.clear();
         break;
@@ -343,13 +346,15 @@ async function scanPage(cwd: string, workflowId: string, before: number, lower: 
     signal?.throwIfAborted();
     const event = message as StoredEvent;
     if (event.seq >= before) break;
-    // An ordinary echo starts a turn. Queued echoes belong to the saved
-    // interval in which they were added.
-    if (event.type === 'user_message_echo' && !event.kind && event.automaticKind !== 'subagent') {
+    // An echo supplies the start for legacy events. A subsequent execution
+    // can start without an ordinary echo when it drains queued input.
+    const ordinaryEcho = event.type === 'user_message_echo' && !event.kind && event.automaticKind !== 'subagent';
+    const nextExecution = event.type === 'primary_turn_started' && (turn.started || turn.timestamp === undefined);
+    if (ordinaryEcho || nextExecution) {
       turns.push(turn);
       retainedBytes += turn.bytes;
       retainedRows += turn.rows.length;
-      turn = newTurn(event.seq, event.timestamp || event.eventTs);
+      turn = newTurn(event.seq, ordinaryEcho ? event.timestamp || event.eventTs : undefined);
       project = turnProjection(turn, reviews);
     }
     project(event);

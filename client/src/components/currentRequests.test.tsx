@@ -72,16 +72,33 @@ test('B143: history expands prior sessions before scrolling to its target',async
   try {
     const {Harness}=await component('./ChatPanel.tsx','',{},s=>harness(`
       const job={id:'fixture'}; const displayMessages=[{id:'old',role:'user',content:'old'},{id:'seed',role:'user',content:'seed'},{id:'new',role:'assistant',content:'new'}];
-      const historyTimeline={messages:displayMessages,positions:new Map()};const historyGaps=null;
+      const historyTimeline={messages:displayMessages,positions:new Map()};const historyGap=undefined;const isClusterWorker=false;
       const isHandoffSeed=(s:string)=>s==='seed';const [priorSessionsExpanded,setPriorSessionsExpanded]=useState(false);
-      ${section(s,'  const { visibleRows,','\n  // Phase 8') .split('  const virtualizer =')[0].split('  // Virtualizer')[0]}
-      const virtualizer={scrollToIndex:props.jump};const pinnedToBottom=useRef(true);const useAppStore=(fn:any)=>fn({flashTarget:props.target});
-      ${section(s,'  const flashTarget =','\n  // Track scroll-position')}
+      ${section(s,'  const { visibleRows,','\n  // Phase 8') .split('  const tailRange:')[0].split('  // Virtualizer')[0]}
+      const virtualizer={scrollToIndex:props.jump};const setPinned=()=>{};const historyAnchor=useRef(undefined);const useAppStore=(fn:any)=>fn({flashTarget:props.target});
+      const flashTarget=useAppStore((s:any)=>s.flashTarget);
+      ${section(s,'  const [flashedKey,','\n  // Track scroll-position')}
       return <div>{visibleRows.map((r:any)=><span key={r.key}>{r.kind==='message'?r.message.content:'PRIOR'}</span>)}</div>;
     `));
     await f.render(Harness,{jump:(i:number)=>jumps.push(i),target:{jobId:'fixture',messageId:'old',at:1}});
     assert.ok(document.body.textContent?.includes('old')); assert.ok(jumps.includes(1));
   }finally{await f.close();}
+});
+
+test('a pinned cluster pane measures the end even when the first viewport still points at the top', async () => {
+  const f = await fixture();
+  try {
+    const { Harness } = await component('./ChatPanel.tsx', '', {}, s => harness(`
+      const pinnedClusterTail=props.pinned;
+      const defaultRangeExtractor=(range:any)=>[range.startIndex];
+      ${section(s, '  const tailRange:', '  const virtualizer =')}
+      return <div>{tailRange({ startIndex: 1, endIndex: 3, overscan: 2, count: 100 }).join(',')}</div>;
+    `));
+    await f.render(Harness, { pinned: true });
+    assert.equal(document.body.textContent, '97,98,99');
+    await f.render(Harness, { pinned: false });
+    assert.equal(document.body.textContent, '1');
+  } finally { await f.close(); }
 });
 
 test('B146: task drawer follows snapshots and clears auxiliary details on selection',async()=>{

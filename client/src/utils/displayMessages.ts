@@ -4,7 +4,7 @@ import { orderConversation, reconcileEventTranscript } from './eventTranscript';
 
 const SESSION_ASSISTANT_DEDUP_CHAR_CAP = 512 * 1024;
 
-export function projectChatMessages(job: JobState, presentation: 'workbench' | 'chat' = 'workbench'): ChatMessageType[] {
+export function projectChatMessages(job: JobState, presentation: 'workbench' | 'chat' = 'workbench', keepTurnAnchors = false): ChatMessageType[] {
     const visibleInPresentation = (m: ChatMessageType) =>
       presentation !== 'chat' || !(m.role === 'system' && m.content.startsWith('[TURN ·'));
     const { sessionChat: rawSessionChat, canonicalIds } = reconcileEventTranscript(job);
@@ -15,7 +15,13 @@ export function projectChatMessages(job: JobState, presentation: 'workbench' | '
       if (row.role !== 'user' || row.toolUse) return [row];
       const events = job.messages.filter((event) => event.role === 'user' && !event.queued && !matchedUserEvents.has(event.id) && event.content &&
         Math.abs((row.timestamp ?? 0) - (event.timestamp ?? 0)) <= 5000 && row.content.includes(event.content));
-      if (!events.some((event) => event.automaticKind) || events.some((event) => event.automaticKind && row.content === event.content)) return [row];
+      if (!events.some((event) => event.automaticKind) || events.some((event) => event.automaticKind && row.content === event.content)) {
+        const echo = keepTurnAnchors ? events.find(event => event.content === row.content && event.eventSeq !== undefined) : undefined;
+        if (!echo) return [row];
+        matchedUserEvents.add(echo.id);
+        return [{ ...row, id: echo.id, eventSeq: echo.eventSeq, timestamp: echo.timestamp,
+          turnStartedAt: echo.turnStartedAt, queueKind: echo.queueKind, automaticKind: echo.automaticKind }];
+      }
       const pieces: ChatMessageType[] = [];
       let cursor = 0;
       for (const event of events) {

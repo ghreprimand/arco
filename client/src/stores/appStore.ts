@@ -1751,8 +1751,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   setWsSendRaw: (fn) => set({ wsSendRaw: fn }),
 
   flashTarget: null,
-  flashChatMessage: (jobId, messageId) =>
-    set({ flashTarget: { jobId, messageId, at: Date.now() } }),
+  flashChatMessage: (jobId, messageId, eventSeq) =>
+    set({ flashTarget: { jobId, messageId, at: Date.now(), eventSeq } }),
 
   appendHistoryEvent: (jobId, entry) =>
     set((s) => updateJob(s, jobId, (j) => {

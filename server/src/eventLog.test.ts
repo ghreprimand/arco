@@ -137,6 +137,28 @@ test('worker scrollback pages join the sealed and live log at complete turns', a
   });
 });
 
+test('worker scrollback counts a queued execution without rebasing its original prompt echo', async () => {
+  await withProject(async (cwd, dir) => {
+    const workflowId = 'queued-turn-window';
+    const events = [
+      { type: 'user_message_echo', timestamp: 1000, content: 'First prompt' },
+      { type: 'primary_turn_started', startedAt: 1010 },
+      { type: 'user_message_echo', timestamp: 1100, content: 'Queued prompt', kind: 'follow-up', clientMessageId: 'queued' },
+      { type: 'primary_turn_ended', endedAt: 1120 },
+      { type: 'primary_turn_started', startedAt: 1130, inputClientMessageIds: ['queued'] },
+      { type: 'primary_text', text: 'Second reply', phase: 'passthrough' },
+      { type: 'primary_turn_ended', endedAt: 1140 },
+    ];
+    await mkdir(dir(workflowId), { recursive: true });
+    await writeFile(path.join(dir(workflowId), 'events.jsonl'),
+      events.map((event, index) => JSON.stringify({ workflowId, seq: index + 1, ...event })).join('\n') + '\n');
+    const page = await readWorkerChatPage(cwd, workflowId);
+    assert.deepEqual(page.turnStarts, [{ seq: 1, at: 1010 }, { seq: 5, at: 1130 }]);
+    assert.equal(page.rows.find(row => row.id === 'queued')?.eventSeq, 3);
+    assert.equal(page.rows.find(row => row.content === 'Second reply')?.turnStartedAt, 1130);
+  });
+});
+
 test('worker scrollback keeps the original question and later answer and includes the saved review', async () => {
   await withProject(async (cwd, dir) => {
     const workflowId = 'worker-questions';

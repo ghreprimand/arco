@@ -4,7 +4,7 @@ import type { ChatMessage } from '@arco/shared';
 import { capMessages, capSessionChat } from './appStore.js';
 import { isStarvedChat } from './memoryTrim.js';
 import { clipWorkerPage, indexWorkerPage, mergeWorkerHistory, nextWorkerViewportPage, placeWorkerHistoryRows,
-  workerHistoryGaps } from '../hooks/useWorkerChatHistory.js';
+  CLUSTER_HISTORY_MS, workerConversationWindow } from '../hooks/useWorkerChatHistory.js';
 
 function msg(id: string, timestamp: number, patch: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -179,8 +179,8 @@ test('scrolling requests an uncached interior page and leaves manual expansion a
   const page = (from: number, before: number, rows: ChatMessage[]) => ({
     from, before, rows, turnStarts: rows.map(row => ({ seq: row.eventSeq!, at: row.timestamp })),
   });
-  const oldest = clipWorkerPage(page(10, 40, [prompt(10), prompt(20), prompt(30)]), 20);
-  assert.equal(oldest.reachedCutoff, true);
+  const oldest = clipWorkerPage(page(10, 40, [prompt(10), prompt(20), prompt(30)]), 20, 20);
+  assert.equal(oldest.done, true);
   const pages = [oldest.page, page(40, 60, [prompt(40), prompt(50)]), page(60, 100, [prompt(60), prompt(80)]),
     page(100, 110, [prompt(100)])];
   const indexes = pages.map((p, index) => ({ ...indexWorkerPage(p), loaded: index >= 2 }));
@@ -190,13 +190,52 @@ test('scrolling requests an uncached interior page and leaves manual expansion a
   assert.equal(nextWorkerViewportPage([interior[1], interior[2], interior[3]], new Set()), 60);
   assert.equal(before.messages.find(row => row.id === '50')?.content, '');
   assert.equal(before.positions.get('40')?.placeholder, false);
-  const gaps = workerHistoryGaps(before.messages, [{ from: indexes[0].from, before: 110 }]);
-  assert.equal(gaps.get('20')?.before, 20);
-  assert.equal(gaps.get('50'), undefined);
   const after = placeWorkerHistoryRows([...before.messages.filter(row => row.content), prompt(50)],
     indexes.map(index => index.before === 60 ? { ...index, loaded: true } : index));
   assert.equal(after.messages.find(row => row.id === '50')?.content, '50');
   assert.equal(nextWorkerViewportPage([after.positions.get('50')], new Set()), undefined);
+});
+
+test('cluster history reads only the newest whole turns within the actual time window', () => {
+  const page = {
+    from: 1, before: 8, rows: [1, 2, 3, 4, 5, 6, 7].map(seq => msg(String(seq), seq, { eventSeq: seq })),
+    turnStarts: [{ seq: 1, at: 10 }, { seq: 3, at: 20 }, { seq: 6, at: 30 }],
+  };
+  const clipped = clipWorkerPage(page, 20, 1);
+  assert.equal(clipped.done, true);
+  assert.deepEqual(clipped.page.rows.map(row => row.eventSeq), [6, 7]);
+  const partial = clipWorkerPage({ ...page, from: 7, rows: [page.rows[6]], turnStarts: [page.turnStarts[2]] }, 20, 1);
+  assert.equal(partial.completed, 0);
+  assert.equal(partial.done, false);
+  assert.equal(clipWorkerPage(page, 31, 20).page.rows.length, 0);
+});
+
+test('cluster conversations fold cached and saved rows together and keep live controls and jumps', () => {
+  const now = 3 * CLUSTER_HISTORY_MS;
+  const cutoff = now - CLUSTER_HISTORY_MS;
+  const prompts = Array.from({ length: 22 }, (_, i) => msg(`ask-${i}`, cutoff + i, {
+    role: 'user', eventSeq: i * 4 + 1,
+  }));
+  const saved = prompts.map(row => ({ seq: row.eventSeq, at: row.timestamp }));
+  const unsequenced = msg('old-session-reply', cutoff + 1, { content: 'Old session' });
+  const rows = [
+    msg('old-prompt', cutoff - 10, { role: 'user', eventSeq: 0 }),
+    unsequenced, ...prompts,
+    msg('reply', now - 1, { eventSeq: 89 }),
+    msg('pending', cutoff - 9, { operatorQuestion: { status: 'pending' } as NonNullable<ChatMessage['operatorQuestion']> }),
+  ];
+  const visible = workerConversationWindow(rows, saved, now);
+  assert.deepEqual(visible.messages.map(row => row.id), [...prompts.slice(2).map(row => row.id), 'reply', 'pending']);
+  const jumped = workerConversationWindow(rows, saved, now, undefined, undefined, 'old-session-reply');
+  assert(jumped.messages.includes(prompts[1]));
+  assert(jumped.messages.includes(unsequenced));
+  const later = workerConversationWindow(rows, saved, now + 30, prompts[0].timestamp, { seq: 5, at: prompts[1].timestamp });
+  assert(later.messages.includes(prompts[0]));
+  assert(later.messages.includes(prompts[1]));
+  assert(later.messages.includes(unsequenced));
+  const expired = workerConversationWindow(prompts, saved, now + 30);
+  assert.equal(expired.messages.length, 0);
+  assert.equal(expired.earlier?.seq, prompts[6].eventSeq);
 });
 
 test('overlapping composer uploads keep their previews and results with the originating draft', async (t) => {
@@ -288,7 +327,7 @@ test('server-discovered tabs wait for their first snapshot and report restore re
   assert.equal(workspaceRestoreStatus(useAppStore.getState()), 'idle');
 });
 
-test('automatic worker history batches older indexes and publishes progress while a read waits', async (t) => {
+test('automatic cluster history publishes the bounded saved window once and cancels on a member switch', async (t) => {
   const { JSDOM } = await import('jsdom');
   const { act, createElement } = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -298,7 +337,7 @@ test('automatic worker history batches older indexes and publishes progress whil
   const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  // Use the test clock for both the inter-page yield and the progress timer.
+  // Use the test clock for the inter-page yield.
   const timers = new Map<number, boolean>();
   let nextTimer = 0;
   dom.window.setTimeout = (handler, delay) => {
@@ -328,36 +367,28 @@ test('automatic worker history batches older indexes and publishes progress whil
     const request = requests.shift();
     assert.ok(request);
     const { before, resolve } = request;
+    const at = Date.now() - before * 60_000;
     await act(async () => resolve(Response.json({
-      from, before, rows: [msg('turn-' + from, 1, { role: 'user', eventSeq: from })],
-      turnStarts: [{ seq: from, at: 1 }], newestTurnAt: 1,
+      from, before, rows: [msg('turn-' + from, at, { role: 'user', eventSeq: from })],
+      turnStarts: [{ seq: from, at }], newestTurnAt: at,
     })));
     await act(async () => t.mock.timers.tick(0));
   }
   try {
     await act(async () => root.render(createElement(Harness, { id: 'reader' })));
     await deliver(50);
-    assert.equal(view?.positions?.length, 1);
     await deliver(40);
-    assert.equal(view?.positions?.length, 2);
-
     await deliver(30);
     await deliver(20);
     await deliver(10);
-    assert.equal(view?.positions?.length, 2);
-    assert.equal(scrollPreservations, 2);
-
-    // The sixth request has started and remains unresolved.
     assert.equal(requests[0]?.before, 10);
-    await act(async () => t.mock.timers.tick(1_000));
-    assert.equal(view?.positions?.length, 5);
-    assert.equal(scrollPreservations, 3);
-    assert.equal(view?.ranges, undefined);
+    assert.equal(Boolean(view?.positions), false);
+    assert.equal(scrollPreservations, 0);
     await deliver(0);
     assert.equal(view?.positions?.length, 6);
-    assert.deepEqual(view?.ranges, [{ from: 0, before: 60 }]);
+    assert.equal(view?.before, 0);
     assert.equal(view?.rows?.length, 2);
-    assert.equal(scrollPreservations, 4);
+    assert.equal(scrollPreservations, 1);
 
     await act(async () => root.render(createElement(Harness, { id: 'second' })));
     await deliver(50);

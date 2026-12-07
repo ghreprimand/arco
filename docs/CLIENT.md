@@ -10,9 +10,9 @@ This doc covers the store, components, render pipeline, theme + shader system, a
 
 ## Worker conversation scrollback
 
-On reopening or reconnecting, a standard cluster member's conversation indexes the saved turns from the 24 hours leading up to its newest turn. Scroll to read any turn in that window. The browser keeps the two newest pages and up to four additional page bodies. It reloads saved rows as they come into view. A turn has one duration line even when it is available both from live replay and from a saved page. The browser shows recent pages as they arrive and groups older index updates while scanning continues.
+A standard cluster conversation, including the Director's, opens up to 20 whole turns started within the past 24 hours. Active work and unanswered questions remain accessible. The same window applies to saved, live, and cached rows. A conversation with no recent turns starts with its history folded.
 
-Select **Load earlier turns** to read the preceding turns outside that window. Select it again for the next older page. A very large turn can continue over several pages. **Read full saved message** opens a message that exceeds the row budget. Use **Previous part** and **Next part** to read it in order. Expand **PRIOR SESSIONS** to see an earlier session. The separate **LOAD EARLIER MESSAGES** control loads older Claude session records.
+Select **Show earlier turns** to open the preceding page without moving the text in view. Select it again for the next older page. A very large turn can continue over several pages. **Read full saved message** opens a message that exceeds the row budget. Use **Previous part** and **Next part** to read it in order. Outside standard cluster conversations, **PRIOR SESSIONS** shows earlier sessions. The separate **LOAD EARLIER MESSAGES** control loads older Claude session records.
 
 Scrollback reads the saved workflow events, including sealed segments. It does not start a model turn, change the provider session, or rewrite the conversation.
 

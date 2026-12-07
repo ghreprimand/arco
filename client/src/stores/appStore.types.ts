@@ -1044,8 +1044,8 @@ export interface AppState {
   // messages); ChatPanel watches and scrolls/flashes the matching row.
   // `at` is bumped each click so a second selection of the same row
   // re-fires the effect.
-  flashTarget: { jobId: string; messageId: string; at: number } | null;
-  flashChatMessage: (jobId: string, messageId: string) => void;
+  flashTarget: { jobId: string; messageId: string; at: number; eventSeq?: number } | null;
+  flashChatMessage: (jobId: string, messageId: string, eventSeq?: number) => void;
   // Phase 8 — append a narrative event to a workflow's HISTORY timeline.
   // Dedups by seq (replay can re-emit) and caps at 1000 entries.
   appendHistoryEvent: (jobId: string, entry: HistoryEventEntry) => void;
