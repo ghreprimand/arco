@@ -1265,9 +1265,9 @@ When Gemini asks a supported clarification in an Agent tab, saved Chat or regula
 
 NORTH STAR and GOAL RUN are not offered for Antigravity; its turns do not use them. The /goal composer command reports that they are unavailable.
 
-Only Gemini models advertised by the CLI are offered. Effort uses the ACP thinking level. Permission requests follow the tab's AUTO or SAFE setting. AUTO approves once; SAFE asks. Tool activity appears in the conversation. Scheduling is not offered in Arco's command menu, and a scheduling permission request is refused. The CLI can perform operations without a permission request according to its own configuration, so Arco cannot promise to stop every unattended action.
+Only Gemini models advertised by the CLI are offered. Effort uses the ACP thinking level. Ordinary permission requests follow the tab's AUTO or SAFE setting. AUTO approves once. SAFE asks. Tool activity appears in the conversation. The same rules apply when a title or input describes a schedule, such as a Git commit message or peer mail.
 
-When Antigravity identifies Arco's board task creation tool, the title and task notes may describe scheduling or automation. The board operation follows the tab's normal AUTO or SAFE setting. A scheduling refusal explains whether Arco identified a scheduling request or found possible scheduling in its inputs. The refusal does not include the input text.
+Arco refuses the explicit `/schedule` command and permission requests that identify the built-in `schedule` tool. The refusal notice omits the arguments. The CLI can perform operations without requesting permission, so this guard covers requests sent to Arco.
 
 After each turn, Arco records the finished filenames for that workflow and ACP session. On Linux, macOS and Windows, Outputs, ARTIFACTS and conversation links read the original on demand. Use Download in Outputs to keep a copy. Transcripts, uploads, scratch files, metadata sidecars, links and other sessions are excluded. See [Workspace Outputs](OUTPUTS.md).
 

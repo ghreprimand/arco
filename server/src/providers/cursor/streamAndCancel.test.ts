@@ -47,27 +47,39 @@ test('cancelled Cursor compression settles its cancellation timer before a later
  w.turnActive=true;t.mock.timers.tick(5001);await cancel;assert.equal(kills,0);assert.equal(w.turnActive,true);
 });
 
-test('ACP permissions wait for a decision, respect skip-permissions and refuse scheduling', async () => {
+test('ACP permissions wait for a decision, respect skip-permissions and refuse the identified scheduler', async () => {
  const { requestAcpPermission, resolveAcpPermission, cancelAcpPermissions } = await import('../acp/permissionGate.js');
  const options = [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }];
  const params = { toolCall: { title: 'Run command', rawInput: { command: 'printf fixture' } }, options };
- const board = {
-   name: 'mcp_arco-cluster_cluster_task_create',
-   title: 'Run mcp_arco-cluster_cluster_task_create',
-   kind: 'other',
-   rawInput: { title: 'Review automation', notes: 'Review the cron documentation once.', body: 'Audit schedule examples.' },
- };
  assert.deepEqual(await requestAcpPermission('fixture', params, true), { outcome: { outcome: 'selected', optionId: 'yes' } });
- assert.deepEqual(await requestAcpPermission('fixture', { toolCall: board, options }, true), { outcome: { outcome: 'selected', optionId: 'yes' } });
- assert.deepEqual(await requestAcpPermission('fixture', { ...params, toolCall: { title: 'schedule task' } }, true), { outcome: { outcome: 'selected', optionId: 'no' } });
- assert.deepEqual(await requestAcpPermission('fixture', { toolCall: { ...board, name: undefined }, options }, true), { outcome: { outcome: 'selected', optionId: 'no' } });
- assert.deepEqual(await requestAcpPermission('fixture', { toolCall: { ...board, rawInput: { ...board.rawInput, unrecognized: 'cron job' } }, options }, true), { outcome: { outcome: 'selected', optionId: 'no' } });
+ assert.deepEqual(await requestAcpPermission('fixture', { toolCall: { name: 'schedule', title: 'Set timer' }, options }, true), { outcome: { outcome: 'selected', optionId: 'no' } });
+ assert.deepEqual(await requestAcpPermission('fixture', { toolCall: { toolName: 'schedule', title: 'Set timer' }, options }), { outcome: { outcome: 'selected', optionId: 'no' } });
  let settled = false;
- const blocked = requestAcpPermission('fixture', { toolCall: board, options }).then(value => { settled = true; return value; });
+ const blocked = requestAcpPermission('fixture', params).then(value => { settled = true; return value; });
  await tick(); assert.equal(settled, false);
  assert.equal(resolveAcpPermission('fixture', 'unknown', 'approve', false), false);
  cancelAcpPermissions('fixture');
  assert.deepEqual(await blocked, { outcome: { outcome: 'selected', optionId: 'no' } });
+});
+
+test('ACP does not treat a descriptive Git tool title as a scheduler', async () => {
+ const { requestAcpPermission } = await import('../acp/permissionGate.js');
+ const toolCall = { kind: 'execute', title: "git commit -m 'Document the fixture schedule'" };
+ const options = [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }];
+ assert.deepEqual(await requestAcpPermission('fixture', { toolCall, options }, true), { outcome: { outcome: 'selected', optionId: 'yes' } });
+});
+
+test('ACP sends free-form inputs from an unknown operation through the normal SAFE gate', async () => {
+ const { requestAcpPermission, cancelAcpPermissions } = await import('../acp/permissionGate.js');
+ const toolCall = { title: 'Send message', rawInput: { content: 'Read the cron and automation guide.' } };
+ const options = [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }];
+ let settled = false;
+ const result = requestAcpPermission('fixture', { toolCall, options }).then(value => { settled = true; return value; });
+ try {
+  await tick();
+  assert.equal(settled, false);
+ } finally { cancelAcpPermissions('fixture'); }
+ assert.deepEqual(await result, { outcome: { outcome: 'selected', optionId: 'no' } });
 });
 
 // A stopped agy child can hold its working folder for a moment on Windows, so removal retries and

@@ -765,7 +765,7 @@ export const miscHelp: Record<string, HelpEntry> = {
             separate limited write prompt. These checks do not sandbox Bash.
           </li>
         </ul>
-        <p>For Antigravity CLI, AUTO approves a requested tool once and SAFE asks. A Gemini board task can describe automation under either setting. Arco still declines scheduling permission requests.</p>
+        <p>For Antigravity CLI, AUTO approves an ordinary request once and SAFE asks. This includes tools with scheduling language in their titles or input. Arco declines permission requests for the built-in scheduling tool.</p>
         <p>
           Reviewers always run with restrictive permissions regardless of this
           setting (Read/Grep/Glob only for Claude; <C>read-only</C> sandbox for
