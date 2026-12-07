@@ -92,7 +92,7 @@ The composer agent-skill section shows discovery progress and errors for support
 4. **Fetches keyed on `connected`** - `/api/settings` and `/api/capabilities` re-run on every WS reconnect (the page may load while the server is still starting; re-keying avoids a manual refresh after each restart). Pollers: `/api/usage`, `/api/codex-usage`, `/api/cursor-usage` (`USAGE_POLL_MS` = 3 min); `/api/claude-native/catalog`, `/api/codex/catalog` (+ `?account=` per Codex profile), `/api/cursor/catalog` (30 min); `/api/ollama-live` + `/api/llamacpp-live` (15 s, only while enabled + reachable). `/api/toolbox` is workflow-specific and fetched lazily when that workflow's `SKILLS` menu opens.
 5. **Gates, in order** - `ShutdownOverlay` replaces the tree on `shutdown`; when `firstRunOpen` or the unused-home setup gate is active, `FirstRun` mounts (local providers count as primary-capable; Settings + Manual stay mountable above it). `AuthOverlay` is the Connections dialog used during setup / CONNECT A PROVIDER, not a Claude/Codex-only fullscreen gate.
 6. **Main-view routing** - `showGithub` -> `GitHubPanel`; `showHome` -> `HomeView` (default start surface); `activeClusterId` -> `ClusterTab`; `showCreator || !activeJob` -> `WorkflowCreator`; `activeJob.config.kind === 'chat'` -> `ChatModeView`; else `WorkflowView`. The routed view sits inside an `ErrorBoundary` keyed on the active id so one tab's render crash doesn't blank the shell.
-7. **SYNCING overlay** - fires when the WS is up but persisted jobs haven't received their `workflow_state_snapshot` yet. Cleared per-job on snapshot arrival. Fresh workflows skip this entirely (set `snapshotReceived: true` at create time).
+7. **Connection status** - the header shows SYNCING while saved tabs receive their workflow snapshots. The workspace stays visible on initial load and reconnect. An explicitly refused restore shows TAB UNAVAILABLE when the remaining tabs are ready. SEND keeps the draft until its target tab is ready. Fresh workflows start ready.
 
 ---
 
@@ -388,7 +388,7 @@ Module-level streaming state (`streamingMsgs: Map<workflowId, StreamRef>`, in `w
 
 ### `onclose` / `onerror`
 
-`onclose` marks disconnected, clears `streamingMsgs`, and schedules a reconnect with current backoff; the reconnect path probes `/healthz` so `connectionState` can escalate `disconnected` -> `server-down` (RECONNECT won't help until the process is back). `onerror` only closes - `onclose` owns the retry. `reconnectState` drives UI hints ("reconnecting in 2s...").
+`onclose` marks disconnected, clears `streamingMsgs`, and schedules a reconnect with current backoff; the reconnect path probes `/healthz` so `connectionState` can escalate `disconnected` -> `server-down` (RECONNECT won't help until the process is back). `onerror` only closes - `onclose` owns the retry. Focus, visibility and network recovery can wake a disconnected socket without closing a handshake already in progress. `reconnectState` drives UI hints ("reconnecting in 2s...").
 
 ---
 

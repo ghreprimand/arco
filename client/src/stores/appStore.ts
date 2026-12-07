@@ -260,13 +260,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   setConnected: (connected, sessionId) =>
     set((s) => {
       if (!connected) useDraftStore.getState().disconnectTaskChildSends();
-      // Slot 2 — on disconnect, any prior snapshot is stale; reset so the
-      // SYNCING overlay re-engages until the server re-sends snapshots on
-      // the next reconnect. On connect, no-op (individual job flags flip
-      // true as each snapshot arrives).
+      // Slot 2 — on disconnect, each snapshot is stale. Reset both outcomes
+      // for the next attempt. On connect the per-job flags change only as
+      // the server reports each result.
       const jobs = connected
         ? s.jobs
-        : Object.fromEntries(Object.entries(s.jobs).map(([id, j]) => [id, { ...j, snapshotReceived: false }]));
+        : Object.fromEntries(Object.entries(s.jobs).map(([id, j]) => [id, { ...j, snapshotReceived: false, snapshotRestoreFailed: undefined }]));
       return { connected, sessionId: sessionId ?? s.sessionId, jobs, ...(!connected ? { clusterCreationPending: false } : {}) };
     }),
 
@@ -1475,8 +1474,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       lastSeq: force ? seq : Math.max(j.lastSeq ?? 0, seq),
     }))),
 
-  markSnapshotReceived: (jobId) =>
-    set((s) => updateJob(s, jobId, () => ({ snapshotReceived: true }))),
+  setSnapshotState: (jobId, status) =>
+    set((s) => updateJob(s, jobId, () => ({
+      snapshotReceived: status === 'ready',
+      snapshotRestoreFailed: status === 'failed' || undefined,
+    }))),
 
   upsertReview: (jobId, reviewId, patch) =>
     set((s) => updateJob(s, jobId, (j) => {

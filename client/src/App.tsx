@@ -32,7 +32,6 @@ import { ChatModeView } from './components/ChatModeView';
 import { ClusterTab } from './components/ClusterTab';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ShutdownOverlay } from './components/ShutdownOverlay';
-import { SyncingOverlay } from './components/SyncingOverlay';
 import { DuplicateTabOverlay } from './components/DuplicateTabOverlay';
 import { AuthOverlay } from './components/AuthOverlay';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -406,11 +405,6 @@ function AppBody() {
   }, [cursorEnabled, cursorLoggedIn, setCursorUsage]);
 
   const shutdown = useAppStore((s) => s.shutdown);
-  // Slot 2 — SYNCING overlay fires when the socket is up but at least one
-  // persisted job is still waiting for its reconnect snapshot. A brand-new
-  // client with no persisted jobs skips the overlay entirely (createJob
-  // marks new workflows snapshotReceived=true).
-  const syncing = useAppStore((s) => s.connected && Object.values(s.jobs).some((j) => !j.snapshotReceived));
   // Mobile view (docs/CLIENT.md "Mobile view"): the /mobile address draws a
   // directory and one conversation under a short header, kept inside the
   // visible area while the keyboard is open. The desktop workbench in a
@@ -996,7 +990,6 @@ ${scopeBody}
       <WorkerDetailModal />
       <CompareDialogHost />
       <CompareOverlay />
-      {syncing && <SyncingOverlay />}
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
       {cheatSheetOpen && <ShortcutCheatSheet onClose={() => setCheatSheetOpen(false)} />}
       {mediaStudio.open && (

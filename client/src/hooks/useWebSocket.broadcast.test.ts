@@ -7,7 +7,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 
-test('B148: disconnected cluster broadcasts report failure without sending', async () => {
+test('disconnected broadcasts report failure and focus preserves an in-progress reconnect', async () => {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'http://localhost' });
   const previous = Object.getOwnPropertyDescriptors(globalThis);
   const sockets: FakeSocket[] = [];
@@ -15,9 +15,10 @@ test('B148: disconnected cluster broadcasts report failure without sending', asy
     static OPEN = 1; static CONNECTING = 0; static CLOSED = 3;
     readyState = FakeSocket.CLOSED;
     sent: string[] = [];
+    closes = 0;
     constructor() { sockets.push(this); }
     send(value: string) { this.sent.push(value); }
-    close() { this.readyState = FakeSocket.CLOSED; }
+    close() { this.closes += 1; this.readyState = FakeSocket.CLOSED; }
   }
   const globals = { window: dom.window, document: dom.window.document, WebSocket: FakeSocket, IS_REACT_ACT_ENVIRONMENT: true };
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -40,6 +41,14 @@ test('B148: disconnected cluster broadcasts report failure without sending', asy
   try {
     await act(async () => root.render(React.createElement(Harness)));
     assert.equal(sockets.length, 1);
+    sockets[0].readyState = FakeSocket.CONNECTING;
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event('focus'));
+      dom.window.dispatchEvent(new dom.window.Event('online'));
+    });
+    assert.equal(sockets[0].closes, 0);
+    assert.equal(sockets.length, 1);
+    sockets[0].readyState = FakeSocket.CLOSED;
     assert.equal(api.broadcastToCluster('cluster', 'draft', ['attachment'], 'message', ['member']), false);
     assert.deepEqual(sockets[0].sent, []);
     assert.equal(api.createClusterFromScratch({ cwd: '/fixture', members: [] }), false);

@@ -1049,6 +1049,7 @@ export interface SystemErrorMessage {
   // Present when the failure belongs to one workflow (for example a provider
   // refusal). Omitted only for connection/global command errors.
   workflowId?: string;
+  code?: 'workflow_restore_failed';
   message: string;
 }
 

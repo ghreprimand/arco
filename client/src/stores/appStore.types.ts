@@ -225,9 +225,11 @@ export interface JobState {
   // Slot 2 — false when we're waiting for the server's authoritative
   // workflow_state_snapshot after a (re)connect; flipped true when it arrives.
   // Fresh workflows (created via WorkflowCreator) start true since there's no
-  // prior server state to sync. Reset to false on WS close so the SYNCING
-  // overlay re-engages on the next reconnect.
+  // prior server state to sync. Reset to false on WS close. The header
+  // shows catch-up without covering the workspace.
   snapshotReceived?: boolean;
+  // An explicit restore refusal ends catch-up for this job without making it sendable.
+  snapshotRestoreFailed?: boolean;
   // Last orchestrator turn's token snapshot. `input + cacheCreate`
   // drives auto-compact and is the operator-relevant "context fill" number;
   // `totalTokens` is cumulative across all turns + workers, which is the wrong
@@ -1001,7 +1003,7 @@ export interface AppState {
   // a snapshot-provided reset (rotation fallback); Math.max logic otherwise.
   updateLastSeq: (jobId: string, seq: number, force?: boolean) => void;
   // Slot 2 — flipped true when this job's reconnect snapshot arrives.
-  markSnapshotReceived: (jobId: string) => void;
+  setSnapshotState: (jobId: string, status: 'pending' | 'ready' | 'failed') => void;
   // Phase 1 — upsert a session JSONL entry into sessionChat (keyed by uuid
   // or content signature). Idempotent: re-emitting the same entry on reconnect
   // does not duplicate chat messages.

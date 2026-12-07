@@ -434,7 +434,7 @@ export const headerHelp: Record<string, HelpEntry> = {
   },
   'header.connection-status': {
     title: 'Connection status',
-    body: <p><strong>ONLINE</strong>: connected and every tab loaded, shown as a small light with no label. <strong>SYNCING</strong>: connected and still loading saved tabs. <strong>OFFLINE</strong>: the connection to Arco is down, and <C>RECONNECT</C> and <C>RESTART</C> appear. The light and label grow only when the connection is not healthy.</p>,
+    body: <p><strong>ONLINE</strong>: connected and every tab loaded, shown as a small light with no label. <strong>SYNCING</strong>: connected and still loading saved tabs. You can keep reading and editing drafts. <strong>TAB UNAVAILABLE</strong>: a tab could not be restored. Check that tab's error before sending. <strong>OFFLINE</strong>: the connection to Arco is down. SEND keeps the draft if the connection or tab is unavailable.</p>,
     manualSection: 'offline',
   },
   'header.power': {

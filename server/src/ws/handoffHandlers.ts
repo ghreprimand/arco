@@ -1508,7 +1508,7 @@ export async function handleRehydrateWorkflows(
             ...(saved.claudeTransport ? { claudeTransport: saved.claudeTransport } : {}) };
         }
       } catch {
-        send(ws, { type: 'error', workflowId: entry.workflowId, message: 'Saved workflow settings could not be read. Reopen the tab before sending.' });
+        send(ws, { type: 'error', workflowId: entry.workflowId, code: 'workflow_restore_failed', message: 'Saved workflow settings could not be read. Reopen the tab before sending.' });
         continue;
       }
     }
@@ -1520,7 +1520,7 @@ export async function handleRehydrateWorkflows(
       registerPrivateLogToken(entry.workflowId);
       const refusal = enforceIncognitoOnRehydrate(entry.config);
       if (refusal) {
-        send(ws, { type: 'error', message: `Incognito tab could not be restored: ${refusal}` });
+        send(ws, { type: 'error', workflowId: entry.workflowId, code: 'workflow_restore_failed', message: `Incognito tab could not be restored: ${refusal}` });
         continue;
       }
     }

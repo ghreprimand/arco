@@ -219,43 +219,32 @@ export function useWebSocket() {
       }
     });
 
-    // Network came back (browser navigator.onLine flipped true)
-    const handleOnline = () => {
-      if (wsRef.current?.readyState !== WebSocket.OPEN) {
-        reconnectNow();
-      }
+    // Returning focus, visibility, or network can wake a disconnected
+    // socket. An attempt already in progress must be allowed to finish.
+    const wakeReconnect = () => {
+      const state = wsRef.current?.readyState;
+      if (state !== WebSocket.OPEN && state !== WebSocket.CONNECTING && !mintingRef.current) scheduleReconnect(true);
     };
-
-    // Tab became visible again — check the socket and reconnect if needed
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && wsRef.current?.readyState !== WebSocket.OPEN) {
-        reconnectNow();
-      }
+      if (document.visibilityState === 'visible') wakeReconnect();
     };
 
-    // Browser window regained focus — another nudge to reconnect
-    const handleFocus = () => {
-      if (wsRef.current?.readyState !== WebSocket.OPEN) {
-        reconnectNow();
-      }
-    };
-
-    window.addEventListener('online', handleOnline);
+    window.addEventListener('online', wakeReconnect);
     document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleFocus);
+    window.addEventListener('focus', wakeReconnect);
 
     return () => {
       teardownRef.current = true;
       clearTimeout(reconnectTimer.current);
       wsRef.current?.close();
-      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('online', wakeReconnect);
       document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('focus', wakeReconnect);
       useAppStore.getState().setWsSendRaw(null);
       registerLiveChangesSender(null);
       registerClusterSnapshotSender(null);
     };
-  }, [connect, reconnectNow]);
+  }, [connect, scheduleReconnect]);
 
   const createWorkflow = useCallback((config: WorkflowConfig) => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return;
@@ -313,12 +302,22 @@ export function useWebSocket() {
   // keep the draft + staged attachments instead of wiping an unsent message
   // (Enter during a reconnect used to erase the text with no trace).
   const sendMessage = useCallback((workflowId: string, content: string, attachments?: string[], kind?: 'steer' | 'follow-up' | 'interrupt', primitive?: 'docs' | 'git' | 'plan-review', pickedSkills?: Array<{ scope: 'project' | 'global' | 'builtin'; slug: string }>, automaticKind?: 'nudge' | 'auto-pickup'): boolean => {
-    if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
+    const store = useAppStore.getState();
+    if (wsRef.current?.readyState !== WebSocket.OPEN || !store.connected) {
+      store.pushNotification('info', 'Offline. Your message was kept in the composer.', workflowId);
+      return false;
+    }
+    const job = store.jobs[workflowId];
+    if (!job?.snapshotReceived) {
+      store.pushNotification('info', job?.snapshotRestoreFailed
+        ? 'This tab could not be restored. Your message was kept in the composer.'
+        : 'This tab is still syncing. Your message was kept in the composer.', workflowId);
+      return false;
+    }
     // Slot 8 — detect busy state on this workflow. If busy, mark the message
     // as an interjection so the server queues it instead of rejecting as
     // "busy". Busy here means any active worker OR any streaming assistant
     // message — same signal TerminalInput uses to show the processing state.
-    const job = useAppStore.getState().jobs[workflowId];
     const hasActiveWorkers = job
       ? Object.values(job.workers).some((w) => w.status === 'running' || w.status === 'spawning')
       : false;

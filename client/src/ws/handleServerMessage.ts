@@ -1428,9 +1428,8 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
             return { jobs: { ...s.jobs, [msg.workflowId]: { ...job, skillActivity: msg.busy ? msg.skillActivity ?? [] : [] } } };
           });
           store.setCodexLateCommands(msg.workflowId, () => msg.codexLateCommands ?? []);
-          // Slot 2 — snapshot arrival is the signal that dismisses the
-          // per-job SYNCING gate; no-op until a disconnect resets it.
-          store.markSnapshotReceived(msg.workflowId);
+          // Slot 2 — a fresh snapshot resolves catch-up for this workflow.
+          store.setSnapshotState(msg.workflowId, 'ready');
           if (msg.operatorQuestions) reconcileOperatorQuestions(msg.workflowId, msg.operatorQuestions);
           if (msg.claudeNativePendingQuestionIds) setClaudeQuestionIds(msg.workflowId, msg.claudeNativePendingQuestionIds);
           // Slot 5 — the snapshot's lastSeq is the server's head seq at
@@ -1573,6 +1572,7 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
           break;
 
         case 'error':
+          if (msg.workflowId && msg.code === 'workflow_restore_failed') store.setSnapshotState(msg.workflowId, 'failed');
           // Phase 2.5.1 — surface server-side rejections as a top-right toast
           // regardless of which tab is focused. The pre-2.5.1 behavior of
           // appending [ERROR] to chat is kept as a secondary record. Provider

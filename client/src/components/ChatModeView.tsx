@@ -117,7 +117,7 @@ export function ChatModeView({ job, onRenameWorkflow, onSend, onCancel, onLoadEa
     if ((!text && attachments.length === 0) || busy || uploading) return;
     const sent = onSend(text, attachments.length > 0 ? attachments.map((a) => a.path) : undefined);
     if (sent === false) {
-      setUploadError('Not connected: message kept in the composer. Send again once Arco reconnects.');
+      setUploadError('Message kept in the composer. Check the connection and tab status before retrying.');
       return;
     }
     setUploadError(null);

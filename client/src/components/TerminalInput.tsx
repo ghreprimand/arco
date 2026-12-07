@@ -496,7 +496,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
   }, [onUpdatePrimary, pinnedSkillsKey, setPickedSkills]);
   const runBuiltinSkill = (s: { slug: string; name: string }) => {
     const sent = onSend(`Run the ${s.name} on this project.`, undefined, isBusy ? 'follow-up' : undefined, undefined, [{ scope: 'builtin', slug: s.slug }]);
-    if (sent === false) { setBuiltinNote('Not connected; nothing was sent.'); return; }
+    if (sent === false) { setBuiltinNote('The skill was not sent. Check the connection and tab status.'); return; }
     setBuiltinNote(''); setSkillMenuOpen(false);
   };
   const copyBuiltinSkill = async (s: { slug: string; name: string }) => {

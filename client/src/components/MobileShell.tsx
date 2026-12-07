@@ -10,6 +10,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppStore, type JobState } from '../stores/appStore';
+import { workspaceRestoreStatus } from '../stores/selectors';
 import { mobileBackStep, mobileDepth, usePhoneStore, type MobileLayers, type PhoneSheet } from '../stores/phoneStore';
 import { useNotificationStore, unreadCount } from '../stores/notificationStore';
 import { useTerminalStore } from '../stores/terminalStore';
@@ -281,6 +282,14 @@ function useMobileHistory(): void {
 
 export function MobileHeader({ viewport }: { viewport: PhoneViewport }) {
   useMobileHistory();
+  const connected = useAppStore((s) => s.connected);
+  const restoreStatus = useAppStore(workspaceRestoreStatus);
+  const statusLabel = !connected ? 'OFFLINE' : restoreStatus === 'syncing' ? 'SYNCING…' : restoreStatus === 'unavailable' ? 'TAB UNAVAILABLE' : '';
+  const connectionNotice = statusLabel && (
+    <div role="status" className="display-font" style={{ fontSize: '10px', color: connected ? 'var(--color-accent-secondary)' : 'var(--color-danger)' }}>
+      {statusLabel}
+    </div>
+  );
   const shown = useShownConversation();
   const screen = usePhoneStore((s) => s.screen);
   const sheet = usePhoneStore((s) => s.sheet);
@@ -344,6 +353,7 @@ export function MobileHeader({ viewport }: { viewport: PhoneViewport }) {
           </span>
           {panelsButton}
         </div>
+        {connectionNotice}
       </header>
     );
   }
@@ -393,6 +403,7 @@ export function MobileHeader({ viewport }: { viewport: PhoneViewport }) {
             ))}
           </PhoneBottomSheet>
         )}
+        {connectionNotice}
       </header>
     );
   }
@@ -431,6 +442,7 @@ export function MobileHeader({ viewport }: { viewport: PhoneViewport }) {
         {!typing && panelsButton}
       </div>
       {switchable && !oneRow && <MemberStrip cluster={cluster} current={shown.workflowId} />}
+      {connectionNotice}
     </header>
   );
 }

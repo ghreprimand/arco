@@ -85,6 +85,7 @@ export function applyWorkspace(ws: WebSocket | null, workspace: WorkspaceSnapsho
     // Background-create: opening a tab elsewhere must not steal this
     // browser's focus.
     store.createJob(w.workflowId, w.config, undefined, w.parentWorkflowId, true);
+    store.setSnapshotState(w.workflowId, 'pending');
     fresh.push(w.workflowId);
   }
 

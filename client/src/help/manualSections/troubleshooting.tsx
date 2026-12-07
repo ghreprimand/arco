@@ -384,15 +384,18 @@ export const troubleshooting: Section[] = [
   <>
   <p>The quiet-worker clock advances while a workflow is busy and online, including when no new events arrive. At the silence threshold, the warning offers CANCEL TURN for that workflow.</p>
 <p>
-  The header pill reports ONLINE, SYNCING or OFFLINE for the WebSocket and
-  workflow replay state.
+  The header reports the connection and whether saved tabs are ready.
   </p>
   <ul>
   <li><strong>● ONLINE</strong> - WS connected, all persisted workflows have replayed. Normal.</li>
   <li>
   <strong>● SYNCING…</strong> - WS up, but at least one workflow is still
-  waiting for its state snapshot. Brief, usually invisible. The
-  full-screen SYNCING overlay only fires for first-load rehydration.
+  waiting for its state snapshot. The workspace stays visible, and drafts
+  stay editable. SEND keeps a draft while its tab is still syncing.
+  </li>
+  <li>
+  <strong>● TAB UNAVAILABLE</strong> - a tab could not be restored. Check
+  the error in that tab. Other ready tabs remain usable.
   </li>
   <li>
   <strong>● OFFLINE</strong> - WS down. The <Code>RECONNECT</Code> button

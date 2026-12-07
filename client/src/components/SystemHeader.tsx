@@ -1,3 +1,4 @@
+import { workspaceRestoreStatus } from '../stores/selectors';
 import { AUTOMATIC_LAYOUT_DESCRIPTION, LAYOUT_MODES, setLayoutMode, useLayout } from '../layout/layoutRange';
 import { hasEnabledUsageProvider } from './usageVisibility';
 import { useStartupStore } from '../stores/startupStore';
@@ -59,7 +60,9 @@ export function SystemHeader({ onReconnect, onRestartServer, reconnectState, onS
   // Slot 2 — surfaces the interstitial state between OFFLINE and ONLINE where
   // the socket is up but the server hasn't yet re-sent snapshots for all
   // persisted workflows.
-  const syncing = useAppStore((s) => s.connected && Object.values(s.jobs).some((j) => !j.snapshotReceived));
+  const restoreStatus = useAppStore(workspaceRestoreStatus);
+  const syncing = restoreStatus === 'syncing';
+  const unavailable = restoreStatus === 'unavailable';
   const usage = useAppStore((s) => s.usage);
   const setShowSettings = useAppStore((s) => s.setShowSettings);
   const setShowGithub = useAppStore((s) => s.setShowGithub);
@@ -221,9 +224,9 @@ export function SystemHeader({ onReconnect, onRestartServer, reconnectState, onS
                 ONLINE (dim primary): the chattier color mapping here doesn't
                 fit StatusLight's state tokens and operator-familiar labels are
                 load-bearing. */}
-            <span data-testid="connection-light" title={connected && !syncing ? 'ONLINE' : undefined} aria-label={connected && !syncing ? 'Online' : undefined} role={connected && !syncing ? 'img' : undefined} style={{ display: 'inline-flex' }}>
+            <span data-testid="connection-light" title={connected && restoreStatus === 'idle' ? 'ONLINE' : undefined} aria-label={connected && restoreStatus === 'idle' ? 'Online' : undefined} role={connected && restoreStatus === 'idle' ? 'img' : undefined} style={{ display: 'inline-flex' }}>
               <StatusLight
-                state={!connected ? 'critical' : syncing ? 'warning' : 'nominal'}
+                state={!connected ? 'critical' : syncing || unavailable ? 'warning' : 'nominal'}
               />
             </span>
             <span
@@ -238,15 +241,16 @@ export function SystemHeader({ onReconnect, onRestartServer, reconnectState, onS
                         ? `Server is reachable: WebSocket dropped. Automatic reconnect scheduled in ${Math.round(reconnectState.nextAttemptIn / 100) / 10}s`
                         : 'Server is reachable: WebSocket dropped. Automatic reconnect in progress'
                       : 'WebSocket dropped (server appears reachable). Use RECONNECT.'
-                  : undefined
+                  : unavailable ? 'A tab could not be restored. Check its error before sending.' : undefined
               }
-              style={{ color: !connected ? 'var(--color-danger)' : syncing ? 'var(--color-accent-secondary)' : 'var(--color-accent-primary-dim)' }}
+              role="status"
+              style={{ color: !connected ? 'var(--color-danger)' : syncing || unavailable ? 'var(--color-accent-secondary)' : 'var(--color-accent-primary-dim)' }}
             >
               {!connected
                 ? serverDown
                   ? 'SERVER DOWN'
                   : reconnectState?.attempting ? 'RECONNECTING…' : 'OFFLINE'
-                : syncing ? 'SYNCING…' : null}
+                : syncing ? 'SYNCING…' : unavailable ? 'TAB UNAVAILABLE' : null}
             </span>
             {!connected && (
               <>

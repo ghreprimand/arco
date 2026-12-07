@@ -2,6 +2,16 @@
 // file-size refactor) — move-only, no behavior change.
 import type { AppState, AppMemoryStats } from './appStore.types';
 
+export function workspaceRestoreStatus(state: Pick<AppState, 'jobs' | 'connected'>): 'idle' | 'syncing' | 'unavailable' {
+  if (!state.connected) return 'idle';
+  let failed = false;
+  for (const job of Object.values(state.jobs)) {
+    if (job.snapshotRestoreFailed) failed = true;
+    else if (!job.snapshotReceived) return 'syncing';
+  }
+  return failed ? 'unavailable' : 'idle';
+}
+
 export function getAppMemoryStats(state: AppState): AppMemoryStats {
   let messages = 0;
   let sessionChat = 0;

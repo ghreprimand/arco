@@ -167,8 +167,10 @@ workflow (including provider/worker failures) and omitted for connection-wide
 or command errors.
 
 ```ts
-{ type: 'error', workflowId?: string, message: string }
+{ type: 'error', workflowId?: string, code?: 'workflow_restore_failed', message: string }
 ```
+
+A scoped `workflow_restore_failed` resolves the wait for that tab's snapshot. The client keeps the tab unavailable for sending until a later restore succeeds.
 
 Notable senders: invalid JSON on WS, "unknown workflow", "primary busy" (handoff during turn), session ID validation, review content rejection. Most are non-fatal.
 Workflow-scoped errors are persisted and routed to that workflow's chat even

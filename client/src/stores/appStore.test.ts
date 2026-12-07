@@ -256,3 +256,34 @@ test('overlapping composer uploads keep their previews and results with the orig
   assert.equal(useAppStore.getState().attachments[origin], undefined);
   await assert.rejects(fetch(preview!));
 });
+
+test('server-discovered tabs wait for their first snapshot and report restore refusals', async (t) => {
+  const { useAppStore } = await import('./appStore.js');
+  const { workspaceRestoreStatus } = await import('./selectors.js');
+  const { handleServerMessage } = await import('../ws/handleServerMessage.js');
+  const { applyWorkspace } = await import('../ws/workspaceSync.js');
+  const { useStartupStore } = await import('./startupStore.js');
+  const id = 'restore-refused-fixture';
+  const before = useAppStore.getState();
+  const synced = useStartupStore.getState().workspaceSynced;
+  t.after(() => {
+    useAppStore.setState(before, true);
+    useStartupStore.getState().setWorkspaceSynced(synced);
+  });
+  useAppStore.setState({ jobs: {}, connected: true });
+  const store = useAppStore.getState();
+  const config = { name: 'Fixture', workingDirectory: '', primaryProvider: 'claude', primaryModel: 'sonnet', primaryEffort: 'low', skipPermissions: false } as const;
+  applyWorkspace(null, { workflows: [{ workflowId: id, config }], clusters: [] }, true);
+  assert.equal(workspaceRestoreStatus(useAppStore.getState()), 'syncing');
+
+  handleServerMessage({ type: 'error', workflowId: id, code: 'workflow_restore_failed', message: 'Restore refused' },
+    { wsRef: { current: null }, scheduleReconnect() {} });
+  assert.equal(workspaceRestoreStatus(useAppStore.getState()), 'unavailable');
+  assert.equal(useAppStore.getState().jobs[id].snapshotReceived, false);
+
+  store.setConnected(false);
+  store.setConnected(true);
+  assert.equal(workspaceRestoreStatus(useAppStore.getState()), 'syncing');
+  store.setSnapshotState(id, 'ready');
+  assert.equal(workspaceRestoreStatus(useAppStore.getState()), 'idle');
+});

@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Keep the workspace readable during reconnects. The header shows background syncing and tabs that could not be restored. Returning focus no longer interrupts a connection attempt.
+
 - Run Creative writing critique from SKILLS to review prose, scripts, branching dialogue and site copy without changing the originals.
 
 - Let ordinary Gemini tool requests follow AUTO or SAFE when their titles or inputs mention scheduling, including Git commits and peer mail. The built-in scheduling command and identified scheduling permission requests remain restricted.
