@@ -676,17 +676,20 @@ export function ClusterTab({
     const clientMessageId = `cb-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const targetSet = new Set(sub);
     const targetMembers = cluster.members.filter((m) => targetSet.has(m.workflowId));
-    const queued = targetMembers.filter((m) => m.status !== 'idle').length;
+    const enabled = targetMembers.filter((m) => m.peerEnabled !== false);
+    const gemini = enabled.filter((m) => jobs[m.workflowId]?.config.primaryProvider === 'antigravity-cli').length;
+    const eligible = enabled.filter((m) => jobs[m.workflowId]?.config.primaryProvider !== 'antigravity-cli');
+    const queued = eligible.filter((m) => m.status !== 'idle').length;
+    const disabled = targetMembers.length - enabled.length;
     if (!onBroadcast(clusterId, content, attachments, clientMessageId, recipientList)) return false;
-    const total = cluster.members.length;
-    const scopeLabel = recipientList ? `${sub.length} of ${total}` : `all ${total}`;
-    const toastText = queued === 0
-      ? `Sent to ${scopeLabel} members`
-      : `Queued for ${queued} of ${targetMembers.length}${recipientList ? ` (of ${total})` : ''} members`;
+    const toastText = !eligible.length
+      ? 'No eligible members for this broadcast.'
+      : queued === 0 ? `Sent to ${eligible.length} of ${targetMembers.length} members.`
+      : `Broadcast to ${eligible.length} of ${targetMembers.length} members. Queued for ${queued}.`;
     // Gemini members are left out of a broadcast; each takes a turn only from its own NUDGE or composer.
-    const gemini = targetMembers.filter((m) => useAppStore.getState().jobs[m.workflowId]?.config.primaryProvider === 'antigravity-cli').length;
     const geminiText = gemini ? ` ${gemini} Gemini ${gemini === 1 ? 'member was' : 'members were'} skipped; use NUDGE or its own composer.` : '';
-    setToasts((prev) => [...prev, { id: clientMessageId, text: toastText + geminiText, expiresAt: Date.now() + 4500 }]);
+    const disabledText = disabled ? ` ${disabled} ${disabled === 1 ? 'member has' : 'members have'} peer mail disabled.` : '';
+    setToasts((prev) => [...prev, { id: clientMessageId, text: toastText + geminiText + disabledText, expiresAt: Date.now() + 4500 }]);
     setComposerRecipients(null);
     return true;
   };

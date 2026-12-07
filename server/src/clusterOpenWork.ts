@@ -21,7 +21,7 @@ const SAFE_ID = /^[0-9A-Za-z-]{1,64}$/;
 /** Unread peer mail per member and whether AUTO-PICKUP wakes idle members.
  * Arco-generated counts and states only. */
 export interface OpenWorkMail {
-  members: Array<{ workflowId: string; unread: number; busy?: boolean }>;
+  members: Array<{ workflowId: string; unread: number; busy?: boolean; peerEnabled?: boolean }>;
   autoPickupWakes: boolean;
   /** peer_send deliveries between members since the Director's previous
    * turn, largest first; `to` is a workflow id or "you" for the Director. */
@@ -56,7 +56,7 @@ export function buildDirectorOpenWork(tasks: readonly LedgerTask[], mail?: OpenW
 
   const unread = (mail?.members ?? [])
     .filter((m) => SAFE_ID.test(m.workflowId) && Number.isInteger(m.unread) && m.unread > 0)
-    .map((m) => `- ${m.workflowId} ${m.unread} unread, ${m.busy === undefined ? 'state unknown' : m.busy ? 'working' : 'idle'}`);
+    .map((m) => `- ${m.workflowId} ${m.unread} unread, ${m.busy === undefined ? 'state unknown' : m.busy ? 'working' : 'idle'}${m.peerEnabled === false ? ', peer mail disabled' : ''}`);
   const sections: Array<{ title: string; lines: string[] }> = [
     { title: 'Waiting on the operator', lines: newest.filter((t) => t.status === 'blocked' && isOperatorBlockedReason(t.blockedReason)).map(line) },
     { title: 'Unread peer mail', lines: unread },

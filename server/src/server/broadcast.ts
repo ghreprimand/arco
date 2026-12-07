@@ -673,6 +673,7 @@ export async function buildClusterStatePayload(clusterId: string): Promise<{
     focus?: string;
     accessMode?: import('@arco/shared').ClusterMemberAccessMode;
     webAccess?: boolean;
+    peerEnabled?: false;
     isolation?: 'checking' | 'sandboxed' | 'tool-fenced' | 'unavailable';
     isolationReason?: string;
   }>;
@@ -728,6 +729,7 @@ export async function buildClusterStatePayload(clusterId: string): Promise<{
       ...(focus && focus.length > 0 ? { focus } : {}),
       ...(accessMode !== 'standard' ? { accessMode } : {}),
       ...(isIsolatedAccessMode(accessMode) ? { webAccess: clusterStore.getMemberWebAccess(clusterId, wfid) } : {}),
+      ...(!clusterStore.isMemberPeerEnabled(clusterId, wfid) ? { peerEnabled: false as const } : {}),
       ...(accessMode === 'isolated' ? (clusterStore.memberFenceState(wfid) ?? { isolation: wf?.primary.provider === 'claude' && wf.config.claudeTransport === 'native' ? 'tool-fenced' as const : 'checking' as const }) : {}),
     };
   }));

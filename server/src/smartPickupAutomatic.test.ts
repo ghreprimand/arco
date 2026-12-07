@@ -61,6 +61,26 @@ async function send(to: string, from: string, content: string) {
 const sessionOf = async (id: string) => (await store.readCluster(id))!.smartPickup!.session!.id;
 const counters = async (id: string) => (await ledger.smartPickupSnapshot(id, await sessionOf(id), clock)).counters;
 
+test('a Smart answer arriving while its recipient is disabled leaves the mail waiting', async () => {
+  const c = await automatic();
+  const [sender, recipient] = c.members;
+  await send(recipient, sender, 'Please check the fixture.');
+  answer = async () => {
+    await store.setMemberPeerEnabled(c.clusterId, recipient, false);
+    return '{"action":"wake","reason":"assignment"}';
+  };
+  const late = await observer.evaluateOnce(c.clusterId, recipient);
+  assert.equal(late?.reason, 'recipient_disabled');
+  assert.equal(woke.length, 0);
+  assert.equal(await mailbox.depthFor(recipient), 1);
+
+  answer = async () => '{"action":"wake","reason":"assignment"}';
+  await store.setMemberPeerEnabled(c.clusterId, recipient, true);
+  const resumed = await observer.evaluateOnce(c.clusterId, recipient);
+  assert.equal(resumed?.outcome, 'woke');
+  assert.deepEqual(woke.map(item => item.wfid), [recipient]);
+});
+
 test('operator pause makes no evaluator requests and resume wakes waiting members once in the same session', { timeout: 5000 }, async (t) => {
   let phase: string | undefined = 'arming and recording the first wake';
   t.signal.addEventListener('abort', () => {

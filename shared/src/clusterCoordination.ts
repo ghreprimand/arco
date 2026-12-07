@@ -7,6 +7,7 @@ export const CLUSTER_WORK_SIZE_GUIDANCE = 'Use Work size (tier) to match the mem
 
 export const PEER_LIST_DESCRIPTION = [
   'List the other members of your cluster, with workflowId, displayName, pending mailbox depth and optional role, Work size (tier) and focus.',
+  'A row with peerEnabled: false is unavailable for peer mail and handoffs.',
   CLUSTER_WORK_SIZE_GUIDANCE,
   'Use role for responsibilities and focus to choose between peers with the same role. Unset fields are absent. Cluster mode only.',
 ].join(' ');

@@ -225,6 +225,7 @@ async function sweep(): Promise<void> {
 export async function pickupWaitingMail(clusterId: string, liveMembers = resolveMembersFn?.()?.get(clusterId)): Promise<void> {
   if (!isBusyFn || !clusterStore.isAutoPickupWaking(clusterId) || clusterStore.isAutoPickupPaused(clusterId) || !liveMembers) return;
   for (const m of liveMembers) {
+    if (!clusterStore.isMemberPeerEnabled(clusterId, m.workflowId)) continue;
     if (m.busy) {
       if (!isGeminiMember(m.workflowId) && dispatchBusyReminderFn) await remindBusyMember(clusterId,m.workflowId,{isBusy:isBusyFn,hasClusterTools:hasClusterToolsFn,dispatch:dispatchBusyReminderFn});
       continue;
@@ -378,6 +379,7 @@ export function onPeerMessageSent(opts: {
   if (!geminiRecipient && isBusyFn && dispatchBusyReminderFn) void remindBusyMember(opts.clusterId,opts.recipientWfid,{isBusy:isBusyFn,hasClusterTools:hasClusterToolsFn,dispatch:dispatchBusyReminderFn});
   if (!clusterStore.isAutoTurnOnMailboxEnabled(opts.clusterId)) return;
   if (opts.incomingChainDepth > pendingChainDepth(opts.recipientWfid)) pendingDepth.set(opts.recipientWfid, opts.incomingChainDepth);
+  if (!clusterStore.isMemberPeerEnabled(opts.clusterId, opts.recipientWfid)) return;
   if (clusterStore.isAutoPickupPaused(opts.clusterId)) return;
   try { ruleGuard.mail(opts.clusterId, opts.senderWfid, opts.recipientWfid); } catch (error) { console.error('[arco] Rule-based pickup ledger unavailable:', error); return; }
   const key = `${opts.clusterId}:${opts.recipientWfid}`;
@@ -399,6 +401,7 @@ export function debugRulePickup(opts: { clusterId: string; senderWfid: string; r
 function fireRulePickup(opts: { clusterId: string; senderWfid: string; recipientWfid: string; incomingChainDepth: number }): void {
   if (!broadcastWorkflowFn || !dispatchAutoTurnFn || !isBusyFn) return;
   const { clusterId, senderWfid, recipientWfid, incomingChainDepth } = opts;
+  if (!clusterStore.isMemberPeerEnabled(clusterId, recipientWfid)) return;
   const now = Date.now();
 
   if (isGeminiMember(recipientWfid) && !geminiPickupAllowed(recipientWfid)) {
@@ -497,7 +500,7 @@ function fireRulePickup(opts: { clusterId: string; senderWfid: string; recipient
   const dispatch = dispatchAutoTurnFn;
   setImmediate(() => {
     try {
-      if (!clusterStore.isAutoTurnOnMailboxEnabled(clusterId) || clusterStore.isAutoPickupPaused(clusterId) || isBusyFn?.(recipientWfid)) return;
+      if (!clusterStore.isMemberPeerEnabled(clusterId, recipientWfid) || !clusterStore.isAutoTurnOnMailboxEnabled(clusterId) || clusterStore.isAutoPickupPaused(clusterId) || isBusyFn?.(recipientWfid)) return;
       dispatch(recipientWfid, prompt);
       } catch (err) {
       // Dispatch failure leaves the cooldown + rate-cap entries in place

@@ -10,6 +10,24 @@ WebSocket messages for cluster mode (parent cluster tab + member workflows + the
 
 **Per-member access mode.** `ClusterMember.accessMode?: 'standard' | 'blind' | 'isolated' | 'researcher'` (absent ≡ `standard`; persisted sparse in cluster meta `memberAccessModes`, not in `WorkflowConfig`). `blind` keeps the project cwd but withholds every cluster surface except `peer_send` / `peer_read` (other peer tools return `[error] access_denied`); `isolated` additionally runs the member in a private scratch cwd. Claude Native uses fenced tools; Claude CLI, Codex and Cursor require a passing Linux sandbox check. `researcher` is ISOLATED for a research project: Claude Native, Claude CLI, Codex, Cursor, Gemini, Ollama or llama.cpp, mail only with the Research Director, and only through `cluster_create_from_scratch` with `research`, or `research_researcher_add` in a running project ([Research projects](RESEARCH.md)). `research_researcher_add { clusterId, researcher, catchUp }` adds one researcher row; `research_researcher_remove { clusterId, letter, moveUnsent? }` removes one. Both answer refusals as `error` messages prefixed with the message type. Cursor applies this restriction only to cluster coordination tools; separately attached file, workflow-plan and registry tools retain their own access checks. Accepted on `cluster_create_from_scratch` members, `cluster_add_fresh_workers`, and `cluster_member_replace`. Isolated and researcher members have a persisted web switch, on by default. `cluster_member_web_set` changes it for the next turn. Off removes the Native and local web tools and denies public web in the CLI sandbox proxy; provider hosts remain reachable. Changing Codex web access restarts its app-server before the next turn and can stop its background commands.
 
+### Pause incoming peer mail for a member
+
+In **MEMBERS**, select **DISABLE** on a member to pause incoming peer mail.
+The member stays in the cluster with its conversation, tasks and queued mail.
+Its active turn can finish. The operator can open its conversation and send
+direct messages. Other members can still receive its replies.
+
+The server saves the setting in cluster metadata and sends it in
+`cluster_state`. The operator control sends `cluster_member_peer_set` with the
+cluster ID, workflow ID and `enabled` boolean. Existing memberships start
+enabled. A disabled member appears in `peer_list` with `peerEnabled: false`.
+New peer mail and task handoffs to that member return `recipient_disabled`.
+Broadcasts skip it. Pending mail stays in the mailbox until the operator
+selects **ENABLE**. The current **AUTO-PICKUP** mode and its existing limits
+determine whether waiting mail wakes the member. With pickup off, start a
+turn in the member or use **NUDGE**. Research projects keep their round
+schedule and hold queued mail for disabled members.
+
 ---
 
 ## Cluster mode messages

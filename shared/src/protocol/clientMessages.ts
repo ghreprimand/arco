@@ -99,6 +99,7 @@ import type {
   ClusterMemberTierSetMessage,
   ClusterMemberFocusSetMessage,
   ClusterMemberWebSetMessage,
+  ClusterMemberPeerSetMessage,
   ClusterIdleNudgerToggleMessage,
   ClusterEfficiencySetMessage,
   ClusterSkillsSetMessage,
@@ -605,6 +606,7 @@ export type ClientMessage =
   | ClusterMemberTierSetMessage
   | ClusterMemberFocusSetMessage
   | ClusterMemberWebSetMessage
+  | ClusterMemberPeerSetMessage
   | ClusterIdleNudgerToggleMessage
   | ClusterAutoCompactionSetMessage
   | ClusterEfficiencySetMessage

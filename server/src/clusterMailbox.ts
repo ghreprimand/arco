@@ -17,7 +17,7 @@ import { promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isIsolatedAccessMode } from '@arco/shared';
-import { clusterMailboxRoot, getClusterIdForWorkflow, getMemberAccessMode, isolatedWorkspaceFor, readCluster } from './clusterStore.js';
+import { clusterMailboxRoot, getClusterIdForWorkflow, getMemberAccessMode, isMemberPeerEnabled, isolatedWorkspaceFor, readCluster } from './clusterStore.js';
 import { atomicWriteFile, withFileLock } from './atomicFile.js';
 import { noteSentPeerMessage } from './smartPickupThread.js';
 
@@ -86,7 +86,7 @@ export function mintMsgId(): string {
   return `${Date.now()}-${randomUUID().slice(0, 8)}`;
 }
 
-export async function enqueue(toWfId: string, msg: PeerMessage, opts?: { maxContentBytes?: number }): Promise<void> {
+export async function enqueue(toWfId: string, msg: PeerMessage, opts?: { maxContentBytes?: number; queueWhileDisabled?: boolean }): Promise<void> {
   const clusterId = getClusterIdForWorkflow(toWfId);
   if (!clusterId) {
     throw new MailboxError('recipient_not_in_cluster', `workflow ${toWfId} is not a cluster member`);
@@ -108,6 +108,9 @@ export async function enqueue(toWfId: string, msg: PeerMessage, opts?: { maxCont
     // Revalidate here so an in-flight send cannot recreate the old directory.
     if (getClusterIdForWorkflow(toWfId) !== clusterId) {
       throw new MailboxError('recipient_not_in_cluster', `workflow ${toWfId} is not a cluster member`);
+    }
+    if (!opts?.queueWhileDisabled && !isMemberPeerEnabled(clusterId, toWfId)) {
+      throw new MailboxError('recipient_disabled', 'The recipient is disabled for peer mail. The operator can enable it in the cluster member controls.');
     }
     const dir = recipientDir(clusterId, toWfId);
     await fs.mkdir(dir, { recursive: true });
@@ -277,7 +280,7 @@ export async function drain(wfId: string, options?: { onlyFrom?: string; operato
   const clusterId = getClusterIdForWorkflow(wfId);
   if (!clusterId) return [];
   return withFileLock(clusterMailboxRoot(clusterId), async () => {
-    if (getClusterIdForWorkflow(wfId) !== clusterId) return [];
+    if (getClusterIdForWorkflow(wfId) !== clusterId || !isMemberPeerEnabled(clusterId, wfId)) return [];
     const dir = recipientDir(clusterId, wfId);
     const names = (await readDirSafe(dir)).filter((n) => n.endsWith('.json')).sort();
     // Read the whole batch before consuming any files: a later read error

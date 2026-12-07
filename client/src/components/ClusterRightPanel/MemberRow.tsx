@@ -249,6 +249,21 @@ export function MemberRow({
               </button>
             )}
             {!renameOpen && member.isolation && <span title={member.isolationReason} role="status">{member.isolation.toUpperCase()}{member.isolationReason ? `: ${member.isolationReason}` : ''}</span>}
+            {!renameOpen && wsSendRaw && (
+              <button
+                type="button"
+                data-help="cluster.member-peer-availability"
+                aria-label={`${member.peerEnabled === false ? 'Enable' : 'Disable'} peer mail for ${memberName}`}
+                onKeyDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  wsSendRaw({ type: 'cluster_member_peer_set', clusterId: cluster.clusterId, workflowId: member.workflowId, enabled: member.peerEnabled === false });
+                }}
+                style={{ minHeight: 44, minWidth: 44 }}
+              >
+                {member.peerEnabled === false ? 'ENABLE' : 'DISABLE'}
+              </button>
+            )}
           </div>
           {!renameOpen && (
             <div data-member-tab-name="" style={{ color: 'var(--color-fg-muted)', fontSize: '10px' }}>

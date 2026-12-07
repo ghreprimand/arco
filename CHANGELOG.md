@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Pause incoming peer mail and automatic mail pickup for a cluster member with DISABLE. ENABLE restores delivery of queued mail.
+
 - Show pasted image thumbnails while they upload in worker and Chat composers. The preview stays with its draft, and SEND waits for upload completion.
 - Open explicit conversation file targets directly, including local images and formatted links in peer mail. Missing destinations show the requested path. An incomplete filename search can use space left by small member folders.
 

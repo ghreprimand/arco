@@ -38,6 +38,7 @@ import {
 } from '@arco/shared';
 import { WebSocket } from 'ws';
 import * as clusterAutoTurn from '../clusterAutoTurn.js';
+import { onSmartPickupMail } from '../smartPickupObserver.js';
 import * as clusterBudget from '../clusterBudget.js';
 import * as clusterIdleNudger from '../clusterIdleNudger.js';
 import * as clusterPeerOps from '../clusterPeerOps.js';
@@ -85,7 +86,7 @@ import { applyAutoPickup } from '../smartPickup.js';
 import { setClusterPlanBody } from '../clusterPlanBridge.js';
 import * as researchCreate from '../research/researchCreate.js';
 import { liveResearchClusters } from '../research/researchLibrary.js';
-import { addResearcher, announceResearchReopen, isResearchMemberBusy, removeResearcher, startResearchDirector } from '../research/researchRounds.js';
+import { addResearcher, announceResearchReopen, isResearchMemberBusy, removeResearcher, resumeResearchPeerMail, startResearchDirector } from '../research/researchRounds.js';
 import { activeResearchers, loadResearch } from '../research/researchState.js';
 import { moveUnsentFiles, removeResearcherWorkspace } from '../research/researchClose.js';
 import { RESEARCH_MAX_RESEARCHERS } from '@arco/shared';
@@ -371,6 +372,10 @@ export async function handleClusterBroadcast(
   // prompt — peer_message_received drains still fire BEFORE
   // user_message_echo on each idle member's turn.
   for (const wfid of targets) {
+    if (!clusterStore.isMemberPeerEnabled(msg.clusterId, wfid)) {
+      failed.push({ workflowId: wfid, reason: 'recipient_disabled' });
+      continue;
+    }
     const wf = workflows.get(wfid);
     if (!wf) {
       failed.push({ workflowId: wfid, reason: 'not_hydrated' });
@@ -2607,6 +2612,28 @@ export async function handleClusterMemberWebSet(ws: WebSocket, clusterId: string
   if (clusterStore.memberFenceState(workflowId)) clusterStore.setMemberFenceState(workflowId, 'checking');
   const payload = await buildClusterStatePayload(clusterId);
   if (payload) broadcastCluster(clusterId, { type: 'cluster_state', clusterId, state: payload });
+}
+
+export async function handleClusterMemberPeerSet(ws: WebSocket, clusterId: string, workflowId: string, enabled: boolean): Promise<void> {
+  if (typeof enabled !== 'boolean') {
+    send(ws, { type: 'error', message: 'cluster_member_peer_set rejected: invalid peer mail setting' });
+    return;
+  }
+  const updated = await clusterStore.setMemberPeerEnabled(clusterId, workflowId, enabled).catch(() => null);
+  if (!updated) {
+    send(ws, { type: 'error', message: 'Could not change peer mail availability for this cluster member.' });
+    return;
+  }
+  const payload = await buildClusterStatePayload(clusterId);
+  if (payload) broadcastCluster(clusterId, { type: 'cluster_state', clusterId, state: payload });
+  void directorContinue.revalidate(clusterId).catch(() => undefined);
+  if (!enabled || !workflows.has(workflowId)) return;
+  if (updated.research) {
+    void resumeResearchPeerMail(clusterId, workflowId).catch(() => undefined);
+    return;
+  }
+  void clusterAutoTurn.pickupWaitingMail(clusterId, [{ workflowId, busy: workflows.get(workflowId)?.busy === true }]).catch(() => undefined);
+  void onSmartPickupMail(clusterId, workflowId).catch(() => undefined);
 }
 
 // docs/PROTOCOL_CLUSTER.md - operator flipped the idle-nudger chip in

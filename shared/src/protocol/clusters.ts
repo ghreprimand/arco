@@ -302,6 +302,8 @@ export interface ClusterMember {
   accessMode?: ClusterMemberAccessMode;
   // Absent means web access is on; false applies from the next turn.
   webAccess?: boolean;
+  // Absent means incoming peer mail is enabled.
+  peerEnabled?: false;
   isolation?: 'checking' | 'sandboxed' | 'tool-fenced' | 'unavailable';
   isolationReason?: string;
 }
@@ -988,6 +990,13 @@ export interface ClusterMemberFocusSetMessage {
 
 export interface ClusterMemberWebSetMessage {
   type: 'cluster_member_web_set';
+  clusterId: string;
+  workflowId: string;
+  enabled: boolean;
+}
+
+export interface ClusterMemberPeerSetMessage {
+  type: 'cluster_member_peer_set';
   clusterId: string;
   workflowId: string;
   enabled: boolean;

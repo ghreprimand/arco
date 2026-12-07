@@ -463,6 +463,11 @@ export const clusterHelp: Record<string, HelpEntry> = {
     body: <p>Shown when a member has limited access. <C>BLIND</C> can read the project but sees no cluster coordination context. <C>ISOLATED</C> uses a private folder and mailbox-only cluster access. The row shows its fence status and web switch; the web choice applies on the next turn.</p>,
     manualSection: 'cluster-member-replacement',
   },
+  'cluster.member-peer-availability': {
+    title: 'Member peer mail',
+    body: <p>DISABLE pauses incoming peer mail, task handoffs and automatic mail pickup for this member. Its conversation stays open to you. ENABLE restores delivery of waiting mail under the current AUTO-PICKUP setting.</p>,
+    manualSection: 'cluster-member-peer-availability',
+  },
   'cluster.member-replace': {
     title: 'Replace member',
     body: (

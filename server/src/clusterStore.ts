@@ -103,6 +103,8 @@ export interface ClusterState {
   memberAccessModes?: Record<string, Exclude<ClusterMemberAccessMode, 'standard'>>;
   // Sparse: an absent entry permits web access.
   memberWebAccess?: Record<string, boolean>;
+  // Sparse: disabled members keep their slot and queued peer mail.
+  memberPeerEnabled?: Record<string, false>;
   // docs/ARCHITECTURE.md (REPLACE): a replaced member's id -> the id of
   // the member now in its slot, so mail and board references that still name
   // the old id reach the replacement. Chains are collapsed on write, entries
@@ -491,8 +493,10 @@ export async function removeMember(
       return { clusterDeleted: true, remaining };
     }
     const web = { ...state.memberWebAccess }; delete web[workflowId];
+    const peers = { ...state.memberPeerEnabled }; delete peers[workflowId];
     const former = Object.fromEntries(Object.entries(state.formerMembers ?? {}).filter(([, to]) => to !== workflowId));
     const next: ClusterState = { ...state, members: remaining, memberWebAccess: Object.keys(web).length ? web : undefined,
+      memberPeerEnabled: Object.keys(peers).length ? peers : undefined,
       formerMembers: Object.keys(former).length ? former : undefined };
     // Commit the new membership first. If the write fails nothing else has
     // changed: routing, the fence and pending mail stay as they were.
@@ -580,6 +584,27 @@ export function getMemberAccessMode(clusterId: string, workflowId: string): Clus
 
 export function getMemberWebAccess(clusterId: string, workflowId: string): boolean {
   return cache.get(clusterId)?.memberWebAccess?.[workflowId] !== false;
+}
+
+export function isMemberPeerEnabled(clusterId: string, workflowId: string): boolean {
+  return cache.get(clusterId)?.memberPeerEnabled?.[workflowId] !== false;
+}
+
+export async function setMemberPeerEnabled(clusterId: string, workflowId: string, enabled: boolean): Promise<ClusterState | null> {
+  return withClusterMetaLock(clusterId, async () => {
+    const state = await readCluster(clusterId);
+    if (!state?.members.includes(workflowId)) return null;
+    if ((state.memberPeerEnabled?.[workflowId] !== false) === enabled) return state;
+    const peers = { ...state.memberPeerEnabled };
+    if (enabled) delete peers[workflowId]; else peers[workflowId] = false;
+    const next = { ...state, memberPeerEnabled: Object.keys(peers).length ? peers : undefined };
+    // Serialize the change with mailbox admission and drain.
+    await withFileLock(clusterMailboxRoot(clusterId), async () => {
+      await writeMetaAtomic(next);
+      rebuildIndexFor(next);
+    });
+    return next;
+  });
 }
 
 const memberFence = new Map<string, { isolation: 'checking' | 'sandboxed' | 'unavailable'; isolationReason?: string }>();
@@ -719,6 +744,7 @@ export async function replaceMember(
       memberFocuses: remapSparse(state.memberFocuses, oldWorkflowId, newWorkflowId),
       memberAccessModes: Object.keys(nextModes).length > 0 ? nextModes : undefined,
       memberWebAccess: remapSparse(state.memberWebAccess, oldWorkflowId, newWorkflowId),
+      memberPeerEnabled: remapSparse(state.memberPeerEnabled, oldWorkflowId, newWorkflowId),
       formerMembers,
     };
     if (role !== undefined) {

@@ -16,6 +16,7 @@ const sandbox = await fs.mkdtemp(join(tmpdir(), 'arco-coordination-'));
 process.env.ARCO_HOME = join(sandbox, 'home');
 const store = await import('./clusterStore.js');
 const peer = await import('./clusterPeerOps.js');
+const mailbox = await import('./clusterMailbox.js');
 const budget = await import('./clusterBudget.js');
 const ledger = await import('./project/taskLedger.js');
 const snapshots = await import('./clusterSnapshots.js');
@@ -370,6 +371,34 @@ test('a handoff with task_id records the approval current when it was sent', asy
   assert.ok((await peer.peerSend(context(c), { to: c.members[1], content: 'Please write the fixture notes.', taskId: base.id })).ok);
   const recorded = (await ledger.loadKernel(c.cwd, key)).comments.find((cm) => cm.metadata?.kind === 'handoff');
   assert.equal(recorded?.metadata?.approvalId, approvedTask.operatorApproval!.id);
+});
+
+test('disabling a recipient refuses new handoffs and holds existing mail', async () => {
+  const c = await make();
+  const [sender, recipient] = c.members;
+  const key = store.taskBoardKeyForState(c);
+  const task = ledger.newTask({ title: 'Check the fixture' });
+  await ledger.save(c.cwd, [task], key);
+  const events: string[] = [];
+  const ctx = { ...context(c), broadcastSender: (event: { type: string }) => events.push(event.type) };
+  const prior = await peer.peerSend(ctx, { to: recipient, content: 'Please read the existing fixture.' });
+  assert.ok(prior.ok);
+  await store.setMemberPeerEnabled(c.clusterId, recipient, false);
+  assert.equal((await peer.peerList(ctx))[0]?.peerEnabled, false);
+  const refused = await peer.peerSend(ctx, { to: recipient, content: 'Please run the fixture.', taskId: task.id });
+  assert.equal(!refused.ok && refused.code, 'recipient_disabled');
+  assert.deepEqual(events, ['peer_message_sent', 'peer_send_rejected']);
+  assert.equal(budget.peek(sender).count, 1);
+  assert.equal((await ledger.loadKernel(c.cwd, key)).comments.length, 0);
+  assert.equal(await mailbox.depthFor(recipient), 1);
+  assert.deepEqual(await mailbox.drain(recipient, { operatorTurn: true }), []);
+
+  await store.setMemberPeerEnabled(c.clusterId, recipient, true);
+  assert.equal((await peer.peerList(ctx))[0]?.peerEnabled, undefined);
+  const resumed = await peer.peerSend(ctx, { to: recipient, content: 'Please run the fixture.', taskId: task.id });
+  assert.ok(resumed.ok);
+  assert.deepEqual((await mailbox.drain(recipient, { operatorTurn: true })).map(mail => mail.msgId), [prior.msgId, resumed.msgId]);
+  assert.equal((await ledger.loadKernel(c.cwd, key)).comments[0]?.metadata?.kind, 'handoff');
 });
 
 test('director status-only sends are held once before accounting, and confirmation delivers unchanged', async () => {

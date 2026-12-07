@@ -145,7 +145,7 @@ function armed(clusterId: string): { sessionId: string; mode: 'smart-observe' | 
 export function onSmartPickupMail(clusterId: string, workflowId: string, chainDepth = 0): Promise<void> {
   const k = key(clusterId, workflowId);
   if (chainDepth > (depthSeen.get(k) ?? 0)) depthSeen.set(k, chainDepth);
-  if (!armed(clusterId)) return Promise.resolve();
+  if (!armed(clusterId) || !clusterStore.isMemberPeerEnabled(clusterId, workflowId)) return Promise.resolve();
   const current = running.get(k);
   if (current) { rerun.add(k); return current; }
   const run = (async () => {
@@ -174,11 +174,12 @@ export async function evaluateOnce(clusterId: string, workflowId: string): Promi
   const arm = armed(clusterId);
   if (!arm) return null;
   const state = clusterStore.getClusterCached(clusterId);
-  if (!state || !state.members.includes(workflowId)) return null;
+  if (!state || !state.members.includes(workflowId) || !clusterStore.isMemberPeerEnabled(clusterId, workflowId)) return null;
   // Busy members are not evaluated; the turn in progress reads its mail.
   if (deps.isBusy(workflowId)) return null;
   const limits = clusterStore.smartPickupLimitsOf(state);
   const input = await deps.readSnapshot(clusterId, workflowId, false);
+  if (!clusterStore.isMemberPeerEnabled(clusterId, workflowId)) return null;
   const snapshot = buildSnapshot(input, limits.maxInputBytes);
   const k = key(clusterId, workflowId);
   const prior = decided.get(k);
@@ -238,8 +239,9 @@ export async function evaluateOnce(clusterId: string, workflowId: string): Promi
   }
   let raw: string | null = null;
   let failure: string | null = null;
-  if (armed(clusterId)?.sessionId !== arm.sessionId) {
-    await settleSmartPickup(clusterId, slot.id, 'session_changed', deps.now()).catch(() => undefined);
+  const available = clusterStore.isMemberPeerEnabled(clusterId, workflowId);
+  if (!available || armed(clusterId)?.sessionId !== arm.sessionId) {
+    await settleSmartPickup(clusterId, slot.id, available ? 'session_changed' : 'recipient_disabled', deps.now()).catch(() => undefined);
     return null;
   }
   try {
@@ -260,8 +262,9 @@ export async function evaluateOnce(clusterId: string, workflowId: string): Promi
   await settleSmartPickup(clusterId, slot.id, failure ? 'error' : 'answered', deps.now()).catch(() => undefined);
   // The operator may have turned Smart off or re-armed meanwhile.
   const still = armed(clusterId);
-  if (!still || still.sessionId !== arm.sessionId) {
-    const d = { ...base, action: null, reason: 'session_changed', outcome: 'discarded' };
+  const stillAvailable = clusterStore.isMemberPeerEnabled(clusterId, workflowId);
+  if (!still || still.sessionId !== arm.sessionId || !stillAvailable) {
+    const d = { ...base, action: null, reason: stillAvailable ? 'session_changed' : 'recipient_disabled', outcome: 'discarded' };
     await recordSmartPickupDecision(clusterId, { at: deps.now(), recipientWorkflowId: workflowId, action: null, reason: d.reason, outcome: d.outcome }).catch(() => undefined);
     return d;
   }
@@ -304,7 +307,7 @@ export async function evaluateOnce(clusterId: string, workflowId: string): Promi
 }
 
 // Conditions that pass with time; a wake blocked by one stays owed.
-const TRANSIENT = new Set(['busy', 'cooldown', 'rate_capped', 'limit_wakes_member_hour', 'member_blocked']);
+const TRANSIENT = new Set(['busy', 'cooldown', 'rate_capped', 'limit_wakes_member_hour', 'member_blocked', 'recipient_disabled']);
 
 async function gateAndRecord(proposal: ObservedDecision, arm: { sessionId: string; mode: 'smart-observe' | 'smart-auto' }): Promise<ObservedDecision> {
   const result = await gateWake(proposal, arm);
@@ -324,6 +327,7 @@ async function gateAndRecord(proposal: ObservedDecision, arm: { sessionId: strin
 // again and the turn is claimed only if all still hold.
 async function gateWake(p: ObservedDecision, arm: { sessionId: string }): Promise<{ outcome: string; reason?: string }> {
   const { clusterId, recipientWorkflowId: wfid } = p;
+  if (!clusterStore.isMemberPeerEnabled(clusterId, wfid)) return { outcome: 'skipped', reason: 'recipient_disabled' };
   if (!deps.dispatchGuarded) return { outcome: 'skipped', reason: 'no_dispatcher' };
   if (deps.isBusy(wfid)) return { outcome: 'skipped', reason: 'busy' };
   const k = key(clusterId, wfid);
@@ -342,6 +346,7 @@ async function gateWake(p: ObservedDecision, arm: { sessionId: string }): Promis
       const now = armed(clusterId);
       if (!now || now.sessionId !== arm.sessionId || now.mode !== 'smart-auto') { refusal = 'session_changed'; return false; }
       if (!clusterStore.getClusterCached(clusterId)?.members.includes(wfid)) { refusal = 'member_changed'; return false; }
+      if (!clusterStore.isMemberPeerEnabled(clusterId, wfid)) { refusal = 'recipient_disabled'; return false; }
       let ids: string[];
       try { ids = await clusterMailbox.pendingIdsStrict(clusterId, wfid); } catch { refusal = 'unverifiable'; return false; }
       // Mail from Gemini members is outside the evaluated snapshot.

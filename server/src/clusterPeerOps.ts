@@ -100,6 +100,7 @@ export interface PeerListEntry {
   // can match members to tasks and choose assignment boundaries.
   // The server does not route work from this metadata.
   tier?: MemberTier;
+  peerEnabled?: false;
   // optional operator-set focus (sub-specialty). Free-form
   // text that complements `tier` and a member's role: while role/tier
   // describe the canonical kind of work, focus describes what THIS
@@ -124,7 +125,7 @@ export interface PeerSendResult {
 
 export interface PeerSendRejection {
   ok: false;
-  code: 'unknown_peer' | 'self_send' | 'budget_exhausted' | 'content_too_large' | 'enqueue_failed' | 'recipient_not_in_cluster' | 'duplicate_send' | 'status_confirmation' | 'unknown_task';
+  code: 'unknown_peer' | 'self_send' | 'budget_exhausted' | 'content_too_large' | 'enqueue_failed' | 'recipient_not_in_cluster' | 'recipient_disabled' | 'duplicate_send' | 'status_confirmation' | 'unknown_task';
   message: string;
   // Budget-only fields. Present when the rejection rides through
   // peer_send_rejected with budget_exhausted.
@@ -152,6 +153,7 @@ export async function peerList(ctx: PeerOpsContext): Promise<PeerListEntry[]> {
     const researcher = research ? researcherFor(research, wfid) : undefined;
     if (researcher) {
       rows.push({ workflowId: wfid, displayName: researcherName(researcher.letter), pendingForThem: 0, role: 'Researcher',
+        ...(!clusterStore.isMemberPeerEnabled(ctx.clusterId, wfid) ? { peerEnabled: false } : {}),
         ...(!research!.blind || research!.revealedAt ? { focus: `${researcher.provider}${researcher.claudeTransport ? ` ${researcher.claudeTransport}` : ''}, ${researcher.model}` } : {}) });
       continue;
     }
@@ -163,6 +165,7 @@ export async function peerList(ctx: PeerOpsContext): Promise<PeerListEntry[]> {
       workflowId: wfid,
       displayName: clusterStore.displayNameFor(wfid),
       pendingForThem: depth,
+      ...(!clusterStore.isMemberPeerEnabled(ctx.clusterId, wfid) ? { peerEnabled: false } : {}),
       ...(role ? { role } : {}),
       ...(tier ? { tier } : {}),
       ...(focus ? { focus } : {}),
@@ -250,7 +253,7 @@ export async function peerSend(
       reason: 'unknown_peer',
       targetRef: args.to.slice(0, 64),
     });
-    const peers = roster.filter((r) => r.wfid !== ctx.workflowId);
+    const peers = roster.filter((r) => r.wfid !== ctx.workflowId && clusterStore.isMemberPeerEnabled(ctx.clusterId, r.wfid));
     const hint = mailboxOnly(ctx)
       ? 'Ask the operator or a correspondent for an exact recipient name or id.'
       : peers.length === 0
@@ -270,6 +273,10 @@ export async function peerSend(
       code: 'self_send',
       message: 'peer_send target resolves to your own workflowId; cannot message self.',
     };
+  }
+  if (!clusterStore.isMemberPeerEnabled(ctx.clusterId, resolved)) {
+    ctx.broadcastSender({ type: 'peer_send_rejected', workflowId: ctx.workflowId, reason: 'recipient_disabled', targetRef: resolved });
+    return { ok: false, code: 'recipient_disabled', message: 'The recipient is disabled for peer mail. The operator can enable it in the cluster member controls.' };
   }
   // A handoff names the board task it hands over, so Arco can tell from
   // structured state that the task reached a member (see directorContinue.ts).
@@ -436,7 +443,7 @@ export async function peerSend(
     });
     return {
       ok: false,
-      code: (code === 'content_too_large' || code === 'recipient_not_in_cluster')
+      code: (code === 'content_too_large' || code === 'recipient_not_in_cluster' || code === 'recipient_disabled')
         ? code
         : 'enqueue_failed',
       message: `${code}: ${err instanceof Error ? err.message : String(err)}`,

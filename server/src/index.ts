@@ -187,6 +187,7 @@ handleClusterTaskBoardModeSet,
 handleClusterMemberAdd,
 handleClusterMemberFocusSet,
 handleClusterMemberWebSet,
+handleClusterMemberPeerSet,
 handleClusterMemberRemove,
 handleClusterMemberReplace,
 handleClusterMemberRoleSet,
@@ -1404,6 +1405,11 @@ wss.on('connection', (ws: WebSocket) => {
           console.error('[arco] cluster_member_web_set handler failed:', err);
         });
         break;
+      case 'cluster_member_peer_set':
+        handleClusterMemberPeerSet(ws, msg.clusterId, msg.workflowId, msg.enabled).catch((err) => {
+          console.error('[arco] cluster_member_peer_set handler failed:', err);
+        });
+        break;
       case 'cluster_idle_nudger_toggle':
         handleClusterIdleNudgerToggle(ws, msg.clusterId, msg.enabled).catch((err) => {
           console.error('[arco] cluster_idle_nudger_toggle handler failed:', err);
@@ -2618,6 +2624,8 @@ function onListening() {
         clusterObserved: new Map(),
       };
       const dispatch = async () => {
+        const clusterId = clusterStore.getClusterIdForWorkflow(wfid);
+        if (!clusterId || !clusterStore.isMemberPeerEnabled(clusterId, wfid)) return;
         const gemini = isGeminiMember(wfid);
         const pickup = gemini ? await prepareGeminiPickup(wfid, content, 'rule') : undefined;
         if (gemini && !pickup) return;
@@ -2627,7 +2635,9 @@ function onListening() {
           {
             automaticKind: 'auto-pickup',
             geminiSend: pickup?.ticket,
-            ...(pickup && { claimGuard: async (claim) => pickup.isCurrent() && claim() }),
+            claimGuard: async (claim) => clusterStore.getClusterIdForWorkflow(wfid) === clusterId
+              && clusterStore.isMemberPeerEnabled(clusterId, wfid)
+              && (!pickup || pickup.isCurrent()) && claim(),
           },
         );
       };
@@ -2646,12 +2656,18 @@ function onListening() {
   // docs/RESEARCH.md - research rounds deliver mail and start turns through
   // the same mailbox and handleUserMessage path as auto-pickup.
   researchRounds.configureResearch({
-    enqueue: (to, msg, opts) => clusterMailbox.enqueue(to, msg, opts),
+    enqueue: (to, msg, opts) => clusterMailbox.enqueue(to, msg, { ...opts, queueWhileDisabled: true }),
     mintMsgId: () => clusterMailbox.mintMsgId(),
     wake: (wfid, prompt) => {
       const fakeWs = { readyState: WebSocket.CLOSED, send: () => undefined } as unknown as WebSocket;
       const fakeSession: Session = { id: RESEARCH_SYNTHETIC_SESSION, workflowIds: new Set([wfid]), clusterIds: new Set(), clusterObserved: new Map() };
-      handleUserMessage(fakeWs, fakeSession, wfid, prompt, undefined, undefined, false, undefined, undefined, undefined, { automaticKind: 'research' })
+      const clusterId = clusterStore.getClusterIdForWorkflow(wfid);
+      if (!clusterId) return;
+      handleUserMessage(fakeWs, fakeSession, wfid, prompt, undefined, undefined, false, undefined, undefined, undefined, {
+        automaticKind: 'research',
+        claimGuard: async (claim) => clusterStore.getClusterIdForWorkflow(wfid) === clusterId
+          && clusterStore.isMemberPeerEnabled(clusterId, wfid) && claim(),
+      })
         .catch((err) => console.error(`[arco] research turn failed to start for ${wfid.slice(0, 8)}:`, err));
     },
     operatorOnly: (wfid) => isGeminiMember(wfid),

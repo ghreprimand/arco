@@ -2522,7 +2522,12 @@ export async function handleUserMessage(
           ? {
             members: await Promise.all((clusterStore.getClusterCached(turnClusterId)?.members ?? [])
               .filter((id) => id !== workflowId)
-              .map(async (id) => ({ workflowId: id, unread: await clusterMailbox.depthFor(id).catch(() => 0), busy: workflows.get(id)?.busy }))),
+              .map(async (id) => ({
+                workflowId: id,
+                unread: await clusterMailbox.depthFor(id).catch(() => 0),
+                busy: workflows.get(id)?.busy,
+                peerEnabled: clusterStore.isMemberPeerEnabled(turnClusterId, id),
+              }))),
             autoPickupWakes: clusterStore.isAutoPickupWaking(turnClusterId) && !clusterStore.isAutoPickupPaused(turnClusterId),
             // Member mail since the Director's previous turn; reading it
             // starts the next count (see clusterMailTally.ts).

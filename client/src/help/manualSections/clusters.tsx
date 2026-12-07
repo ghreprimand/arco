@@ -337,6 +337,17 @@ export const clusters: Section[] = [
   ),
   },
   {
+  id: 'cluster-member-peer-availability',
+  group: 'Clusters',
+  title: 'Pause peer mail for a member',
+  body: (
+    <>
+      <p>In MEMBERS, select DISABLE on a member to pause its incoming peer mail. Other members cannot send mail or hand off tasks to it. Broadcasts and automatic mail pickup skip it. Its current turn can finish. You can still open the conversation, send a direct message and review its tasks and mail.</p>
+      <p>Select ENABLE to resume. Waiting mail follows the current AUTO-PICKUP setting. With pickup off, start a turn in the member or choose NUDGE.</p>
+    </>
+  ),
+  },
+  {
   id: 'cluster-rename',
   group: 'Clusters',
   title: 'Renaming members',

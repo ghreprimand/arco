@@ -9,6 +9,7 @@
 import { join } from 'node:path';
 import { RESEARCH_EXTEND_MINUTES, researchRoundExtendable, researchTimeLimitMinutes } from '@arco/shared';
 import type { PeerArtifact, PeerMessage } from '../clusterMailbox.js';
+import { isMemberPeerEnabled } from '../clusterStore.js';
 import { readLogLines } from '../eventLog.js';
 import { flushWorkflowBuffer } from '../workflowStore.js';
 import {
@@ -105,6 +106,8 @@ export function configureResearch(next: ResearchDeps | null): void {
 // NUDGE, unless mail already waits for it (the NUDGE reads that mail).
 function wakeMember(workflowId: string, prompt: string): void {
   const deps = d();
+  const clusterId = deps.clusterIdFor(workflowId);
+  if (clusterId && !isMemberPeerEnabled(clusterId, workflowId)) return;
   if (!deps.operatorOnly?.(workflowId)) { deps.wake(workflowId, prompt); return; }
   void (async () => {
     if (await deps.pendingMail(workflowId) > 0) return;
@@ -112,7 +115,6 @@ function wakeMember(workflowId: string, prompt: string): void {
       msgId: deps.mintMsgId(), fromWorkflowId: workflowId, fromDisplayName: 'Arco research',
       toWorkflowId: workflowId, content: prompt, createdAt: iso(deps.now()), delivered: false,
     }, { maxContentBytes: RELEASE_MAX_BYTES });
-    const clusterId = deps.clusterIdFor(workflowId);
     if (clusterId) deps.notify(clusterId);
   })().catch((error) => console.error('[arco] research notice for an operator-started member failed:', error));
 }
@@ -357,7 +359,7 @@ export async function holdResearcherReply(clusterId: string, workflowId: string,
     const r = researcherFor(s, workflowId);
     const round = r && replyRound(s, r.letter);
     const entry = r && round?.entries[r.letter];
-    if (!round || !entry) return false;
+    if (!round || !entry || !isMemberPeerEnabled(clusterId, s.directorWorkflowId)) return false;
     if (containsForeignCanary(s, workflowId, content) || researchTripwireHit(clusterId, round.n)
       || artifacts?.some(artifact => containsForeignCanary(s, workflowId, Buffer.from(artifact.contentBase64, 'base64').toString('utf8')))) round.contaminated = true;
     if (researchBoundaryHit(clusterId, round.n)) round.boundaryWarning = true;
@@ -816,6 +818,20 @@ export function wakeForResearchMail(workflowId: string, toResearcher: boolean): 
   wakeMember(workflowId, toResearcher
     ? '(research) The Research Director sent you a message; it is in your mail. Answer it with peer_send.'
     : '(research) A researcher answered your message; it is in your mail.');
+}
+
+export async function resumeResearchPeerMail(clusterId: string, workflowId: string): Promise<void> {
+  if (!deps || deps.isBusy(workflowId) || deps.operatorOnly?.(workflowId) || !isMemberPeerEnabled(clusterId, workflowId)) return;
+  const state = await loadResearch(clusterId);
+  if (!state || await deps.pendingMail(workflowId) === 0) return;
+  if (state.directorWorkflowId === workflowId) {
+    wakeMember(workflowId, directorWakePrompt(state.rounds.filter(r => r.releasedAt).at(-1)?.n));
+  } else {
+    const researcher = researcherFor(state, workflowId);
+    const round = researcher && replyRound(state, researcher.letter);
+    if (round) wakeMember(workflowId, researcherWakePrompt(round, round.text));
+    else if (researcher) wakeForResearchMail(workflowId, true);
+  }
 }
 
 // The operator's Reveal: providers and models become visible in

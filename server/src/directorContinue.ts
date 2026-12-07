@@ -139,9 +139,10 @@ async function loadState(clusterId: string, directorId: string): Promise<(Contin
   const members = clusterStore.getMembers(clusterId) ?? [];
   const pending = new Map<string, Array<{ msgId: string; fromWorkflowId: string }>>();
   for (const id of members) {
+    if (!clusterStore.isMemberPeerEnabled(clusterId, id)) continue;
     const mail = await clusterMailbox.peek(id).catch(() => null);
     // An unreadable mailbox makes delivery uncertain: it is left out, which
-    // evaluateTask reads as unknown and keeps quiet.
+    // evaluateTask reads as unavailable or unknown and keeps quiet.
     if (mail) pending.set(id, mail.map((m) => ({ msgId: m.msgId, fromWorkflowId: m.fromWorkflowId })));
   }
   return {

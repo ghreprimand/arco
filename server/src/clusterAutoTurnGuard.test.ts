@@ -40,6 +40,32 @@ test('a recipient that becomes busy before deferred dispatch is not woken', asyn
   assert.equal(wakes, 0); assert.equal((await mailbox.peek(recipient)).length, 1);
 });
 
+test('Rule-based pickup keeps disabled mail waiting and wakes it after re-enable', { timeout: 5000 }, async () => {
+  const sender = randomUUID(), recipient = randomUUID();
+  const cluster = await store.createCluster({ cwd: await fs.mkdtemp(join(root, 'project-')), memberWorkflowIds: [sender, recipient] });
+  await store.setAutoTurnOnMailbox(cluster.clusterId, true);
+  await mailbox.enqueue(recipient, { msgId: mailbox.mintMsgId(), fromWorkflowId: sender, fromDisplayName: 'Builder', toWorkflowId: recipient, content: 'Please check the fixture.', createdAt: new Date().toISOString(), delivered: false });
+  let recordWake!: (workflowId: string) => void;
+  const received = new Promise<string>((resolve) => { recordWake = resolve; });
+  const wakes: string[] = [];
+  detector.configure({
+    broadcastWorkflow: () => {},
+    dispatchAutoTurn: (id) => { wakes.push(id); recordWake(id); },
+    isBusy: () => false,
+  });
+  const members = [{ workflowId: recipient, busy: false }];
+  await store.setMemberPeerEnabled(cluster.clusterId, recipient, false);
+  await detector.pickupWaitingMail(cluster.clusterId, members);
+  await new Promise(setImmediate);
+  assert.deepEqual(wakes, []);
+  assert.equal(detector.rulePickupStatus(cluster.clusterId).wakes, 0);
+  assert.equal(await mailbox.depthFor(recipient), 1);
+
+  await store.setMemberPeerEnabled(cluster.clusterId, recipient, true);
+  await detector.pickupWaitingMail(cluster.clusterId, members);
+  assert.equal(await received, recipient);
+});
+
 test('operator pause holds Rule-based mail and resume keeps the budget while waking each idle member once', { timeout: 5000 }, async () => {
   const smart = await import('./smartPickup.js');
   const members = [randomUUID(), randomUUID(), randomUUID()];
