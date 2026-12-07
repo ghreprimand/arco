@@ -5,6 +5,7 @@ import { isHandoffSeed } from '../utils/handoffSeeds';
 
 const AUTOMATIC_HISTORY_MS = 24 * 60 * 60 * 1000;
 const RECENT_PAGES = 2;
+const HISTORY_PROGRESS_MS = 1_000;
 const REVISITED_PAGES = 4;
 
 interface Range {
@@ -286,15 +287,23 @@ export function useWorkerChatHistory(
     if (!ready || !enabled) return;
     const controller = new AbortController();
     const refresh = hadHistory.current === source;
+    let progressTimer: number | undefined;
+    const clearProgressTimer = () => {
+      window.clearTimeout(progressTimer);
+      progressTimer = undefined;
+    };
     void (async () => {
       let before: number | undefined;
       let cutoff: number | undefined;
       const automatic: IndexedPage[] = [];
       const recent: Page[] = [];
       const publish = (automaticComplete: boolean) => {
+        clearProgressTimer();
+        const indexedPages = [...automatic];
+        const recentPages = [...recent];
         preserve.current();
         setHistory(previous => ({
-          source, automaticComplete, automatic: [...automatic], recent: [...recent],
+          source, automaticComplete, automatic: indexedPages, recent: recentPages,
           opened: previous?.source === source ? previous.opened : [],
           revisited: previous?.source === source ? previous.revisited : [],
         }));
@@ -310,7 +319,12 @@ export function useWorkerChatHistory(
             if (recent.length < RECENT_PAGES) recent.push(page);
           }
           const done = page.from === 0 || reachedCutoff;
-          if (done || (!refresh && (automatic.length <= RECENT_PAGES || automatic.length % REVISITED_PAGES === 0))) publish(done);
+          if (done || (!refresh && automatic.length <= RECENT_PAGES)) {
+            publish(done);
+          } else if (!refresh && progressTimer === undefined) {
+            // Publish older indexes at most once per interval, even if the next read stalls.
+            progressTimer = window.setTimeout(() => publish(false), HISTORY_PROGRESS_MS);
+          }
           if (done) {
             hadHistory.current = source;
             return;
@@ -320,11 +334,15 @@ export function useWorkerChatHistory(
           await new Promise(resolve => window.setTimeout(resolve, 0));
         }
       } catch {
-        if (!controller.signal.aborted) setFailed(null);
+        if (!controller.signal.aborted) {
+          if (progressTimer !== undefined) publish(false);
+          setFailed(null);
+        }
       }
     })();
     return () => {
       controller.abort();
+      clearProgressTimer();
       manualRequest.current?.abort();
       manualRequest.current = null;
       viewportRequest.current?.abort();

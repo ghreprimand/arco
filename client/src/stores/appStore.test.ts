@@ -287,3 +287,97 @@ test('server-discovered tabs wait for their first snapshot and report restore re
   store.setSnapshotState(id, 'ready');
   assert.equal(workspaceRestoreStatus(useAppStore.getState()), 'idle');
 });
+
+test('automatic worker history batches older indexes and publishes progress while a read waits', async (t) => {
+  const { JSDOM } = await import('jsdom');
+  const { act, createElement } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { useWorkerChatHistory } = await import('../hooks/useWorkerChatHistory.js');
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' });
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // Use the test clock for both the inter-page yield and the progress timer.
+  const timers = new Map<number, boolean>();
+  let nextTimer = 0;
+  dom.window.setTimeout = (handler, delay) => {
+    assert.equal(typeof handler, 'function');
+    const id = ++nextTimer;
+    timers.set(id, true);
+    setTimeout(() => {
+      if (timers.delete(id)) (handler as () => void)();
+    }, delay);
+    return id;
+  };
+  dom.window.clearTimeout = (id) => { if (id !== undefined) timers.delete(id); };
+
+  const requests: { before: number; signal: AbortSignal; resolve(response: Response): void }[] = [];
+  globalThis.fetch = (input, init) => new Promise(resolve => {
+    const before = new URL(String(input), 'http://localhost').searchParams.get('beforeSeq');
+    requests.push({ before: before === null ? 60 : Number(before), signal: init?.signal as AbortSignal, resolve });
+  });
+  let view: ReturnType<typeof useWorkerChatHistory> | undefined;
+  let scrollPreservations = 0;
+  function Harness({ id }: { id: string }) {
+    view = useWorkerChatHistory(id, '/fixture', true, true, () => scrollPreservations++);
+    return null;
+  }
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  async function deliver(from: number) {
+    const request = requests.shift();
+    assert.ok(request);
+    const { before, resolve } = request;
+    await act(async () => resolve(Response.json({
+      from, before, rows: [msg('turn-' + from, 1, { role: 'user', eventSeq: from })],
+      turnStarts: [{ seq: from, at: 1 }], newestTurnAt: 1,
+    })));
+    await act(async () => t.mock.timers.tick(0));
+  }
+  try {
+    await act(async () => root.render(createElement(Harness, { id: 'reader' })));
+    await deliver(50);
+    assert.equal(view?.positions?.length, 1);
+    await deliver(40);
+    assert.equal(view?.positions?.length, 2);
+
+    await deliver(30);
+    await deliver(20);
+    await deliver(10);
+    assert.equal(view?.positions?.length, 2);
+    assert.equal(scrollPreservations, 2);
+
+    // The sixth request has started and remains unresolved.
+    assert.equal(requests[0]?.before, 10);
+    await act(async () => t.mock.timers.tick(1_000));
+    assert.equal(view?.positions?.length, 5);
+    assert.equal(scrollPreservations, 3);
+    assert.equal(view?.ranges, undefined);
+    await deliver(0);
+    assert.equal(view?.positions?.length, 6);
+    assert.deepEqual(view?.ranges, [{ from: 0, before: 60 }]);
+    assert.equal(view?.rows?.length, 2);
+    assert.equal(scrollPreservations, 4);
+
+    await act(async () => root.render(createElement(Harness, { id: 'second' })));
+    await deliver(50);
+    await deliver(40);
+    await deliver(30);
+    const pending = requests.shift();
+    assert.ok(pending);
+    const beforeSwitch = scrollPreservations;
+    await act(async () => root.render(createElement(Harness, { id: 'third' })));
+    assert.equal(pending.signal.aborted, true);
+    await act(async () => t.mock.timers.tick(1_000));
+    assert.equal(view?.positions, undefined);
+    assert.equal(scrollPreservations, beforeSwitch);
+  } finally {
+    await act(async () => root.unmount());
+    t.mock.timers.reset();
+    dom.window.close();
+    for (const key of [...Object.keys(globals), 'fetch']) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Keep typing and scrolling responsive while a cluster member opens saved history.
+
 - Reduce typing and scrolling delays in long cluster conversations while other members stream.
 
 - Keep the workspace readable during reconnects. The header shows background syncing and tabs that could not be restored. Returning focus no longer interrupts a connection attempt.
