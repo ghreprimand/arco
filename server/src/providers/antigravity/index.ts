@@ -42,6 +42,26 @@ export class AntigravitySubagentNotice {
   }
 }
 
+export function antigravityToolUse(update: {
+  toolCallId?: string;
+  name?: string;
+  title?: string;
+  kind?: string;
+  rawInput?: { Path?: unknown };
+  rawOutput?: unknown;
+  status?: string;
+}) {
+  const readPath = update.kind === 'read' && update.name === 'read_file' && update.rawInput?.Path;
+  const read = typeof readPath === 'string' && readPath.length > 0;
+  return {
+    id: update.toolCallId,
+    name: read ? 'Read' : update.name === 'invoke_subagent' ? 'invoke_subagent' : update.title ?? 'Antigravity tool',
+    input: JSON.stringify(read ? { ...update.rawInput, file_path: readPath } : update.rawInput ?? {}),
+    status: update.status === 'completed' ? 'completed' : update.status === 'failed' ? 'failed' : 'in_progress',
+    ...(update.rawOutput !== undefined ? { output: JSON.stringify(update.rawOutput) } : {}),
+  };
+}
+
 export function permittedAgyModel(id: string): boolean { return /^gemini-[a-z0-9.-]+$/.test(id); }
 
 const inlineIconRejection = /Unsupported mime type: image\/x-icon in contents\.function_response\.inline_data\b/;
@@ -217,7 +237,7 @@ class AntigravityTurn extends EventEmitter implements ProviderProcess {
       else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
         const notice = subagentNotice.observe(update);
         if (notice) this.emit('system_notice', notice);
-        this.emit('tool_use', { id: update.toolCallId, name: update.name === 'invoke_subagent' ? 'invoke_subagent' : update.title ?? 'Antigravity tool', input: JSON.stringify(update.rawInput ?? {}), status: update.status === 'completed' ? 'completed' : update.status === 'failed' ? 'failed' : 'in_progress', ...(update.rawOutput !== undefined ? { output: JSON.stringify(update.rawOutput) } : {}) });
+        this.emit('tool_use', antigravityToolUse(update));
       }
     });
     await rpc.request('initialize', { protocolVersion: 1, clientCapabilities: supportsQuestions ? { elicitation: { form: {} } } : {}, clientInfo: { name: 'Arco', version: '1' } });

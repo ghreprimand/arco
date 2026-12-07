@@ -20,11 +20,8 @@ test('built-ins expose model skills and their read-only supporting files', async
     assert.match(`${prompt.systemPrompt ?? ''}\n${prompt.appendSystemPrompt ?? ''}`, /name="domain-modeling"/);
   }
   for (const name of ['grilling', 'domain-modeling', 'tdd', 'diagnosing-bugs', 'codebase-design', 'prototype', 'writing-for-agents']) assert.match(manifest, new RegExp(`name="${name}"`));
-  for (const name of ['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'code-review', 'architecture-review', 'Creative writing critique']) assert.doesNotMatch(manifest, new RegExp(`name="${name}"`));
+  for (const name of ['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'code-review', 'architecture-review']) assert.doesNotMatch(manifest, new RegExp(`name="${name}"`));
   assert.equal(catalog.builtin.find((s) => s.slug === 'code-review')?.operatorOnly, true);
-  const critique = catalog.builtin.find((s) => s.slug === 'creative-writing-critique');
-  assert.equal(critique?.operatorOnly, true);
-  assert.equal(critique?.path, undefined);
   const model = catalog.builtin.find((s) => s.slug === 'domain-modeling')!;
   assert.match(readFileSync(model.path!, 'utf8'), /GLOSSARY/);
   assert.match(skills.readBuiltinVirtualFile(join(model.path!, '..', 'GLOSSARY-FORMAT.md'))!, /Glossary/i);
@@ -44,6 +41,20 @@ test('proportionate-testing is a registered model skill in the first catalog man
   assert.ok(skill.path);
   assert.match(skills.buildSkillsManifest(catalog), /<skill name="proportionate-testing" scope="builtin" path="[^"]+">/);
   assert.match(readFileSync(skill.path, 'utf8'), /# Proportionate testing/);
+});
+
+test('Creative writing critique is discoverable and readable when enabled', async () => {
+  const catalog = await skills.listSkills(cwd);
+  const critique = catalog.builtin.find(skill => skill.slug === 'creative-writing-critique');
+  assert.ok(critique?.path);
+  assert.match(skills.buildSkillsManifest(catalog), /<skill name="Creative writing critique" scope="builtin"/);
+  assert.match(readFileSync(critique.path, 'utf8'), /Try-Hard \/ Blurb-Voice/);
+  try {
+    await skills.setBuiltinSkillOff(critique.slug, true);
+    assert.doesNotMatch(skills.buildSkillsManifest(await skills.listSkills(cwd)), /name="Creative writing critique"/);
+  } finally {
+    await skills.setBuiltinSkillOff(critique.slug, false);
+  }
 });
 
 test('user skill replaces a built-in; OFF removes it from the manifest', async () => {

@@ -2,7 +2,7 @@ export const CREATIVE_WRITING_CRITIQUE_SKILL = {
   slug: 'creative-writing-critique',
   name: 'Creative writing critique',
   description: 'Review prose, scripts, branching dialogue or site copy. Quote what matters, suggest small cuts and protect the writer\'s voice.',
-  operatorOnly: true,
+  operatorOnly: false,
   body: `# Creative writing critique
 
 Review the selected writing and return editorial notes in the conversation. Leave the originals intact.

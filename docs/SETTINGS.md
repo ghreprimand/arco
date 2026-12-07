@@ -239,8 +239,7 @@ limited to their project; global skills can target any open tab or cluster. The
 active tab or its cluster is selected when eligible. After a pin is saved,
 Settings shows the skill, destination and role in one line.
 The cluster SKILLS button beside EFFICIENCY lists sources, scope and availability.
-ADD SKILL pins an available skill to all members or one role; UNPIN removes a pin. New and replaced members inherit cluster pins automatically; Antigravity CLI does not receive pinned Arco skill bodies;
-only the operator controls them. A member's FROM CLUSTER button opens the same
+ADD SKILL pins an available skill to all members or one role; UNPIN removes a pin. New and replaced members inherit cluster pins automatically, including Gemini. Only the operator controls them. A member's FROM CLUSTER button opens the same
 list without mixing inherited pins into its direct tab settings.
 
 The effective union is limited to 12 unique skills and 64 KiB of body text.
@@ -251,9 +250,9 @@ beyond the limit is reported in the conversation. Pinning a project skill
 explicitly approves that text even with project trust off. Save an EDITABLE
 COPY before pinning a built-in skill. No pins are added by default.
 
-Skill descriptions can be up to 300 characters. Settings > SKILLS lists the built-in skills with an OPERATOR or MODEL badge, TURN OFF and TURN ON. The composer SKILLS menu runs them or creates an EDITABLE COPY. A project or global skill with the same name replaces the built-in. Operator-run: grill-me, grill-with-docs, wait-what, retro, code-review, Creative writing critique and Architecture review. Model-invoked (manifest / MODEL badge): proportionate-testing (Arco-owned), grilling, domain-modeling, tdd, diagnosing-bugs, codebase-design, prototype, writing-for-agents. `proportionate-testing` controls how much to test; `tdd` controls how to write one test. Keep it on to ask agents for one test per real fault and operator approval before new suites, gates, tooling or CI checks. Built-in third-party skills and their license are listed in [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES).
+Skill descriptions can be up to 300 characters. Settings > SKILLS lists the built-in skills with an OPERATOR or MODEL badge, TURN OFF and TURN ON. The composer SKILLS menu runs them or creates an EDITABLE COPY. A project or global skill with the same name replaces the built-in. Operator-run: grill-me, grill-with-docs, wait-what, retro, code-review and Architecture review. Model-invoked (manifest / MODEL badge): Creative writing critique, proportionate-testing (both Arco-owned), grilling, domain-modeling, tdd, diagnosing-bugs, codebase-design, prototype, writing-for-agents. `proportionate-testing` controls how much to test; `tdd` controls how to write one test. Keep it on to ask agents for one test per real fault and operator approval before new suites, gates, tooling or CI checks. Built-in third-party skills and their license are listed in [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES).
 
-**Creative writing critique.** Give the workbench conversation the passage or the file to review. Include the intended audience or feel and any voice samples you approve. Choose SKILLS > BUILT-IN > Creative writing critique > RUN. The critique quotes the relevant lines, explains what a reader or player can infer there, and suggests small edits. The original stays intact.
+**Creative writing critique.** Enabled agents can discover this skill from their skill list. To run it yourself, give the workbench conversation the passage or the file to review. Include the intended audience or feel and any voice samples you approve. Choose SKILLS > BUILT-IN > Creative writing critique > RUN. The critique quotes the relevant lines, explains what a reader or player can infer there, and suggests small edits. The original stays intact.
 
 ## Save outcomes and rapid edits
 

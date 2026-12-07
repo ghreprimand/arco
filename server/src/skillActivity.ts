@@ -28,8 +28,3 @@ export function newSkillActivityEmitter(emit: (kind: 'applied' | 'loaded', skill
 export function emitDeliveredSkills(skills: readonly ActivitySkill[], emit: (kind: 'applied' | 'loaded', skill: ActivitySkill) => void): void {
   for (const skill of skills) emit('applied', skill);
 }
-
-// Antigravity receives the raw operator prompt, without Arco's skill bodies.
-export function skillsDeliveredInPrompt(provider: string, skills: ActivitySkill[]): ActivitySkill[] {
-  return provider === 'antigravity-cli' ? [] : skills;
-}

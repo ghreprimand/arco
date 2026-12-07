@@ -10,12 +10,12 @@ export const settingsHelp: Record<string, HelpEntry> = {
   },
   'skills.activity': {
     title: 'Skill activity',
-    body: <p>Open Skills below the conversation header to see active members and their skills. The summary shows the selected member's skill name or count. If only other members have activity, it shows their number. Press Escape or tap outside to close. Applied means Arco delivered the skill text; Loaded means a successful Read of a known Arco skill file was observed. Claude Native reports completed Reads. Other paths, including Codex shell commands, may not report loads. Local provider mid-turn steering does not currently report a delivery confirmation for Applied. A marker stays in the conversation.</p>,
+    body: <p>Open Skills below the conversation header to see active members and their skills. The summary shows the selected member's skill name or count. If only other members have activity, it shows their number. Press Escape or tap outside to close. Applied means Arco delivered the skill text; Loaded means a successful Read of a known Arco skill file was observed. Claude Native and Gemini report completed file reads. Other paths, including Codex shell commands, may not report loads. Local provider mid-turn steering does not currently report a delivery confirmation for Applied. A marker stays in the conversation.</p>,
     manualSection: 'skills',
   },
   'settings.skills.pin-tab': {
     title: 'Pin a skill to a tab',
-    body: <p>Select an Agent tab to add the skill's full text on each supported turn. Antigravity CLI does not receive pinned skill bodies. Project skills can be pinned within their project; global skills can be pinned anywhere. The tab's own pins and inherited cluster pins share one 12-skill, 64 KiB limit.</p>,
+    body: <p>Select an Agent tab to add the skill's full text on each work turn, including in Gemini Agent tabs. Project skills can be pinned within their project; global skills can be pinned anywhere. The tab's own pins and inherited cluster pins share one 12-skill, 64 KiB limit.</p>,
     manualSection: 'skills',
   },
   'settings.skills.pin-cluster': {
@@ -25,7 +25,7 @@ export const settingsHelp: Record<string, HelpEntry> = {
   },
   'settings.skills.pin': {
     title: 'Choose where the standing skill applies',
-    body: <><p>The active tab or its cluster is selected when eligible; choose a different destination or role if needed. Settings names the destination after the pin is saved. PIN adds the full skill text each turn for supported providers; Antigravity CLI does not receive pinned skill bodies. The dialog shows how many current members match; future matching members inherit it too.</p><p>Duplicate skill references apply once. More than 12 unique skills or 64 KiB with the existing pins is refused. Pinning a project skill is explicit approval to apply its text even with project trust off. CANCEL leaves the pins unchanged.</p></>,
+    body: <><p>The active tab or its cluster is selected when eligible; choose a different destination or role if needed. Settings names the destination after the pin is saved. PIN adds the full skill text on work turns, including on Gemini. The dialog shows how many current members match; future matching members inherit it too.</p><p>Duplicate skill references apply once. More than 12 unique skills or 64 KiB with the existing pins is refused. Pinning a project skill is explicit approval to apply its text even with project trust off. CANCEL leaves the pins unchanged.</p></>,
     manualSection: 'skills',
   },
   'settings.native-subagents-running': {

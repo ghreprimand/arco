@@ -238,6 +238,8 @@ export interface WorkflowMeta {
   // refresh so the agent notices the change.
   planId?: string;
   planLastSeenUpdatedAt?: number;
+  // Catalog last delivered successfully to this Antigravity session.
+  geminiSkillsSeen?: { sessionId?: string; digest: string };
   // Per-workflow opt-out for the tree-RSS kill in WorkerManager. Set to true
   // only for workflows running legitimate high-memory workloads (kernel
   // compiles, big LTO links, multi-GB dataset scans) where the operator has

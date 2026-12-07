@@ -275,12 +275,13 @@ test('Antigravity delivers a busy operator message as a follow-up without allowi
  const f=await fixture('antigravity-cli'); let run:Promise<void>|undefined;
  try {
   run=engine.handleUserMessage(f.ws,f.session,f.id,'FIRST','first',undefined,false,undefined,undefined,undefined,{operatorInitiated:true}); await f.wait(1);
-  await engine.handleUserMessage(f.ws,f.session,f.id,'FOLLOW','follow',undefined,true,'follow-up',undefined,undefined,{operatorInitiated:true});
+  await engine.handleUserMessage(f.ws,f.session,f.id,'FOLLOW','follow',undefined,true,'follow-up',undefined,[{scope:'builtin',slug:'creative-writing-critique'}],{operatorInitiated:true});
   assert.equal(f.wf.queue.followUp.length,1); assert.equal(f.wf.queue.followUp[0].content,'FOLLOW');
   await engine.handleUserMessage(f.ws,f.session,f.id,'AUTO','auto',undefined,true,'follow-up',undefined,undefined,{automaticKind:'nudge'});
   assert.equal(f.wf.queue.followUp.length,1);
   f.pending[0].finish('first answer'); await f.wait(2);
-  assert.match(f.pending[1].spec.task,/FOLLOW$/); assert.equal(f.pending[1].options.antigravityInteractive,true);
+  assert.match(f.pending[1].spec.task,/FOLLOW[\s\S]*<arco-skill name="Creative writing critique"/);
+  assert.ok(f.messages().some(message => message.type === 'system_notice' && message.content.includes('[SKILLS] Prepared 1 operator-picked skill'))); assert.equal(f.pending[1].options.antigravityInteractive,true);
   f.pending[1].finish('second answer'); await run;
  } finally {
   if(f.wf.busy)engine.revokeBusy(f.wf);f.wf.queue.steering.length=0;f.wf.queue.followUp.length=0;
@@ -288,11 +289,49 @@ test('Antigravity delivers a busy operator message as a follow-up without allowi
  }
 });
 
-test('Antigravity omits unrelated Arco prompt expansions', async()=>{
- const f=await fixture('antigravity-cli');let run:Promise<void>|undefined;
- try{writeFileSync(join(f.cwd,'fixture.txt'),'HIDDEN FILE CONTENT');f.wf.config.goal='HIDDEN GOAL';const input='Read @file:fixture.txt exactly';
- run=engine.handleUserMessage(f.ws,f.session,f.id,input,'prompt',undefined,false,undefined,undefined,[{scope:'builtin',slug:'grill-me'}],{operatorInitiated:true});await f.wait(1);assert.ok(f.pending[0].spec.task.endsWith(input));assert.doesNotMatch(f.pending[0].spec.task,/HIDDEN FILE CONTENT|HIDDEN GOAL/);f.pending[0].finish('done');await run;
- }finally{if(f.wf.busy)engine.revokeBusy(f.wf);for(const pending of f.pending)pending.finish('cleanup');await run;await f.close();}
+test('Antigravity delivers skill picks and pins while leaving native slash commands literal', async()=>{
+  const f = await fixture('antigravity-cli');
+  let run: Promise<void> | undefined;
+  const clusterStore = await import('../clusterStore.js');
+  const { writeSkill } = await import('../skills.js');
+  const { issueGeminiSend } = await import('../geminiMembers.js');
+  try {
+    const cluster = await clusterStore.createCluster({ cwd: f.cwd, memberWorkflowIds: [f.id, randomUUID()] });
+    await writeSkill({ scope: 'global', name: 'Tab pin fixture', description: 'Fixture tab pin', body: 'Tab instructions.' }, f.cwd);
+    await writeSkill({ scope: 'global', name: 'Cluster pin fixture', description: 'Fixture cluster pin', body: 'Cluster instructions.' }, f.cwd);
+    f.wf.config.pinnedSkills = [{ scope: 'global', slug: 'tab-pin-fixture' }];
+    await clusterStore.setSkillPins(cluster.clusterId, [{ scope: 'global', slug: 'cluster-pin-fixture' }]);
+    writeFileSync(join(f.cwd, 'fixture.txt'), 'HIDDEN FILE CONTENT');
+    f.wf.config.goal = 'HIDDEN GOAL';
+    const send = (input: string, pickedSkills?: Array<{ scope: 'builtin'; slug: string }>) =>
+      engine.handleUserMessage(f.ws, f.session, f.id, input, randomUUID(), undefined, false, undefined, undefined, pickedSkills, {
+        operatorInitiated: true, geminiSend: issueGeminiSend(f.id, input),
+      });
+
+    const input = 'Read @file:fixture.txt exactly';
+    run = send(input, [{ scope: 'builtin', slug: 'creative-writing-critique' }]);
+    await f.wait(1);
+    const task = f.pending[0].spec.task;
+    assert.match(task, /Read @file:fixture\.txt exactly[\s\S]*<arco-skill name="Creative writing critique" scope="builtin">/);
+    assert.match(task, /Try-Hard \/ Blurb-Voice/);
+    assert.match(task, /Tab instructions\./);
+    assert.match(task, /Cluster instructions\./);
+    assert.doesNotMatch(task, /<skill name="(?:Tab|Cluster) pin fixture"|HIDDEN FILE CONTENT|HIDDEN GOAL/);
+    assert.ok(f.messages().some(message => message.type === 'system_notice' && message.content.includes('[SKILLS] Inlined 1 operator-picked skill')));
+    f.pending[0].finish('done');
+    await run;
+
+    run = send('/grill-me');
+    await f.wait(2);
+    assert.equal(f.pending[1].spec.task, '/grill-me');
+    f.pending[1].finish('done');
+    await run;
+  } finally {
+    if (f.wf.busy) engine.revokeBusy(f.wf);
+    for (const pending of f.pending) pending.finish('cleanup');
+    await run;
+    await f.close();
+  }
 });
 
 test('Gemini NUDGE requires a single-use ticket for the exact text', async()=>{
@@ -450,7 +489,7 @@ test('ordinary Gemini pickup respects Pause and sends an admitted wake without o
   }
 });
 
-test('Antigravity sends the visible attached plan on each turn and the skill list once', async () => {
+test('Antigravity resumes with the changed skill list and tracks loaded skills without repeating the list', async () => {
  const f=await fixture('antigravity-cli');let run:Promise<void>|undefined;
  const { createPlan, updatePlan } = await import('../planStore.js');
  const { persistInitialMeta, updateMeta, readMeta } = await import('../workflowMeta.js');
@@ -461,12 +500,31 @@ test('Antigravity sends the visible attached plan on each turn and the skill lis
   run=engine.handleUserMessage(f.ws,f.session,f.id,'FIRST','first',undefined,false,undefined,undefined,undefined,{operatorInitiated:true});await f.wait(1);
   assert.match(f.pending[0].spec.task,/Plan: "Fixture plan".*Re-read it before acting on plan items/);
   assert.match(f.pending[0].spec.task,/<skill name="Fixture Skill"[^>]*path="[^"]*SKILL\.md"/);
+  f.wf.primarySessionId='fixture-session';
   f.pending[0].finish('first');await run;
   assert.equal((await readMeta(f.cwd,f.id))?.planLastSeenUpdatedAt,plan.updatedAt);
   f.wf.primarySessionId='fixture-session';await new Promise(resolve=>setTimeout(resolve,5));await updatePlan(f.cwd,plan.id,{body:'- [ ] Changed'});
   run=engine.handleUserMessage(f.ws,f.session,f.id,'SECOND','second',undefined,false,undefined,undefined,undefined,{operatorInitiated:true});await f.wait(2);
   assert.match(f.pending[1].spec.task,/edited since your last turn/);assert.doesNotMatch(f.pending[1].spec.task,/<arco-skills>/);
   f.pending[1].finish('second');await run;
+  const firstDigest = (await readMeta(f.cwd, f.id))?.geminiSkillsSeen?.digest;
+  assert.ok(firstDigest);
+  writeFileSync(join(skill, 'SKILL.md'), '---\nname: Fixture Skill\ndescription: Revised description\n---\nUse the fixture.\n');
+  run = engine.handleUserMessage(f.ws, f.session, f.id, 'THIRD', 'third', undefined, false, undefined, undefined, undefined, { operatorInitiated: true });
+  await f.wait(3);
+  assert.match(f.pending[2].spec.task, /<skill name="Fixture Skill"[^>]*>Revised description/);
+  assert.equal((await readMeta(f.cwd, f.id))?.geminiSkillsSeen?.digest, firstDigest);
+  f.pending[2].finish('third');
+  await run;
+  assert.notEqual((await readMeta(f.cwd, f.id))?.geminiSkillsSeen?.digest, firstDigest);
+
+  run = engine.handleUserMessage(f.ws, f.session, f.id, 'FOURTH', 'fourth', undefined, false, undefined, undefined, undefined, { operatorInitiated: true });
+  await f.wait(4);
+  assert.doesNotMatch(f.pending[3].spec.task, /<arco-skills>/);
+  f.pending[3].emit({ type: 'worker_tool_use', workerId: f.id, tool: 'Read', input: JSON.stringify({ file_path: join(skill, 'SKILL.md') }), status: 'completed' });
+  f.pending[3].finish('fourth');
+  await run;
+  assert.ok(f.messages().some(message => message.type === 'skill_activity' && message.kind === 'loaded' && message.name === 'Fixture Skill'));
   const events=await replayEvents(f.cwd,f.id,0);assert.ok(events.some((event:any)=>event.type==='system_notice'&&/edited since your last turn/.test(event.content)));
  } finally {if(f.wf.busy)engine.revokeBusy(f.wf);for(const pending of f.pending)pending.finish('cleanup');await run;await f.close();}
 });

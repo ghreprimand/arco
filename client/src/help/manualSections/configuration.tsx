@@ -503,7 +503,7 @@ export const configuration: Section[] = [
   </p>
   <p>From the composer:</p>
   <ul>
-  <li><strong>APPLY ONCE</strong> inlines one body into the next turn for supported providers. Antigravity CLI does not receive picked or pinned Arco skill bodies. Choices stay with the tab across navigation; EDIT merges restored choices, and an accepted send clears them.</li>
+  <li><strong>APPLY ONCE</strong> inlines one body into the next work turn, including in Gemini Agent tabs and cluster members. Choices stay with the tab across navigation; EDIT merges restored choices, and an accepted send clears them.</li>
   <li>
   <strong>PIN TO TAB</strong> keeps reapplying the current body every turn
   until its visible chip is removed.
@@ -543,12 +543,12 @@ export const configuration: Section[] = [
   <p>Quotes and backslashes in skill names and descriptions survive repeated edits. IMPORT, MOVE, DUPLICATE and new skill creation keep collision suffixes within the 64-character folder-name limit.</p>
   <p>While a turn runs, skill activity appears below the conversation header. The selected member's skill name or count appears first. When only other members have activity, the summary shows their number. Open the control for the full names. Press Escape or tap outside to close.</p>
   <p>Applied means Arco delivered the skill text; Loaded means Arco observed a successful Read of a known Arco skill file. A marker stays in the conversation after the turn and after reload.</p>
-  <p>Claude Native reports completed Reads; other provider paths may not report a successful read, including Codex shell commands. Local provider mid-turn steering does not currently report a delivery confirmation for Applied. Listing a skill does not mean it was loaded.</p>
+  <p>Claude Native and Gemini report completed file reads. Other provider paths may not report a successful read, including Codex shell commands. Local provider mid-turn steering does not currently report a delivery confirmation for Applied. Listing a skill does not mean it was loaded.</p>
   <Sub>Pin to a tab, cluster or role</Sub>
   <p>In Settings &gt; SKILLS, PIN TO TAB selects an Agent tab. PIN TO CLUSTER
   selects a cluster and All members or one role. A custom role must match its
   saved text exactly. Project skills stay within their project; global skills
-  can be pinned anywhere. Full text is added on the next turn for matching members on supported providers; Antigravity CLI does not receive pinned bodies.</p>
+  can be pinned anywhere. Full text is added on the next work turn for matching members, including on Gemini.</p>
   <p>The active tab or its cluster is selected when eligible. After a pin is
   saved, Settings names the skill, destination and role.</p>
   <p>The cluster SKILLS button beside EFFICIENCY shows the configured count.
@@ -578,7 +578,7 @@ export const configuration: Section[] = [
     <li><Code>wait-what</Code> - Use when the last message did not land and needs a re-pitch.</li>
     <li><Code>retro</Code> - Use to run a retrospective on a coding session.</li>
     <li><Code>code-review</Code> - Review a specific diff against project standards and a supplied spec or linked board task and plan. The agent reports findings without changing files.</li>
-    <li><Code>Creative writing critique</Code> - Give the conversation a passage or file to review and any voice samples you approve. Choose SKILLS, BUILT-IN, then RUN beside Creative writing critique. It suggests small edits to prose, scripts, branching dialogue and site copy without changing the original.</li>
+    <li><Code>Creative writing critique</Code> - Agents can discover this skill when it is enabled. To run it yourself, give the conversation a passage or file to review and any voice samples you approve. Choose SKILLS, BUILT-IN, then RUN beside Creative writing critique. It suggests small edits to prose, scripts, branching dialogue and site copy without changing the original.</li>
     <li><Code>grilling</Code> - Use when stress-testing a plan, decision or idea (model-invoked).</li>
     <li><Code>domain-modeling</Code> - Use when discussing terminology or writing or editing a glossary or ADR (model-invoked).</li>
     <li><Code>proportionate-testing</Code> - Arco's MODEL skill for choosing how much to test: one test per real fault, one happy-path browser check per journey, and approval before new suites, gates, tooling or CI checks. It sets scope; tdd describes how to write one test. The operator's instructions take priority.</li>

@@ -821,7 +821,7 @@ wss.on('connection', (ws: WebSocket) => {
         let geminiSend: string | undefined;
         let content = msg.content;
         if (isGeminiMember(msg.workflowId)) {
-          if (msg.primitive !== undefined || (msg.pickedSkills?.length ?? 0) > 0) {
+          if (msg.primitive !== undefined) {
             send(ws, { type: 'error', workflowId: msg.workflowId, message: GEMINI_OPERATOR_ONLY_REFUSAL });
             return;
           }

@@ -76,3 +76,14 @@ test('the Antigravity version probe finds agy on the new-terminal PATH, like its
   assert.match(agy.env?.PATH ?? '', /C:\\Late/);
   assert.deepEqual(probeCommandFor('codex', ['--version'], { ...opts, isFile: (p: string) => p === 'C:\\Late\\codex.exe' }), { command: 'codex', args: ['--version'] });
 });
+
+test('a completed Antigravity file read identifies a known Arco skill', async () => {
+  const { antigravityToolUse } = await import('./providers/antigravity/index.js');
+  const { confirmedSkillRead } = await import('./skillActivity.js');
+  const known = [{ name: 'Example', scope: 'builtin' as const, path: 'example/SKILL.md' }];
+  const update = { toolCallId: 'read', name: 'read_file', kind: 'read', rawInput: { Path: known[0].path } };
+  const reading = antigravityToolUse({ ...update, status: 'in_progress' });
+  assert.equal(confirmedSkillRead(reading.name, reading.input, reading.status, '.', known), undefined);
+  const completed = antigravityToolUse({ ...update, status: 'completed' });
+  assert.deepEqual(confirmedSkillRead(completed.name, completed.input, completed.status, '.', known), { name: 'Example', scope: 'builtin' });
+});

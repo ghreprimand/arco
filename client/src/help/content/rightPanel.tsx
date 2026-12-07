@@ -533,7 +533,8 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
           skills (<C>.arco/skills</C>), and <C>.arco/settings.json</C> into
           the model turn. Untrusted repos have those suppressed: a repo you
           clone can&apos;t inject instructions into your agent before you&apos;ve
-          read them. The turn still runs either way.
+          read them. The turn still runs either way. APPLY ONCE and pinning a
+          project skill approve its text, including on Gemini.
         </p>
         <p>
           <C>TRUSTED</C> folds them in from the next turn; <C>BLOCKED</C>{' '}

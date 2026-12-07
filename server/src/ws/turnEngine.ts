@@ -9,7 +9,7 @@ import { getEffectivePublicProjectChoice } from '../publicProjectChoice.js';
 import { buildMessageGuardPolicy, isIsolatedAccessMode, type ClusterMemberAccessMode } from '@arco/shared';
 import * as attention from '../attention.js';
 import { acquireCheckoutWriter, assertCheckoutAvailable, workflowWritePaths, observeCheckoutWriters } from '../checkoutOwnership.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { projectOllamaHistory, stampOllamaExecution } from '../providers/ollamaExecutionHistory.js';
 import { publishActivity, computerProjectionChanged } from '../voice/activityBus.js';
@@ -77,7 +77,7 @@ import { PreviewAutoDetect } from '../previewAutoDetect.js';
 import { PrimaryBackgroundTracker } from '../primaryBackgroundTracker.js';
 import { renderTranscript,summarizePriorTurns } from '../primitives/exportContext.js';
 import { runPrimaryTurn,type PrimaryConfig } from '../primitives/seedWorker.js';
-import { newSkillActivityEmitter, emitDeliveredSkills, skillsDeliveredInPrompt, type ActivitySkill, type KnownSkill } from '../skillActivity.js';
+import { newSkillActivityEmitter, emitDeliveredSkills, type ActivitySkill, type KnownSkill } from '../skillActivity.js';
 import { ollamaContextUsage } from '../providers/ollamaTokens.js';
 import { evaluateGoalRun, goalRunContinuePrompt, GOAL_RUN_STOP_TEXT, type GoalRunState } from '../goalRun.js';
 import { isAvailable } from '../quota.js';
@@ -2090,9 +2090,14 @@ export async function handleUserMessage(
     while (true) {
       primaryTurn.clusterDispatch = undefined;
       hasFreshContextReading = false;
+      const antigravity = wf.primary.provider === 'antigravity-cli';
+      const geminiCommand = antigravity && /^\s*\/[a-z][\w-]*(?:\s|$)/i.test(prompt);
       resolvedPickNames = [];
-      const pickedSkillsBlock = await resolvePickedSkillsBlock(promptPickedSkills);
-      const turnAppliedSkills = skillsDeliveredInPrompt(wf.primary.provider, [...resolvedPickNames, ...promptQueuedSkills, ...(effectivePins?.resolved.skills ?? []).map(({name, scope}) => ({name, scope}))]);
+      const pickedSkillsBlock = geminiCommand ? '' : await resolvePickedSkillsBlock(promptPickedSkills);
+      const turnAppliedSkills = geminiCommand ? [] : [
+        ...resolvedPickNames, ...promptQueuedSkills,
+        ...(effectivePins?.resolved.skills ?? []).map(({ name, scope }) => ({ name, scope })),
+      ];
       console.log(`[arco] [${workflowId.slice(0, 8)}] user_message received; starting primary turn (${wf.primary.provider}:${wf.primary.model}, resume=${wf.primarySessionId?.slice(0, 8) || 'none'})`);
 
       // Peer mailbox: don't auto-drain pre-turn. Just count what's pending and
@@ -2234,17 +2239,19 @@ export async function handleUserMessage(
       // the next turn without restarting anything.
       let primarySkillsManifest = '';
       let knownSkills: KnownSkill[] = [];
-      if (projectContextEnabled || (wf.primary.provider === 'antigravity-cli' && !wf.primarySessionId)) try {
+      let geminiManifestDigest: string | undefined;
+      if (!geminiCommand && (projectContextEnabled || (antigravity && !wf.primarySessionId))) try {
         const catalog = await listSkills(cwd, { includeProject });
         knownSkills = [...catalog.project, ...catalog.global, ...catalog.builtin.filter((skill): skill is typeof skill & {path: string} => !!skill.path)].map(({name, scope, path}) => ({name, scope, path}));
         // A pinned body is already present in full; omit its progressive-
         // disclosure metadata to avoid duplicate/conflicting instructions.
-        const pinnedKeys = new Set((wf.primary.provider === 'antigravity-cli' ? [] : effectivePins?.refs ?? []).map((s) => `${s.scope}:${s.slug}`));
+        const pinnedKeys = new Set((effectivePins?.refs ?? []).map((s) => `${s.scope}:${s.slug}`));
         primarySkillsManifest = buildSkillsManifest({
           project: catalog.project.filter((s) => !pinnedKeys.has(`project:${s.slug}`)),
           global: catalog.global.filter((s) => !pinnedKeys.has(`global:${s.slug}`)),
           builtin: catalog.builtin,
         });
+        if (antigravity) geminiManifestDigest = createHash('sha256').update(primarySkillsManifest).digest('hex');
       } catch (err) {
         console.error(`[arco] [${workflowId.slice(0, 8)}] skills scan failed:`, err);
       }
@@ -2785,11 +2792,16 @@ export async function handleUserMessage(
       // the sync modelImagePath() and can't wait themselves.
       if (promptAttachments && promptAttachments.length > 0) await awaitModelImages(promptAttachments);
       const geminiWake = opts?.automaticKind === 'nudge' || opts?.automaticKind === 'auto-pickup';
-      const geminiControl = wf.primary.provider === 'antigravity-cli' && prompt.trim() === '/compact';
       const standardGeminiMember = geminiMember && !!turnClusterId
         && clusterStore.getMemberAccessMode(turnClusterId, workflowId) === 'standard';
-      const geminiContext = standardGeminiMember && turnClusterId && !geminiControl
+      const geminiContext = standardGeminiMember && turnClusterId && !geminiCommand
         ? await geminiClusterInstructions(turnClusterId, workflowId, turnOpenWork) : '';
+      let geminiManifestChanged = false;
+      if (geminiManifestDigest && (!memberClusterId || standardGeminiMember || !geminiWake)) {
+        const resume = wf.primarySessionId;
+        const seen = resume ? (await readMeta(cwd, workflowId).catch(() => null))?.geminiSkillsSeen : undefined;
+        geminiManifestChanged = !seen || seen.sessionId !== resume || seen.digest !== geminiManifestDigest;
+      }
       // STOP landed during the pre-spawn awaits above (killAll had nothing to
       // kill yet). Spawning now would run a turn nobody owns.
       if (!ownsBusy(wf, busyToken)) break;
@@ -2858,9 +2870,9 @@ export async function handleUserMessage(
         }
       });
       const dispatchCurrent = () => workflows.get(workflowId) === wf && ownsBusy(wf, busyToken) && (dispatchedWorkerId === undefined || primaryTurn.workerId === dispatchedWorkerId);
-      const geminiSkills = wf.primary.provider === 'antigravity-cli' && (!memberClusterId || standardGeminiMember || !geminiWake) && !wf.primarySessionId ? primarySkillsManifest : '';
-      const visibleGeminiAdditions = geminiControl ? '' : [visibleGeminiPlan, geminiSkills].filter(Boolean).join('\n\n');
-      const geminiAdditions = [geminiContext, visibleGeminiAdditions].filter(Boolean).join('\n\n');
+      const geminiSkills = geminiManifestChanged ? primarySkillsManifest : '';
+      const visibleGeminiAdditions = geminiCommand ? '' : [visibleGeminiPlan, geminiSkills].filter(Boolean).join('\n\n');
+      const geminiPrompt = geminiCommand ? prompt : [geminiContext, visibleGeminiAdditions, pinnedSkillsBlock, promptWithSkills].filter(Boolean).join('\n\n');
       if (visibleGeminiAdditions && dispatchCurrent()) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content: visibleGeminiAdditions });
       const turn = runPrimaryTurn(
         {
@@ -2888,7 +2900,7 @@ export async function handleUserMessage(
         },
         {
           primary: wf.primary,
-          prompt: wf.primary.provider === 'antigravity-cli' ? [geminiAdditions, prompt].filter(Boolean).join('\n\n') : promptWithPlan,
+          prompt: antigravity ? geminiPrompt : promptWithPlan,
           resumeSessionId: incognito ? undefined : wf.primarySessionId,
           attachments: promptAttachments,
           disableRssGuard: wf.disableRssGuard,
@@ -3071,7 +3083,11 @@ export async function handleUserMessage(
         }
       }
       activeTurnObservation?.stop(); activeTurnObservation = undefined;
-      if (planSnapshot) await recordPlanSeen(cwd, workflowId, wf, planSnapshot, !outcome.error && ownsBusy(wf, busyToken));
+      if (planSnapshot && !geminiCommand) await recordPlanSeen(cwd, workflowId, wf, planSnapshot, !outcome.error && ownsBusy(wf, busyToken));
+      if (geminiManifestChanged && geminiManifestDigest && !outcome.error && ownsBusy(wf, busyToken)) {
+        const seen = { sessionId: wf.primarySessionId, digest: geminiManifestDigest };
+        await updateMeta(cwd, workflowId, meta => { meta.geminiSkillsSeen = seen; }).catch(() => { /* A later turn can repeat the manifest. */ });
+      }
       console.log(`[arco] [${workflowId.slice(0, 8)}] turn settled${outcome.error ? ' with error: ' + outcome.error : ''}`);
       if (scratchNotice && !outcome.error && ownsBusy(wf, busyToken)) {
         await updateMeta(cwd, workflowId, (meta) => {

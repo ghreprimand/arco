@@ -298,7 +298,7 @@ Live model/effort swap. Same-provider only - provider swaps require Handoff.
   reviewSafeMode?: 'off' | 'on',                     // DEBAG durable review gate (Native, default 'off')
   outputStyle?: 'normal' | 'plain' | 'terse',        // - supported providers; unset = plain
   goal?: string,                                     // - persistent per-tab north-star; empty/whitespace CLEARS. Cap 2048 bytes. Injected as a system block every turn on transports that fold the cluster plan; inherited by primitives (unlike outputStyle's forced 'normal')
-  pinnedSkills?: Array<{ scope: 'project' | 'global'; slug: string }>, // replace the durable tab pin set; empty CLEARS. Full bodies are re-resolved + injected every turn on supported providers (Antigravity CLI does not receive picked or pinned Arco skill bodies)
+  pinnedSkills?: Array<{ scope: 'project' | 'global'; slug: string }>, // replace the durable tab pin set; empty CLEARS. Full bodies are re-resolved and injected on work turns, including Antigravity CLI
   remoteEnabled?: boolean,                            // REMOTE_MANAGEMENT - per-workflow hub opt-in
   remoteGatesEnabled?: boolean,                      // REMOTE_CLUSTER_CONTROL - second arming: resolve DEBAG gates from the hub console (default false)
   ollamaParams?: Record<string, unknown>,            //  per-tab Ollama generation-parameter blob (whole-blob replace)

@@ -171,10 +171,10 @@ test('Gemini goal commands cannot claim to arm an unavailable goal', () => {
 });
 
 
-test('Gemini does not submit a previously picked Arco skill', () => {
+test('Gemini submits a one-shot Arco skill', () => {
   const { options, events } = fixture({ provider: 'antigravity-cli', pickedSkills: [{ scope: 'global', slug: 'fixture', name: 'Fixture' }] });
   submitComposer(options);
   const sent = events.find(event => event[0] === 'send');
   assert.ok(sent);
-  assert.equal(sent[5], undefined);
+  assert.deepEqual(sent[5], [{ scope: 'global', slug: 'fixture' }]);
 });
