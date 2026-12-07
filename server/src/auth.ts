@@ -48,6 +48,7 @@ export interface AuthStatus {
     label: string;
     shortLabel?: string;
     loggedIn: boolean;
+    probeFailed?: boolean;
     email?: string;
     apiProvider?: string;
     error?: string;
@@ -186,79 +187,50 @@ async function getGithubAuthStatus(): Promise<AuthStatus> {
   }
 }
 
-// Ollama is auth-less — there's no login flow. The "loggedIn" semantics here
-// just mean "the local daemon is up and responding on the configured port".
-// Operator starts/stops it themselves (`ollama serve`); we just probe.
-// Codex CLI uses ChatGPT OAuth (or an OPENAI_API_KEY env var fallback). The
-// `codex login status` subcommand prints "Logged in using ChatGPT" or similar
-// when authed. We parse for "logged in" loosely so wording drifts don't break
-// the check.
+const codexProbeUnknown: AuthStatus = {
+  loggedIn: false,
+  probeFailed: true,
+  error: 'Codex could not report its sign-in status.',
+};
+
+async function readCodexStatus(codexHome?: string): Promise<AuthStatus> {
+  const probe = await probeCodexLoggedIn(codexHome);
+  if (probe.state === 'unknown') return codexProbeUnknown;
+  if (probe.state === 'signed-out') return { loggedIn: false, error: 'Codex is signed out.' };
+  return { loggedIn: true, apiProvider: 'chatgpt-oauth', subscriptionType: 'codex-cli', email: probe.account };
+}
+
 async function getCodexAuthStatus(): Promise<AuthStatus> {
   const accounts = await configuredAccounts('codex').catch(() => []);
-  if (accounts.length > 0) {
-    const defaultAccount = await getDefaultCodexAuthStatus();
-    const accountStatuses = await Promise.all(accounts.map(async (profile) => {
-      const resolved = await resolveProviderAccount('codex', profile.id).catch(() => null);
-      const codexHome = resolved?.codexHome;
-      try {
-        if (codexHome) await ensureCodexAccountHome(codexHome);
-        const probe = await probeCodexLoggedIn(codexHome);
-        return {
-          id: profile.id,
-          label: profile.label,
-          shortLabel: accountShortLabel(profile),
-          loggedIn: probe.loggedIn,
-          ...(probe.account ? { email: probe.account } : {}),
-          apiProvider: 'chatgpt-oauth',
-          ...(!probe.loggedIn ? { error: probe.raw || 'not authenticated' } : {}),
-        };
-      } catch (err) {
-        return {
-          id: profile.id,
-          label: profile.label,
-          shortLabel: accountShortLabel(profile),
-          loggedIn: false,
-          apiProvider: 'chatgpt-oauth',
-          error: err instanceof Error ? err.message : String(err),
-        };
+  const defaultAccount = process.env.OPENAI_API_KEY
+    ? { loggedIn: true, apiProvider: 'openai-api-key' }
+    : await readCodexStatus().catch(() => codexProbeUnknown);
+  if (!accounts.length) return defaultAccount;
+
+  const accountStatuses = await Promise.all(accounts.map(async (profile) => {
+    let status = codexProbeUnknown;
+    try {
+      const resolved = await resolveProviderAccount('codex', profile.id);
+      if (resolved?.profile.id === profile.id && resolved.codexHome) {
+        await ensureCodexAccountHome(resolved.codexHome);
+        status = await readCodexStatus(resolved.codexHome);
       }
-    }));
-    return {
-      loggedIn: accountStatuses.some((a) => a.loggedIn),
-      apiProvider: 'chatgpt-oauth',
-      subscriptionType: 'codex-cli',
-      accountStatuses,
-      defaultAccount,
-      ...(!accountStatuses.some((a) => a.loggedIn) ? { error: 'no configured Codex profile is authenticated' } : {}),
-    };
-  }
-  return getDefaultCodexAuthStatus();
+    } catch { /* A profile that could not be checked stays unknown. */ }
+    return { ...status, id: profile.id, label: profile.label, shortLabel: accountShortLabel(profile) };
+  }));
+  const loggedIn = accountStatuses.some(account => account.loggedIn);
+  return {
+    loggedIn,
+    ...(!loggedIn && accountStatuses.some(account => account.probeFailed) ? { probeFailed: true } : {}),
+    apiProvider: 'chatgpt-oauth',
+    subscriptionType: 'codex-cli',
+    accountStatuses,
+    defaultAccount,
+  };
 }
 
-async function getDefaultCodexAuthStatus(): Promise<AuthStatus> {
-  if (process.env.OPENAI_API_KEY) {
-    // Env-var fallback — Codex will use this transparently.
-    return { loggedIn: true, apiProvider: 'openai-api-key' };
-  }
-  try {
-    const probe = await probeCodexLoggedIn();
-    if (!probe.loggedIn) {
-      return { loggedIn: false, error: probe.raw || 'not authenticated' };
-    }
-    return {
-      loggedIn: true,
-      apiProvider: 'chatgpt-oauth',
-      subscriptionType: 'codex-cli',
-      email: probe.account,
-    };
-  } catch (err) {
-    return {
-      loggedIn: false,
-      error: err instanceof Error ? err.message : String(err),
-    };
-  }
-}
 
+// Ollama is auth-less. The status reports whether its configured daemon responds.
 async function getOllamaAuthStatus(): Promise<AuthStatus> {
   const probe = await probeOllama();
   const apiProvider = `ollama:${await getOllamaBase()}`;

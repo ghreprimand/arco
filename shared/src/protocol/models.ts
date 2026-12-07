@@ -767,6 +767,7 @@ export interface AuthStatus {
     label: string;
     shortLabel?: string;
     loggedIn: boolean;
+    probeFailed?: boolean;
     email?: string;
     apiProvider?: string;
     error?: string;

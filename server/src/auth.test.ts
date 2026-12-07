@@ -151,7 +151,7 @@ test('auth-less providers get a hint, not a command', async () => {
 });
 
 test('Codex reports the default account separately from configured profiles', async () => {
-  const script = `#!/usr/bin/env node\nconsole.log((process.env.CODEX_HOME || '').endsWith('codex-work') ? 'Logged in using ChatGPT' : 'Not logged in');\n`;
+  const script = `#!/usr/bin/env node\nconsole.log((process.env.CODEX_HOME || '').endsWith('codex-work') ? (process.env.FAKE_CODEX_UNKNOWN ? 'Status unavailable' : 'Logged in using ChatGPT') : 'Not logged in');\n`;
   if (process.platform === 'win32') {
     writeFileSync(join(binDir, 'codex-fixture.js'), script);
     writeFileSync(join(binDir, 'codex.cmd'), '@"%dp0%\\codex-fixture.js" %*\r\n');
@@ -168,4 +168,15 @@ test('Codex reports the default account separately from configured profiles', as
   assert.equal(status.loggedIn, true);
   assert.equal(status.accountStatuses?.[0]?.loggedIn, true);
   assert.equal(status.defaultAccount?.loggedIn, false);
+  process.env.FAKE_CODEX_UNKNOWN = '1';
+  try {
+    const inconclusive = await getConnectionStatus('codex');
+    assert.equal(inconclusive.probeFailed, true);
+    assert.equal(inconclusive.accountStatuses?.[0]?.probeFailed, true);
+    assert.equal(inconclusive.accountStatuses?.[0]?.loggedIn, false);
+    assert.equal(inconclusive.defaultAccount?.probeFailed, undefined);
+    assert.equal(inconclusive.defaultAccount?.loggedIn, false);
+  } finally {
+    delete process.env.FAKE_CODEX_UNKNOWN;
+  }
 });

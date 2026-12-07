@@ -1593,11 +1593,11 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
                         key={account.id}
                         onClick={() => setProviderAccountRef(account.id)}
                         style={{ ...selectStyle(active), flex: '1 1 120px', textAlign: 'center', padding: '7px 10px' }}
-                        title={status?.loggedIn ? `${account.label} authenticated` : `${account.label} not authenticated`}
+                        title={`${account.label}: ${status?.loggedIn ? 'authenticated' : !status || status.probeFailed ? 'status unknown' : 'not authenticated'}`}
                       >
                         <div>{account.label.toUpperCase()}</div>
                         <div style={{ fontSize: '9px', marginTop: '3px', opacity: 0.75 }}>
-                          {short} · {status?.loggedIn ? 'LIVE' : 'AUTH'}
+                          {short} · {status?.loggedIn ? 'LIVE' : !status || status.probeFailed ? 'UNKNOWN' : 'AUTH'}
                         </div>
                       </button>
                     );

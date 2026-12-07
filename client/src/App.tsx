@@ -241,7 +241,9 @@ function AppBody() {
   }, [setSettings, connected]);
 
   const codexEnabled = settings?.enabledProviders?.codex !== false;
-  const codexLoggedIn = authStatus?.codex?.loggedIn ?? false;
+  const codexUsageStatus = authStatus?.codex?.accountStatuses?.[0] ?? authStatus?.codex?.defaultAccount ?? authStatus?.codex;
+  const codexLoggedIn = codexUsageStatus?.loggedIn ?? false;
+  const codexStatusUnknown = !codexUsageStatus || codexUsageStatus.probeFailed === true;
   const cursorEnabled = settings?.enabledProviders?.cursor !== false;
   const cursorLoggedIn = authStatus?.cursor?.loggedIn ?? false;
   const capabilities = useAppStore(s => s.capabilities);
@@ -361,7 +363,7 @@ function AppBody() {
         fetchedAt: Date.now(),
         source: 'disabled',
         analyticsUrl: 'https://chatgpt.com/settings/usage?tab=overview',
-        error: codexEnabled ? 'Codex is not authenticated.' : 'Codex provider is disabled.',
+        error: !codexEnabled ? 'Codex provider is disabled.' : codexStatusUnknown ? 'Codex sign-in status is unknown.' : 'Codex is not authenticated.',
       });
       return;
     }
@@ -374,7 +376,7 @@ function AppBody() {
     load();
     const id = setInterval(load, USAGE_POLL_MS);
     return () => clearInterval(id);
-  }, [codexEnabled, codexLoggedIn, setCodexUsage]);
+  }, [codexEnabled, codexLoggedIn, codexStatusUnknown, setCodexUsage]);
 
   // Cursor usage is POLLED from the authed dashboard API (ACP carries no
   // per-turn tokens), so — unlike the other providers — it never flows through

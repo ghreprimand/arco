@@ -376,7 +376,9 @@ export function codexAdapter(opts: { launch?: () => [string, string[]]; usable?:
     const { readSettings } = await import('./settings.js');
     const { probeCodexLoggedIn } = await import('./providers/codex.js');
     if ((await readSettings()).enabledProviders?.codex === false) return { available: false, reason: 'Codex is turned off in Settings.' };
-    return (await probeCodexLoggedIn()).loggedIn ? { available: true } : { available: false, reason: 'Codex is not signed in.' };
+    const status = await probeCodexLoggedIn();
+    if (status.state === 'signed-in') return { available: true };
+    return { available: false, reason: status.state === 'signed-out' ? 'Codex is not signed in.' : 'Codex sign-in status could not be checked.' };
   });
   return {
     provider: 'codex',

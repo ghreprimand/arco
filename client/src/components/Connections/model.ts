@@ -72,6 +72,7 @@ export function safeEndpoint(raw: string | undefined): string {
 }
 export function credentialSource(p: ConnectionDefinition, status: AuthStatus | undefined, catalog: ConnectionCatalog): string {
   if (p.id === 'github' && status?.error) return status.error;
+  if (p.id === 'codex' && status?.probeFailed) return 'Codex could not report its sign-in status. Select Check connection to check again.';
   if (p.id === 'claude' && status?.native) {
     const view = claudeAuthPresentation(status, 'native');
     return `Native: ${view.nativeText}. CLI: ${view.cliText}. Default and each additional Native account have separate sign-ins. Claude CLI has its own sign-in.`;

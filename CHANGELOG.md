@@ -5,6 +5,7 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Show Codex sign-in status as unknown when its CLI check cannot determine the status. Keep this separate from a confirmed sign-out for the default account and each named profile.
 - Standard cluster member conversations restore recent saved turns during scrolling after reopening or reconnecting. Load earlier turns expands older gaps, and long saved messages can be read in parts.
 
 - Refresh Gemini Outputs from an unavailable conversation link without sending a model message.

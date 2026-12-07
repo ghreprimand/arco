@@ -11,7 +11,7 @@ import { cliFileReadGuidance, prepareProviderAttachments, persistProviderImages,
 // read-only review work uses the restricted read-only mode.
 
 import { interruptProcess } from '../workers/interruptProcess.js';
-import { spawn, ChildProcess } from 'child_process';
+import { execFile, spawn, ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -474,9 +474,7 @@ export const CodexProvider: Provider = {
 // in the UI even when they hold different accounts.
 function readCodexAuthEmail(codexHome?: string): string | undefined {
   try {
-    const dir = codexHome
-      ? codexHome.replace(/^~/, homedir())
-      : join(homedir(), '.codex');
+    const dir = (codexHome || process.env.CODEX_HOME || join(homedir(), '.codex')).replace(/^~/, homedir());
     const raw = readFileSync(join(dir, 'auth.json'), 'utf8');
     const parsed = JSON.parse(raw) as { tokens?: { id_token?: string } };
     const idToken = parsed?.tokens?.id_token;
@@ -490,32 +488,31 @@ function readCodexAuthEmail(codexHome?: string): string | undefined {
   }
 }
 
-// Sample one-line probe of the daemon — used by auth.ts for status checks.
-// Returns true if `codex login status` reports an authenticated session.
-export async function probeCodexLoggedIn(codexHome?: string): Promise<{ loggedIn: boolean; account?: string; raw?: string }> {
+// Codex writes status to stderr on some versions. Consume both streams after
+// they've closed, and use only a complete sign-in or sign-out verdict.
+export async function probeCodexLoggedIn(codexHome?: string): Promise<
+  { state: 'signed-in'; account?: string } | { state: 'signed-out' } | { state: 'unknown' }
+> {
   return new Promise((resolve) => {
-    const proc = spawn(...commandArgs('codex', ['login', 'status']), {
-      stdio: ['ignore', 'pipe', 'pipe'],
+    execFile(...commandArgs('codex', ['login', 'status']), {
       env: { ...process.env, ...(codexHome ? { CODEX_HOME: codexHome } : {}) },
-    });
-    let out = '';
-    let err = '';
-    proc.stdout.on('data', (b: Buffer) => { out += b.toString(); });
-    proc.stderr.on('data', (b: Buffer) => { err += b.toString(); });
-    const timeout = setTimeout(() => { try { proc.kill('SIGTERM'); } catch { /* ignore */ } }, 5000);
-    proc.on('exit', () => {
-      clearTimeout(timeout);
-      const combined = `${out}\n${err}`;
-      // "Not logged in" also contains "logged in"; a negative answer wins.
-      const loggedIn = /logged in/i.test(combined) && !/\bnot logged in\b/i.test(combined);
-      const cliAccount = /Logged in (?:to \S+ )?(?:as|using)\s+(\S+)/i.exec(combined)?.[1];
-      // Fall back to JWT email when the CLI output contains no email address.
-      const account = (cliAccount && cliAccount.includes('@')) ? cliAccount : (readCodexAuthEmail(codexHome) ?? cliAccount);
-      resolve({ loggedIn, account, raw: combined.trim().slice(0, 200) });
-    });
-    proc.on('error', () => {
-      clearTimeout(timeout);
-      resolve({ loggedIn: false });
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+      maxBuffer: 64 * 1024,
+    }, (error, stdout, stderr) => {
+      const output = (stdout + '\n' + stderr).split(/\r?\n/).map(line => line.trim());
+      if ((!error || error.code === 1) && output.some(line => /^Not logged in[.!]?$/i.test(line))) {
+        resolve({ state: 'signed-out' });
+        return;
+      }
+      const login = error ? undefined : output.map(line => /^Logged in (?:to \S+ )?(?:as|using)\s+(\S+)/i.exec(line)).find(Boolean);
+      if (!login) {
+        resolve({ state: 'unknown' });
+        return;
+      }
+      const cliAccount = login[1];
+      const account = cliAccount.includes('@') ? cliAccount : readCodexAuthEmail(codexHome) ?? cliAccount;
+      resolve({ state: 'signed-in', account });
     });
   });
 }

@@ -1,3 +1,4 @@
+import { TERMINAL_CODEX_ACCOUNT } from '@arco/shared';
 import type { ArcoSettings, AuthStatus, AuthStatusByProvider, Capabilities, ProviderName } from '@arco/shared';
 import { claudeAuthPresentation, nativeAccountStatus } from '../utils/claudeAuth';
 
@@ -47,9 +48,10 @@ export interface IndicatorInput {
 }
 
 function codexStatus(auth: AuthStatus | undefined, account?: string): AuthStatus | undefined {
-  if (!auth || !account || !auth.accountStatuses?.length) return auth;
-  const entry = auth.accountStatuses.find((a) => a.id === account);
-  return entry ? { ...auth, loggedIn: entry.loggedIn, email: entry.email, error: entry.error } : auth;
+  if (!auth) return undefined;
+  if (!account || account === TERMINAL_CODEX_ACCOUNT) return auth.defaultAccount ?? auth;
+  return auth.accountStatuses?.find(profile => profile.id === account)
+    ?? { loggedIn: false, probeFailed: true, error: 'The selected Codex profile has no status. Check the account in Settings.' };
 }
 
 export function providerIndicator(provider: 'claude' | 'codex' | 'cursor' | 'antigravity-cli', input: IndicatorInput): ProviderIndicator {
@@ -74,7 +76,6 @@ export function providerIndicator(provider: 'claude' | 'codex' | 'cursor' | 'ant
   }
   const status = provider === 'codex' ? codexStatus(input.auth.codex, input.codexAccount) : provider === 'cursor' ? input.auth.cursor : input.auth['antigravity-cli'];
   if (!status) return { ...base, state: 'checking', attention: false, text: 'Checking status' };
-  if (status.loggedIn) return { ...base, state: 'ready', attention: false, text: 'ready' };
   // A finished check that could not tell (a locked keyring, say) has a
   // recovery step, so it opens Connections; a check still pending does not.
   if (status.probeFailed) {
@@ -82,6 +83,7 @@ export function providerIndicator(provider: 'claude' | 'codex' | 'cursor' | 'ant
       ? { ...base, state: 'unknown', attention: true, text: `status unknown: ${status.error} Open Connections to check again.` }
       : { ...base, state: 'checking', attention: false, text: 'status unknown' };
   }
+  if (status.loggedIn) return { ...base, state: 'ready', attention: false, text: 'ready' };
   if (status.signInRejected) return { ...base, state: 'rejected', attention: true, text: `${NAMES[provider]} rejected the saved sign-in. Open Connections to sign in again.` };
   return { ...base, state: 'sign-in', attention: true, text: `sign-in needed. Open Connections to sign in.` };
 }

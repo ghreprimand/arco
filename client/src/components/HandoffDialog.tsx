@@ -315,7 +315,7 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
                     active={providerAccountRef === account.id}
                     onClick={() => setProviderAccountRef(account.id)}
                     small
-                    title={status?.loggedIn ? `${account.label} authenticated` : `${account.label} not authenticated`}
+                    title={`${account.label}: ${status?.loggedIn ? 'authenticated' : !status || status.probeFailed ? 'status unknown' : 'not authenticated'}`}
                   >
                     {account.label.toUpperCase()} [{short}]
                   </Pill>

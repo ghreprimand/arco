@@ -18,12 +18,12 @@ async function withFakeCodex(output: string, exitCode: number, run: () => Promis
 
 test('a "Not logged in" answer is reported as signed out', { skip: process.platform === 'win32' }, async () => {
   await withFakeCodex('Not logged in', 1, async () => {
-    assert.equal((await probeCodexLoggedIn()).loggedIn, false);
+    assert.equal((await probeCodexLoggedIn()).state, 'signed-out');
   });
 });
 
 test('a "Logged in using ChatGPT" answer is reported as signed in', { skip: process.platform === 'win32' }, async () => {
   await withFakeCodex('Logged in using ChatGPT', 0, async () => {
-    assert.equal((await probeCodexLoggedIn()).loggedIn, true);
+    assert.equal((await probeCodexLoggedIn()).state, 'signed-in');
   });
 });

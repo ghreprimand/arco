@@ -2343,7 +2343,7 @@ function CodexProfilesSection() {
               )}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                 <span style={{ fontSize: '10px', color: loggedIn ? 'var(--color-accent-primary-dim)' : 'var(--color-warning-dim)', fontFamily: 'var(--font-body)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {loggedIn ? `Authenticated${status?.email ? ` · ${status.email}` : ''}` : (status?.error || 'not authenticated')}
+                  {loggedIn ? `Authenticated${status?.email ? ` · ${status.email}` : ''}` : status?.probeFailed || !status ? 'Status unknown' : (status.error || 'not authenticated')}
                 </span>
                 <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
                   {saved && !editing && (
@@ -2473,6 +2473,7 @@ function ProviderRow({ label, provider, status, loginPending, onLogin, variant, 
       const target = endpoint ? ` at ${endpoint}` : '';
       return status?.error ? `${missing}${target}: ${status.error.slice(0, 60)}` : `${missing}${target}`;
     }
+    if (provider === 'codex' && (!status || status.probeFailed)) return 'Status unknown. Check again in Connections.';
     if (usesOpenAiApiKey) return 'OPENAI_API_KEY fallback active';
     if (provider === 'codex' && status?.apiProvider === 'chatgpt-oauth') {
       return status?.email ? `${status.email} · ChatGPT OAuth` : 'ChatGPT OAuth';

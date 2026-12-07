@@ -932,6 +932,13 @@ Default `unicode61` tokenizer (no stopwords - 'added' / 'fix' / 'the' all retain
 
 ## Codex
 
+The Codex indicator and sign-in settings show **Status unknown** when the CLI
+check cannot finish or its reply has no verdict. Use **Connections > Codex >
+Check connection** to check the default account and configured profiles again.
+Each account reports its own status. **LOG IN** remains available if needed.
+A confirmed sign-out and a sign-in failure during a turn still have their own
+recovery instructions.
+
 App-server ignores a late turn/start acknowledgement after that turn has ended. Generated images finish saving and emit their artifact and terminal tool status before the turn settles. Enabled registry servers are passed to app-server as well as exec; changing a launch definition recycles the app-server child before its next turn.
 
 Context-window and code-mode metadata use the selected account home first, then `CODEX_HOME`, then the CLI default home. MAX therefore reads the same account metadata as the spawned CLI. Concurrent Native, Codex and Cursor catalog refreshes share the complete fallback result: unavailable catalogs return their last snapshot or an empty result for the normal picker fallback.

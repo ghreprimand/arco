@@ -35,7 +35,9 @@ export function UsageBar({ usage }: Props) {
   });
   const claudeConfig = (activeConfig?.primaryProvider ?? 'claude') === 'claude' ? activeConfig : undefined;
   const claudeTransport = selectedClaudeTransport(claudeConfig?.claudeTransport, settings?.claude?.transport, claudeConfig?.ultracode);
-  const codexAccount = activeConfig?.primaryProvider === 'codex' ? activeConfig.providerAccountRef : undefined;
+  const codexAccount = activeConfig?.primaryProvider === 'codex'
+    ? activeConfig.providerAccountRef ?? authStatus?.codex?.accountStatuses?.[0]?.id
+    : undefined;
   const claudeAccount = claudeTransport === 'native' ? claudeConfig?.providerAccountRef : undefined;
   const input = { auth: authStatus, capabilities, claudeTransport, codexAccount, claudeAccount };
   // An enabled provider keeps its slot whatever its state; a disabled one

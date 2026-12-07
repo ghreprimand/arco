@@ -82,6 +82,10 @@ export const configuration: Section[] = [
   <Code>CHECK SERVER</Code> explains starting the local service and checking
   its endpoint address.
   </p>
+  <p>For Codex, <strong>Status unknown</strong> means the CLI could not
+  confirm the sign-in. Choose <strong>Check connection</strong> under Codex in
+  Connections. The default account and named profiles show separate results.
+  You can still use <Code>LOG IN</Code> when needed.</p>
   <Sub>Settings layers</Sub>
   <p>Settings cascade in this order, later layers overriding earlier ones:</p>
   <ol>
