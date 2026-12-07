@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Keep saved worker turns steady while history loads by showing each turn duration once when switching workers.
+
 - Gemini can create Arco board tasks whose titles or notes mention automation. Scheduling permission requests remain restricted.
 
 - Show Codex sign-in status as unknown when its CLI check cannot determine the status. Keep this separate from a confirmed sign-out for the default account and each named profile.

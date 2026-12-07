@@ -160,6 +160,20 @@ test('a complete saved answer supersedes a cached prefix or suffix and keeps a n
   assert.deepEqual(mergeWorkerHistory([live], [saved]), [{ ...saved, content: 'one two three four', eventEndSeq: 13, isStreaming: true }]);
 });
 
+test('history pages keep one turn duration and the existing row identity', () => {
+  const stamp = msg('legacy-turn', 100, { role: 'system', content: '[TURN · 1.2s]' });
+  const saved = { ...stamp, id: 'history-10', eventSeq: 10 };
+  const another = { ...saved, id: 'history-15', eventSeq: 15, timestamp: 105 };
+  const page = indexWorkerPage({ from: 10, before: 16, rows: [saved, another], turnStarts: [] });
+  const indexed = placeWorkerHistoryRows([stamp], [{ ...page, loaded: false }]);
+  assert.deepEqual(indexed.messages.map(row => row.id), ['legacy-turn', 'history-15']);
+  assert.equal(indexed.positions.get(stamp.id)?.placeholder, false);
+  const merged = mergeWorkerHistory([stamp], [saved, another]);
+  assert.deepEqual(merged, [{ ...stamp, eventSeq: 10 }, another]);
+  const live = { ...stamp, content: '[TURN · 1.2s · 25 tok/s]', eventSeq: 10 };
+  assert.deepEqual(mergeWorkerHistory([live], [saved, another]), [live, another]);
+});
+
 test('scrolling requests an uncached interior page and leaves manual expansion at the cutoff', () => {
   const prompt = (seq: number) => msg(String(seq), seq, { eventSeq: seq, role: 'user' });
   const page = (from: number, before: number, rows: ChatMessage[]) => ({

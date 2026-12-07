@@ -1173,6 +1173,7 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
               content: `[TURN · ${label}${decode !== null ? ` · ${formatTokPerSec(decode)} tok/s` : ''}]`,
               isStreaming: false,
               timestamp: endedAt,
+              eventSeq: (msg as { seq?: number }).seq,
             });
           }
           pendingGenSpeed.delete(msg.workflowId);

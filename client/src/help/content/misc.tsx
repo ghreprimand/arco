@@ -1755,7 +1755,7 @@ export const miscHelp: Record<string, HelpEntry> = {
     body: (
       <>
         <p>Scroll through the 24 hours of saved turns ending at the newest saved turn in a standard cluster member.
-          Select <C>Load earlier turns</C> at a gap beyond that window. Select it again for the preceding page.
+          Select <C>Load earlier turns</C> at a gap beyond that window. Select it again for the preceding page. A turn shows one duration line while saved turns load.
           A large turn may span several pages.</p>
         <p><C>LOAD EARLIER MESSAGES</C> loads the next older page of provider session messages.</p>
       </>

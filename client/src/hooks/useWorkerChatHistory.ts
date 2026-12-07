@@ -54,6 +54,12 @@ function mergeRanges(ranges: Range[], next: Range): Range[] {
   return merged;
 }
 
+function turnStamp(row: ChatMessage): string | undefined {
+  if (row.role === 'system' && row.content.length <= 80 && row.content.startsWith('[TURN · ') && row.content.endsWith(']')) {
+    return `turn:${row.timestamp}:${row.content}`;
+  }
+}
+
 function rowKey(row: ChatMessage): string {
   if (row.operatorQuestion) return row.id;
   if (row.role === 'system' && row.content.startsWith('[REVIEW')) {
@@ -87,7 +93,17 @@ export function mergeWorkerHistory(live: ChatMessage[], earlier: ChatMessage[]):
   if (!earlier.length) return live;
   const other = new Map<string, ChatMessage>();
   const replies = new Map<string, ChatMessage[]>();
-  for (const row of [...earlier, ...live]) {
+  // Old cached duration rows lack an event sequence. Match only that format
+  // by its timestamp and text, keeping the cached row ID for the viewport.
+  const savedStamps = new Map<string, number>();
+  for (const row of earlier) {
+    const stamp = turnStamp(row);
+    if (stamp && row.eventSeq !== undefined) savedStamps.set(stamp, row.eventSeq);
+  }
+  for (const message of [...earlier, ...live]) {
+    const stamp = message.eventSeq === undefined ? turnStamp(message) : undefined;
+    const eventSeq = stamp ? savedStamps.get(stamp) : undefined;
+    const row = eventSeq === undefined ? message : { ...message, eventSeq };
     if (row.role === 'assistant' && !row.toolUse && row.eventSeq !== undefined) {
       const phase = row.phase ?? 'passthrough';
       const group = replies.get(phase) ?? [];
@@ -156,7 +172,7 @@ export function workerRowEstimate(row: ChatMessage): number {
 
 export function indexWorkerPage(page: Page): IndexedPage {
   return { from: page.from, before: page.before, positions: page.rows.map(row => ({
-    row: { id: row.id, role: row.role, content: '', isStreaming: false, timestamp: row.timestamp,
+    row: { id: row.id, role: row.role, content: turnStamp(row) ? row.content : '', isStreaming: false, timestamp: row.timestamp,
       eventSeq: row.eventSeq, turnStartedAt: row.turnStartedAt, queueKind: row.queueKind },
     height: workerRowEstimate(row),
     handoffSeed: row.role === 'user' && isHandoffSeed(row.content),
@@ -178,12 +194,15 @@ export function placeWorkerHistoryRows(messages: ChatMessage[], indexed: (Indexe
   for (const row of messages) {
     retained.set(row.id, row);
     if (row.eventSeq !== undefined) retained.set(`${row.role}:${row.eventSeq}`, row);
+    const stamp = turnStamp(row);
+    if (stamp) retained.set(stamp, row);
   }
   const placeholders: ChatMessage[] = [];
   for (const page of indexed) {
     for (const { row, height, handoffSeed } of page.positions) {
       if (row.eventSeq! < page.from) continue;
-      const cached = retained.get(row.id) ?? retained.get(`${row.role}:${row.eventSeq}`);
+      const stamp = turnStamp(row);
+      const cached = retained.get(row.id) ?? retained.get(`${row.role}:${row.eventSeq}`) ?? (stamp ? retained.get(stamp) : undefined);
       if (page.loaded && !cached) continue;
       if (!cached && !positions.has(row.id)) placeholders.push(row);
       positions.set(cached?.id ?? row.id, { before: page.before, height, handoffSeed, placeholder: !cached, loaded: page.loaded });

@@ -299,6 +299,8 @@ export const clusters: Section[] = [
   A large turn may span several pages. Select <Code>Read full saved message</Code>
   on a long message. Use <Code>Previous part</Code> and <Code>Next part</Code>.
   </p>
+  <p>Turn duration appears once while saved turns load.
+  </p>
   <p>
   Expand <Code>PRIOR SESSIONS</Code> to read earlier sessions.
   </p>
