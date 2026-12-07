@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Run Creative writing critique from SKILLS to review prose, scripts, branching dialogue and site copy without changing the originals.
+
 - Let ordinary Gemini tool requests follow AUTO or SAFE when their titles or inputs mention scheduling, including Git commits and peer mail. The built-in scheduling command and identified scheduling permission requests remain restricted.
 
 - Pause incoming peer mail and automatic mail pickup for a cluster member with DISABLE. ENABLE restores delivery of queued mail.

@@ -29,11 +29,12 @@ import { canonicalSkillKey, readSkillUsage } from './skillUsage.js';
 import { arcoHome } from './arcoHome.js';
 import { APP_VERSION } from './appVersion.js';
 import { ARCHITECTURE_REVIEW_SKILL } from './architectureSkill.js';
+import { CREATIVE_WRITING_CRITIQUE_SKILL } from './creativeWritingCritiqueSkill.js';
 import { PROPORTIONATE_TESTING_SKILL } from './proportionateTestingSkill.js';
 
 import { THIRD_PARTY_SKILL_FILES } from './thirdPartySkills.js';
 
-const ARCO_BUILTIN_SKILLS = [ARCHITECTURE_REVIEW_SKILL, PROPORTIONATE_TESTING_SKILL];
+const ARCO_BUILTIN_SKILLS = [ARCHITECTURE_REVIEW_SKILL, PROPORTIONATE_TESTING_SKILL, CREATIVE_WRITING_CRITIQUE_SKILL];
 
 export type SkillScope = 'project' | 'global';
 export interface SkillRef { scope: SkillScope; slug: string }

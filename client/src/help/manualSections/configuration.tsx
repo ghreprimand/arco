@@ -568,8 +568,8 @@ export const configuration: Section[] = [
   <p>Built-ins are on by default. Settings lists each with an OPERATOR or MODEL
   badge and can turn each off. A project or
   global skill with the same name replaces the built-in. EDITABLE COPY saves
-  the skill and its supporting files for editing. Operator-run skills also
-  accept a slash form of the same name; Architecture review accepts{' '}
+  the skill and its supporting files for editing. To run a built-in, use RUN
+  in the composer. Architecture review also accepts{' '}
   <Code>/improve-codebase-architecture</Code>.</p>
   <ul>
     <li><Code>Architecture review</Code> - Use when looking for places where the code is harder to change than it needs to be; the agent reports candidates and changes no code.</li>
@@ -578,6 +578,7 @@ export const configuration: Section[] = [
     <li><Code>wait-what</Code> - Use when the last message did not land and needs a re-pitch.</li>
     <li><Code>retro</Code> - Use to run a retrospective on a coding session.</li>
     <li><Code>code-review</Code> - Review a specific diff against project standards and a supplied spec or linked board task and plan. The agent reports findings without changing files.</li>
+    <li><Code>Creative writing critique</Code> - Give the conversation a passage or file to review and any voice samples you approve. Choose SKILLS, BUILT-IN, then RUN beside Creative writing critique. It suggests small edits to prose, scripts, branching dialogue and site copy without changing the original.</li>
     <li><Code>grilling</Code> - Use when stress-testing a plan, decision or idea (model-invoked).</li>
     <li><Code>domain-modeling</Code> - Use when discussing terminology or writing or editing a glossary or ADR (model-invoked).</li>
     <li><Code>proportionate-testing</Code> - Arco's MODEL skill for choosing how much to test: one test per real fault, one happy-path browser check per journey, and approval before new suites, gates, tooling or CI checks. It sets scope; tdd describes how to write one test. The operator's instructions take priority.</li>

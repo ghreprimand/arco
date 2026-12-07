@@ -20,8 +20,11 @@ test('built-ins expose model skills and their read-only supporting files', async
     assert.match(`${prompt.systemPrompt ?? ''}\n${prompt.appendSystemPrompt ?? ''}`, /name="domain-modeling"/);
   }
   for (const name of ['grilling', 'domain-modeling', 'tdd', 'diagnosing-bugs', 'codebase-design', 'prototype', 'writing-for-agents']) assert.match(manifest, new RegExp(`name="${name}"`));
-  for (const name of ['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'code-review', 'architecture-review']) assert.doesNotMatch(manifest, new RegExp(`name="${name}"`));
+  for (const name of ['grill-me', 'grill-with-docs', 'wait-what', 'retro', 'code-review', 'architecture-review', 'Creative writing critique']) assert.doesNotMatch(manifest, new RegExp(`name="${name}"`));
   assert.equal(catalog.builtin.find((s) => s.slug === 'code-review')?.operatorOnly, true);
+  const critique = catalog.builtin.find((s) => s.slug === 'creative-writing-critique');
+  assert.equal(critique?.operatorOnly, true);
+  assert.equal(critique?.path, undefined);
   const model = catalog.builtin.find((s) => s.slug === 'domain-modeling')!;
   assert.match(readFileSync(model.path!, 'utf8'), /GLOSSARY/);
   assert.match(skills.readBuiltinVirtualFile(join(model.path!, '..', 'GLOSSARY-FORMAT.md'))!, /Glossary/i);

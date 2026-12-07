@@ -771,7 +771,7 @@ export const composerHelp: Record<string, HelpEntry> = {
   },
   'composer.skills.run-builtin': {
     title: 'RUN a built-in skill',
-    body: <p><C>RUN</C> sends one message that runs the built-in skill in this conversation. Select <C>code-review</C> to review a specific diff against the project standards and its spec; it reports findings without changing files. Architecture review is the special case: Arco first measures the project (largest files, files changed most often, files no test covers, files with many exports, and recorded decisions), then the agent writes a candidates report to the artifacts and changes no code; open the report in OUTPUTS and select <C>CANDIDATES</C>.</p>,
+    body: <p><C>RUN</C> sends one message that runs the built-in skill in this conversation. Select <C>code-review</C> to review a specific diff against the project standards and its spec; it reports findings without changing files. For Creative writing critique, give the conversation a passage or file and any voice samples you approve before choosing RUN. It suggests small edits without changing the original. Architecture review is the special case: Arco first measures the project (largest files, files changed most often, files no test covers, files with many exports, and recorded decisions), then the agent writes a candidates report to the artifacts and changes no code; open the report in OUTPUTS and select <C>CANDIDATES</C>.</p>,
     manualSection: 'skills',
   },
   'composer.skills.copy-builtin': {
