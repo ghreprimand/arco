@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { CodexLateCommandLine, runningCodexCommand } from './CodexLateCommand';
 import { ContextMeter } from './ContextMeter';
 import { PrimaryStatus } from './PrimaryStatus';
@@ -48,7 +49,7 @@ interface Props {
   onAttachPlan?: (planId: string) => void;
   onAttachToCluster?: (body: string) => void;
   onCancel: () => void;
-  onCancelQueued: (clientMessageId: string) => void;
+  onCancelQueuedForMember: (workflowId: string, clientMessageId: string) => void;
   onUpload: (file: File) => Promise<UploadResult>;
   onLoadEarlier?: () => void;
   // Slice 6a — primitive callbacks threaded from App.tsx, all keyed on this
@@ -93,7 +94,7 @@ export function MemberPane({
   onAttachPlan,
   onAttachToCluster,
   onCancel,
-  onCancelQueued,
+  onCancelQueuedForMember,
   onUpload,
   onLoadEarlier,
   onReview,
@@ -108,6 +109,10 @@ export function MemberPane({
   onTranscriptSend,
   onReviewViaMember,
 }: Props) {
+  const workflowId = job.id;
+  const onCancelQueued = useCallback((clientMessageId: string) => {
+    onCancelQueuedForMember(workflowId, clientMessageId);
+  }, [onCancelQueuedForMember, workflowId]);
   const settings = useAppStore((s) => s.settings);
   const accountBadge = accountBadgeForJob(job, settings);
   // Mobile view: the phone header names the member and its state, so this

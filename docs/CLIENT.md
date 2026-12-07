@@ -614,6 +614,8 @@ Scan `displayMessages` for `[HANDOFF U+2014` and spawn-suffix prefixes. If found
 
 ### Peer message rows + role display (2026-05-11)
 
+Cluster conversation rows keep their queue-cancel callback stable across background updates. The member pane binds it to the workflow it displays. Only handoff and spawn seed rows subscribe to the latest seed lookup, so ordinary messages avoid scanning the saved transcript.
+
 `ChatMessage` carries `targetWorkflowId?: string` on `peer-sent` rows - the full recipient workflowId, set in the `peer_message_sent` WS handler (now in `ws/handleServerMessage.ts`). `PeerMessageBlock` in `ChatMessage.tsx` looks up the relevant peer in the cluster store (recipient for sent rows via `targetWorkflowId`; sender for received rows via `senderWorkflowId`) and renders `displayName (role)` instead of an 8-char wfid prefix. The lookup is reactive on rename / re-role. ** peer->task bridge:** `PeerMessageBlock` accepts an `onMakeTask(content, fromWorkflowId)` prop so a delivered peer message in the transcript can be promoted to a board task; `ChatPanel` supplies the callback (`onMakeTaskFromPeer`) only when the member's cluster board is attached (`taskBoardMode !== 'none'`), anchoring the task at the first member's cwd.
 
 Implementation note: the selector reads the full `clusters` map (`useAppStore((s) => s.clusters)`) and the derivation runs through `useMemo` keyed on `[clusters, lookupWfid]`. Selecting a fresh-object literal each render (`s => ({ name, role })`) re-runs the memo every commit and triggers an infinite update loop - keep the selector pointing at the referentially-stable map.

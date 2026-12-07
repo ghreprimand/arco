@@ -718,7 +718,7 @@ ${scopeBody}
               clusterId={activeClusterId}
               onSendToMember={(workflowId, content, attachments, kind, primitive, pickedSkills, automaticKind) => sendMessage(workflowId, content, attachments, kind, primitive, pickedSkills, automaticKind)}
               onCancelMember={(workflowId) => cancel(workflowId)}
-              onCancelQueuedForMember={(workflowId, clientMessageId) => cancelQueuedMessage(workflowId, clientMessageId)}
+              onCancelQueuedForMember={cancelQueuedMessage}
               onUpload={uploadFile}
               onLoadEarlier={(workflowId) => loadEarlierMessages(workflowId)}
               onBroadcast={broadcastToCluster}

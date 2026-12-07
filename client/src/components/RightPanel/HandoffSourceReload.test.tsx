@@ -33,6 +33,21 @@ test('HANDOFFS shows the saved source after tail-only hydration with no seed loa
   await act(async () => root.render(<><section id="older"><ChatMessage message={older} jobId="reloaded" /></section><section id="latest"><ChatMessage message={latest} jobId="reloaded" /></section></>));
   assert.doesNotMatch(document.getElementById('older')!.textContent!, /From Earlier tab/);
   assert.match(document.getElementById('latest')!.textContent!, /From Earlier tab/);
+  const ordinary = { id: 'ordinary', role: 'user', content: 'Continue the task.', timestamp: 1, isStreaming: false } as const;
+  const messages = [older, latest, ordinary];
+  let seedLookups = 0;
+  const findLast = messages.findLast.bind(messages);
+  messages.findLast = (...args: Parameters<typeof findLast>) => {
+   seedLookups++;
+   return findLast(...args);
+  };
+  await act(async () => {
+   useAppStore.setState({ jobs: { reloaded: { ...job, messages } } });
+   root.render(<ChatMessage key={ordinary.id} message={ordinary} jobId="reloaded" />);
+  });
+  seedLookups = 0;
+  await act(async () => useAppStore.setState({ connected: !useAppStore.getState().connected }));
+  assert.equal(seedLookups, 0, 'unrelated store changes must not trigger history scans for ordinary rows');
   const failed = { ...latest, id: 'failed', handoffSourceKey: undefined };
   await act(async () => {
    useAppStore.setState({ jobs: { reloaded: { ...job, messages: [older, failed] } } });

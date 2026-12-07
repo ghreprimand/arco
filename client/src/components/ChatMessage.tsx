@@ -278,9 +278,20 @@ interface Props {
   onRetryMessage?: (text: string, attachments?: string[]) => void;
 }
 
+function SeedMessage({ message, jobId, Pill }: {
+  message: ChatMessageType;
+  jobId?: string;
+  Pill: typeof HandoffSeedPill | typeof SpawnSeedPill;
+}) {
+  const isLatest = useAppStore(s => {
+    const messages = jobId ? s.jobs[jobId]?.messages : undefined;
+    return !!messages && latestHandoffSeed(messages)?.id === message.id;
+  });
+  return <Pill content={message.content} workflowId={isLatest ? jobId : undefined} />;
+}
+
 function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile, preserveLineBreaks = false, writtenFiles, onCancelQueued, onMakeTask, presentation = 'workbench', retryText, retryAttachments, onEditMessage, onRetryMessage }: Props) {
   const isAntigravity = useAppStore(s => !!jobId && s.jobs[jobId]?.config.primaryProvider === 'antigravity-cli');
-  const latestSeedId = useAppStore(s => jobId ? latestHandoffSeed(s.jobs[jobId]?.messages ?? [])?.id : undefined);
   const batchQuestionClosed = useAppStore((s) => {
     const job = jobId ? s.jobs[jobId] : undefined;
     const ask = parseAskNotice(message.content);
@@ -373,10 +384,10 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
   // differs: handoff has a stable `[HANDOFF — ...]` prefix; spawn has a stable
   // `\n\n---\n\n(New direction|Acknowledge with "READY")` suffix.
   if (message.role === 'user' && isHandoffSeed(message.content)) {
-    return <HandoffSeedPill content={message.content} workflowId={message.id === latestSeedId ? jobId : undefined} />;
+    return <SeedMessage message={message} jobId={jobId} Pill={HandoffSeedPill} />;
   }
   if (message.role === 'user' && isSpawnSeed(message.content)) {
-    return <SpawnSeedPill content={message.content} workflowId={message.id === latestSeedId ? jobId : undefined} />;
+    return <SeedMessage message={message} jobId={jobId} Pill={SpawnSeedPill} />;
   }
 
   // Long operator pastes auto-collapse into an expandable pill so a single

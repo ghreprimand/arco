@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Reduce typing and scrolling delays in long cluster conversations while other members stream.
+
 - Keep the workspace readable during reconnects. The header shows background syncing and tabs that could not be restored. Returning focus no longer interrupts a connection attempt.
 
 - Run Creative writing critique from SKILLS to review prose, scripts, branching dialogue and site copy without changing the originals.

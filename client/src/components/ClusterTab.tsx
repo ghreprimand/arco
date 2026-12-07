@@ -1140,7 +1140,7 @@ export function ClusterTab({
                       onAttachPlan={!cluster.research && onAttachPlanToMember ? (planId) => onAttachPlanToMember(focusedMember.workflowId, planId) : undefined}
                       onAttachToCluster={!cluster.research && onSetClusterPlan ? (body) => onSetClusterPlan(clusterId, body) : undefined}
                       onCancel={() => onCancelMember(focusedMember.workflowId)}
-                      onCancelQueued={(cid) => onCancelQueuedForMember(focusedMember.workflowId, cid)}
+                      onCancelQueuedForMember={onCancelQueuedForMember}
                       onUpload={onUpload}
                       onLoadEarlier={onLoadEarlier ? () => onLoadEarlier(focusedMember.workflowId) : undefined}
                       onReview={
