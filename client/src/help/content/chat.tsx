@@ -62,7 +62,7 @@ export const chatHelp: Record<string, HelpEntry> = {
       to end of line; the box grows with your
       message and then scrolls. Accepts text plus attachments (not in Incognito); skills and
       project actions stay Agent-only. Send is disabled while a response is running; use
-      Stop response to cancel it. SEND also waits for all pending attachment uploads.</p>,
+      Stop response to cancel it. Pasted images show a thumbnail with Uploading status. SEND waits for remaining uploads. Remove a pending attachment to leave it out.</p>,
   },
   'chat.send': {
     title: 'Send message', manualSection: 'chat-mode',

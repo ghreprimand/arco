@@ -198,3 +198,61 @@ test('scrolling requests an uncached interior page and leaves manual expansion a
   assert.equal(after.messages.find(row => row.id === '50')?.content, '50');
   assert.equal(nextWorkerViewportPage([after.positions.get('50')], new Set()), undefined);
 });
+
+test('overlapping composer uploads keep their previews and results with the originating draft', async (t) => {
+  const { useAppStore } = await import('./appStore.js');
+  const { uploadComposerFiles } = await import('../components/composer/useAttachmentUpload.js');
+  type UploadResult = import('../utils/uploadAttachment.js').UploadResult;
+  const store = useAppStore.getState();
+  const origin = 'upload-origin';
+  const other = 'upload-other';
+  const privateChat = 'upload-incognito';
+  const config = { name: 'Fixture', workingDirectory: '/fixture', primaryProvider: 'claude', primaryModel: 'sonnet', primaryEffort: 'low', skipPermissions: false } as const;
+  store.createJob(origin, config);
+  store.createJob(other, config);
+  store.createJob(privateChat, { ...config, kind: 'chat', incognito: true });
+  t.after(() => [origin, other, privateChat].forEach(id => store.removeJob(id)));
+  const file = (name: string) => new File(['fixture'], name, { type: 'image/png' });
+  const calls = new Map<string, (result: UploadResult) => void>();
+  const upload = (f: File) => new Promise<UploadResult>(resolve => calls.set(f.name, resolve));
+  const ready = (filename: string) => ({ ok: true, fileId: filename, filename, path: '/fixture/' + filename } as const);
+
+  const first = uploadComposerFiles(origin, [file('keep.png'), file('skip.png')], upload, true);
+  const second = uploadComposerFiles(origin, [file('remove.png')], upload, true);
+  const third = uploadComposerFiles(origin, [file('fail.png')], upload, true);
+  const initial = useAppStore.getState().attachmentUploads[origin].pending;
+  assert.equal(initial.length, 4);
+  assert.ok(initial.every(item => item.previewUrl?.startsWith('blob:')));
+  assert.equal(useAppStore.getState().attachments[origin], undefined);
+  store.setActiveJob(other);
+  assert.equal(useAppStore.getState().attachmentUploads[other], undefined);
+
+  store.finishAttachmentUpload(origin, initial[1]);
+  store.finishAttachmentUpload(origin, initial[2]);
+  calls.get('remove.png')!(ready('remove.png'));
+  await second;
+  assert.ok(useAppStore.getState().attachmentUploads[origin].pending.includes(initial[0]));
+  assert.equal(useAppStore.getState().attachments[origin], undefined);
+
+  calls.get('keep.png')!(ready('keep.png'));
+  calls.get('fail.png')!({ ok: false, error: 'Upload refused' });
+  await Promise.all([first, third]);
+  assert.equal(calls.has('skip.png'), false);
+  assert.deepEqual(useAppStore.getState().attachments[origin]?.map(a => [a.path, a.previewUrl]), [
+    ['/fixture/keep.png', initial[0].previewUrl],
+  ]);
+  assert.deepEqual(useAppStore.getState().attachmentUploads[origin], { pending: [], error: 'Upload refused' });
+  for (const item of initial.slice(1)) await assert.rejects(fetch(item.previewUrl!));
+  assert.equal(useAppStore.getState().attachments[other], undefined);
+  await uploadComposerFiles(privateChat, [file('private.png')], upload, true);
+  assert.equal(calls.has('private.png'), false);
+
+  const closing = uploadComposerFiles(origin, [file('closing.png')], upload, true);
+  const preview = useAppStore.getState().attachmentUploads[origin].pending[0].previewUrl;
+  store.removeJob(origin);
+  calls.get('closing.png')!(ready('closing.png'));
+  await closing;
+  assert.equal(useAppStore.getState().attachmentUploads[origin], undefined);
+  assert.equal(useAppStore.getState().attachments[origin], undefined);
+  await assert.rejects(fetch(preview!));
+});

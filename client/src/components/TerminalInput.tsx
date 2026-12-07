@@ -1,3 +1,5 @@
+import { PendingAttachments } from './composer/PendingAttachments';
+import { useAttachmentUpload } from './composer/useAttachmentUpload';
 import { useClaudeNativeCatalogFor } from '../hooks/useClaudeNativeCatalog';
 import { MobileQuestionBar } from './MobileQuestionBar';
 import { DirectorContinuePrompt } from './DirectorContinuePrompt';
@@ -409,12 +411,9 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
   // via a local blob URL. Revocation happens inside store actions so the URL
   // outlives the component lifecycle (tab switches remount TerminalInput).
   const attachments: DraftAttachment[] = useAppStore((s) => s.attachments[job.id] ?? EMPTY_ATTS);
-  const addAttachment = useAppStore((s) => s.addAttachment);
   const removeAttachmentAction = useAppStore((s) => s.removeAttachment);
   const clearAttachments = useAppStore((s) => s.clearAttachments);
   const addMessage = useAppStore((s) => s.addMessage);
-  const [pendingUploads, setPendingUploads] = useState(0);
-  const uploading = pendingUploads > 0;
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   // Mobile view (docs/CLIENT.md "Mobile view"): one thumb row holds the
   // draft, the options button and SEND or STEER; everything else is behind
@@ -423,7 +422,6 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
   const [phoneOptions, setPhoneOptions] = useState(false);
   const toolbarOneLine = useLayoutRange() !== 'standard' && !phone;
   const toolbarHidden = useToolbarOverflow(toolbarRef, toolbarOneLine, TOOLBAR_KEEP);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   // One-shot choices stay with the draft, including EDIT replies for inactive tabs.
   const draftSkillPicks = useDraftStore(s => s.queueEditSkills[job.id]);
   type NamedSkillPick = DraftSkillPick & { name: string };
@@ -711,39 +709,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
   // change by clearing height first (forces scrollHeight to reflect the
   // shrunken content) then snapping to scrollHeight, capped.
 
-  // Note: no component-level URL revocation. Preview URLs are created in
-  // `uploadAndAppend` and revoked in the store's removeAttachment /
-  // clearAttachments / removeJob actions. That decouples URL lifetime from
-  // React remounts, so a tab switch (which unmounts this component) no
-  // longer kills previews for staged-but-not-sent attachments.
-
-  const uploadAndAppend = useCallback(async (files: File[]) => {
-    if (files.length === 0) return;
-    setPendingUploads((count) => count + 1);
-    setUploadError(null);
-    const failed: string[] = [];
-    try {
-      for (const file of files) {
-        const result = await onUpload(file);
-        if (!result.ok) {
-          failed.push(result.error);
-          continue;
-        }
-        const isImage = file.type.startsWith('image/');
-        addAttachment(job.id, {
-          filename: result.filename,
-          path: result.path,
-          isImage,
-          ...(isImage && { previewUrl: URL.createObjectURL(file) }),
-        });
-      }
-    } catch (error) {
-      failed.push(error instanceof Error ? error.message : String(error));
-    } finally {
-      setPendingUploads((count) => count - 1);
-    }
-    if (failed.length > 0) setUploadError(failed.join(' · '));
-  }, [onUpload, addAttachment, job.id]);
+  const { pending, uploading, uploadError, setUploadError, uploadAndAppend } = useAttachmentUpload(job.id, onUpload);
 
   // Listen for app-wide drops (DragOverlay dispatches this event). Also
   // handle direct drops on the input area.
@@ -1115,7 +1081,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
       )}
 
       {/* Attachments bar */}
-      {attachments.length > 0 && (
+      {(attachments.length > 0 || pending.length > 0) && (
         <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap' }}>
           {attachments.map((a, i) => (
             <span
@@ -1156,6 +1122,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
               </button>
             </span>
           ))}
+          <PendingAttachments jobId={job.id} pending={pending} />
         </div>
       )}
 

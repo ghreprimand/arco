@@ -279,6 +279,7 @@ export class VoiceExecutor {
         const t = this.draftTarget(); if (typeof t === 'string') return t;
         if (command.target && resolveVoiceTarget(command.target, this.context(), true).every((target) => target.id !== t.id)) return 'The named recipient differs from the draft recipient. Start a new message to change recipients.';
         if (s.jobs[t.id]?.compacting) return 'This workflow is compacting. Your draft has been kept.';
+        if (s.attachmentUploads[t.id]?.pending.length) return 'Attachments are still uploading. Your draft has been kept.';
         const content = readDraft(t.id).trim();
         if (!content) return 'There is no draft to send.';
         const attachments = s.attachments[t.id]?.map((a) => a.path);

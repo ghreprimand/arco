@@ -35,8 +35,7 @@ export function submitComposer({ kind, compactAvailable, queuesCompact, isCompac
     // receive a turn until the summary lands. The takeover overlay + greyed
     // send already signal this; this is the hard guard.
     if (isCompacting) return;
-    // A paste still uploading isn't staged yet — sending now would ship the
-    // text without the image and leave the chip staged for the NEXT message.
+    // A pending thumbnail has no server path yet. Keep it with this draft.
     if (uploading) return;
     const trimmed = readDraft().trim();
     if (!trimmed && attachments.length === 0) return;

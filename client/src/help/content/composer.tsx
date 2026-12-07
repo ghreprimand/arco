@@ -67,6 +67,9 @@ export const composerHelp: Record<string, HelpEntry> = {
           sending a turn.
         </p>
         <p>
+          Pasted images show a thumbnail with Uploading status. SEND waits for the remaining uploads. Remove a pending attachment to leave it out.
+        </p>
+        <p>
           While the agent is busy, the composer routes to a queue:{' '}
           <C>Enter</C> queues as <strong>steer</strong> (do this now);{' '}
           <C>Alt+Enter</C> queues as <strong>follow-up</strong> (after the

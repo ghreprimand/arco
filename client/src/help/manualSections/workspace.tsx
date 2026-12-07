@@ -379,7 +379,7 @@ export const workspace: Section[] = [
   <p>Existing draft text is kept, with the pending text appended after a blank line. Selected skills merge with the tab&apos;s existing choices without duplicates and stay with that tab across navigation. Resending applies each skill once. If the message was delivered first, Arco says Already sent, nothing to edit and leaves the draft unchanged. Editing requires a connection.</p>
   <p>While busy, SEND or Enter keeps the restored kind. Alt+Enter chooses follow-up; INTERRUPT &amp; SEND or Ctrl/Cmd+Enter chooses interrupt where available. If the worker is idle, the message starts an ordinary turn. Sending or clearing the draft clears the EDITING marker.</p>
 
-  <p>Attachment uploads require the upload folder to be a real folder, not a link. SEND waits until all attachment upload batches finish. A second paste or drop does not release that guard early.</p>
+  <p>Attachment uploads require the upload folder to be a real folder, not a link. Pasted images show a thumbnail with Uploading status. SEND waits for the remaining uploads. Remove a pending attachment to leave it out of the draft.</p>
       <p>While Genesis moves conversation storage, new messages are refused before acknowledgement. Wait for the active folder to be ready, then resend. STOP does not interrupt this storage move.</p>
   <p>Follow-ups are associated with the turn that actually receives them. Inputs dispatched together stay together in restored context and reviews. Steering retains its delivery position; a late acknowledgement does not move it into a newer turn.</p>
         <p>

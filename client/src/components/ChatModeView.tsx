@@ -1,3 +1,5 @@
+import { PendingAttachments } from './composer/PendingAttachments';
+import { useAttachmentUpload } from './composer/useAttachmentUpload';
 import { FileExplorer } from './FileExplorer';
 import { DialogShell } from './DialogShell';
 import { PhoneUploadButton } from './PhoneUpload';
@@ -49,9 +51,6 @@ export function ChatModeView({ job, onRenameWorkflow, onSend, onCancel, onLoadEa
   const clearAttachments = useAppStore((s) => s.clearAttachments);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [pendingUploads, setPendingUploads] = useState(0);
-  const uploading = pendingUploads > 0;
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const streaming = job.messages.some((m) => m.isStreaming);
   const busy = job.busy === true || streaming;
   const provider = (job.config.primaryProvider ?? 'claude') as ProviderName;
@@ -97,37 +96,7 @@ export function ChatModeView({ job, onRenameWorkflow, onSend, onCancel, onLoadEa
     if (el.style.overflowY !== overflow) el.style.overflowY = overflow;
   }, [draft, boxMin, boxMax]);
 
-  const uploadAndAppend = useCallback(async (files: File[]) => {
-    if (files.length === 0) return;
-    if (!canAttach) {
-      setUploadError('Attachments are off in incognito: nothing was attached.');
-      return;
-    }
-    setPendingUploads((count) => count + 1);
-    setUploadError(null);
-    const failed: string[] = [];
-    try {
-      for (const file of files) {
-        const result = await onUpload(file);
-        if (!result.ok) {
-          failed.push(result.error);
-          continue;
-        }
-        const isImage = file.type.startsWith('image/');
-        addAttachment(job.id, {
-          filename: result.filename,
-          path: result.path,
-          isImage,
-          ...(isImage && { previewUrl: URL.createObjectURL(file) }),
-        });
-      }
-    } catch (error) {
-      failed.push(error instanceof Error ? error.message : String(error));
-    } finally {
-      setPendingUploads((count) => count - 1);
-    }
-    if (failed.length > 0) setUploadError(failed.join(' · '));
-  }, [onUpload, addAttachment, job.id, canAttach]);
+  const { pending, uploading, uploadError, setUploadError, uploadAndAppend } = useAttachmentUpload(job.id, onUpload, canAttach);
 
   // App-wide drops land here via DragOverlay's `arco:attach-files` event.
   // TerminalInput owns that event on Agent tabs; a Chat tab never mounts
@@ -144,8 +113,7 @@ export function ChatModeView({ job, onRenameWorkflow, onSend, onCancel, onLoadEa
 
   const submit = () => {
     const text = draft.trim();
-    // `uploading`: a paste still in flight isn't staged yet; sending now would
-    // drop the image from this message and stage it onto the next one.
+    // A pending thumbnail has no server path yet. Keep it with this draft.
     if ((!text && attachments.length === 0) || busy || uploading) return;
     const sent = onSend(text, attachments.length > 0 ? attachments.map((a) => a.path) : undefined);
     if (sent === false) {
@@ -171,7 +139,7 @@ export function ChatModeView({ job, onRenameWorkflow, onSend, onCancel, onLoadEa
     }
   };
 
-  const sendable = busy || !!draft.trim() || attachments.length > 0;
+  const sendable = busy || (!uploading && (!!draft.trim() || attachments.length > 0));
 
   // Stable identities — ChatMessage is memoised and re-creating these each
   // render would un-memo every visible row.
@@ -311,7 +279,7 @@ export function ChatModeView({ job, onRenameWorkflow, onSend, onCancel, onLoadEa
             </button>
           </div>
         )}
-        {attachments.length > 0 && (
+        {(attachments.length > 0 || pending.length > 0) && (
           <div style={{ maxWidth: '860px', margin: '0 auto 8px', display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
             {attachments.map((a, i) => (
               <span
@@ -337,6 +305,7 @@ export function ChatModeView({ job, onRenameWorkflow, onSend, onCancel, onLoadEa
                 </button>
               </span>
             ))}
+            <PendingAttachments jobId={job.id} pending={pending} />
           </div>
         )}
         <div style={{ maxWidth: '860px', margin: '0 auto', display: 'flex', gap: '10px', alignItems: 'flex-end', padding: '10px 10px 10px 12px', border: '1px solid var(--color-border)', borderRadius: '20px', background: 'var(--color-bg-elevated, var(--color-bg))', boxShadow: '0 8px 30px rgba(0,0,0,.16)' }}>

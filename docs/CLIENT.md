@@ -136,6 +136,7 @@ move the pane. This is UI intent, never worker/background activity.
 - `clusterFocusedMember: Record<clusterId, workflowId>` - operator's currently-focused member inside each cluster tab (persisted only while the member still belongs to that saved cluster)
 - `clusterGridSplit: number` - fraction of `ClusterTab` body width given to the `MemberCard` grid (left); detail `MemberPane` gets the remainder. Default `0.35`; persisted.
 - `attachments: Record<workflowId, DraftAttachment[]>` - staged composer files, lifted to the store so tab-switch remounts don't drop them (blob-URL revocation lives in the actions). Drafts live in `draftStore`. Neither is persisted.
+- `attachmentUploads` - pending files and upload errors by workflow. Pending previews have no server path until their upload succeeds.
 - `clusterMemberLabels`, `clusterCardLayout` (persisted), `handoffLocksByCwd` (`handoff_lock_snapshot` mirror) - cluster/handoff UI mirrors
 - `bakeoffsByWorkflow: Record<workflowId, BakeoffState[]>` - server-rehydrated bake-off projection
 - `taskLedger: Record<cwd|cwd::boardKey, LedgerTask[]>` - LEDGER / BOARD mirror of `task_ledger_snapshot`
@@ -339,13 +340,13 @@ The store uses Zustand's `persist` middleware over `debouncedJSONStorage` (`stor
 - `arco.focusMode` - I3 focus-mode flag (`'1'`/`'0'`); read into the store's `focusMode` at init, written by `setFocusMode`
 - splitter widths (single-tab and cluster) through `readRangeFraction` / `writeRangeFraction` in `client/src/layout/layoutRange.ts`, one key per layout range
 
-**NOT persisted** (rebuilt on reconnect):
+**NOT persisted** (rebuilt on reconnect or kept only for the current browser session):
 - `sessionChat` - server is the source of truth via `session_entry` stream
 - `workers` (always empty on restore - server resends)
 - `connected`, `sessionId` - WS state
 - `connectionState`, `quotaState`, `capabilities`, `authStatus`, usage snapshots, `cliChanges`, model catalogs, `ollamaLive`, `llamacppLive`, `taskLedger`, `mcp*`, `bakeoffsByWorkflow` - fetched or re-pushed on connect
 - `snapshotReceived`, `busy`, `turnStartedAt`, `lastTurnEndedAt`, `activity`, `primaryBackgroundJobs`, `turnTokenUsage` - reset on connect; the authoritative snapshot arrives within seconds
-- `attachments`, `notifications`, `flashTarget`, `wsSendRaw`, `detailWorker` - session-only UI state
+- `attachments`, `attachmentUploads`, `notifications`, `flashTarget`, `wsSendRaw`, `detailWorker` - session-only UI state
 
 On rehydrate, `onRehydrateStorage` also strips persisted streaming flags, drops queued optimistic entries older than 30 s, and dedupes any `peer-sent-<msgId>` / `peer-recv-<msgId>` rows that earlier builds (pre-intake-dedup) accidentally duplicated.
 
@@ -743,7 +744,7 @@ The send hook (`useWebSocket.sendMessage`) takes an optional `kind` argument. Ex
 
 `Esc` in an empty composer (idle) still cancels the most-recent queued message via `onCancelQueued` for muscle-memory parity, but with the busy-path Esc cancelling the whole turn this is rare.
 
-Drafts (`draftStore`) and attachments (`appStore`) are keyed by `workflowId` so they survive tab switches.
+Drafts (`draftStore`) and attachments (`appStore`) are keyed by `workflowId` so they survive tab switches. A pasted image is shown locally with Uploading status. SEND waits until its upload finishes. Remove a pending attachment to leave it out of the draft. Refused uploads disappear from the draft and show an error.
 
 **`/goal` command** - `/goal <objective>` sets, bare `/goal` queries, `/goal clear|none` clears the standing north-star (regex won't match `/goalkeeper`); pushes a local system row, never sends a turn.
 

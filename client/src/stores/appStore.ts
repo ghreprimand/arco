@@ -174,6 +174,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   clusterCreationPending: false,
   creatorRequested: false, showHome: true, creatorPrefill: null,
   attachments: {},
+  attachmentUploads: {},
   clusters: {},
   bakeoffsByWorkflow: {},
   clusterMemberLabels: {},
@@ -198,6 +199,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     let attachmentUrls = 0;
     for (const list of Object.values(s.attachments)) {
       for (const a of list) if (a.previewUrl) attachmentUrls++;
+    }
+    for (const { pending } of Object.values(s.attachmentUploads)) {
+      for (const a of pending) if (a.previewUrl) attachmentUrls++;
     }
     const perJob = Object.values(s.jobs).map((j) => ({
       id: j.id,
@@ -875,12 +879,17 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
         }
       }
+      const { [id]: uploads, ...restUploads } = s.attachmentUploads;
+      for (const a of uploads?.pending ?? []) {
+        if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+      }
       const { [id]: ___, ...restAtts } = s.attachments;
       const { [id]: ____, ...restBakeoffs } = s.bakeoffsByWorkflow;
       const jobIds = Object.keys(rest).filter((jobId) => !rest[jobId].config.voiceOperator);
       return {
         jobs: rest,
         attachments: restAtts,
+        attachmentUploads: restUploads,
         bakeoffsByWorkflow: restBakeoffs,
         activeJobId: s.activeJobId === id ? (jobIds[0] ?? null) : s.activeJobId,
         showCreator: jobIds.length === 0 ? true : s.showCreator,
@@ -1655,6 +1664,45 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
 
   clearDraft: (jobId) => useDraftStore.getState().clearDraft(jobId),
 
+  stageAttachmentUploads: (jobId, pending) => {
+    const { jobs, attachmentUploads } = get();
+    if (!jobs[jobId] || jobs[jobId].config.incognito) return false;
+    set({ attachmentUploads: {
+      ...attachmentUploads,
+      [jobId]: { pending: [...(attachmentUploads[jobId]?.pending ?? []), ...pending], error: null },
+    } });
+    return true;
+  },
+
+  finishAttachmentUpload: (jobId, item, result) =>
+    set((s) => {
+      const upload = s.attachmentUploads[jobId];
+      if (!upload?.pending.includes(item)) return s;
+      const ready = typeof result === 'object';
+      if (!ready && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      const pending = upload.pending.filter((entry) => entry !== item);
+      const error = typeof result === 'string'
+        ? [upload.error, result].filter(Boolean).join(' · ')
+        : upload.error;
+      const { [jobId]: _, ...rest } = s.attachmentUploads;
+      const attachmentUploads = pending.length || error ? { ...rest, [jobId]: { pending, error } } : rest;
+      if (!ready) return { attachmentUploads };
+      const { previewUrl, isImage } = item;
+      const attachment = { filename: result.filename, path: result.path, previewUrl, isImage };
+      return {
+        attachmentUploads,
+        attachments: { ...s.attachments, [jobId]: [...(s.attachments[jobId] ?? []), attachment] },
+      };
+    }),
+
+  setAttachmentUploadError: (jobId, error) =>
+    set((s) => {
+      if (!s.jobs[jobId]) return s;
+      const { [jobId]: upload, ...rest } = s.attachmentUploads;
+      const pending = upload?.pending ?? [];
+      return { attachmentUploads: pending.length || error ? { ...rest, [jobId]: { pending, error } } : rest };
+    }),
+
   addAttachment: (jobId, att) =>
     set((s) => {
       // An upload that resolves after its tab closed must not resurrect the
@@ -1687,12 +1735,14 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   clearAttachments: (jobId) =>
     set((s) => {
       const existing = s.attachments[jobId];
-      if (!existing || existing.length === 0) return {};
-      for (const a of existing) {
+      const uploads = s.attachmentUploads[jobId];
+      if (!existing && !uploads) return s;
+      for (const a of [...(existing ?? []), ...(uploads?.pending ?? [])]) {
         if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
       }
-      const { [jobId]: _, ...rest } = s.attachments;
-      return { attachments: rest };
+      const { [jobId]: _, ...attachments } = s.attachments;
+      const { [jobId]: __, ...attachmentUploads } = s.attachmentUploads;
+      return { attachments, attachmentUploads };
     }),
 
   wsSendRaw: null,

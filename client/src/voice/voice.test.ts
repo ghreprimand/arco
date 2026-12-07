@@ -833,6 +833,20 @@ test('disconnect, target mismatch and removed recipients preserve the draft with
   useAppStore.getState().removeJob('worker-a');
   await executor.execute(cmd('send')); assert.equal(sent.length, 0);
 });
+test('voice SEND keeps the draft while an attachment is uploading', async () => {
+  const { executor, sent } = fixture();
+  await executor.execute(cmd('dictate', 'member one'));
+  executor.dictate('Keep the screenshot with this draft.');
+  const store = useAppStore.getState();
+  const item = { id: 1, filename: 'screenshot.png', isImage: true };
+  assert.equal(store.stageAttachmentUploads('worker-a', [item]), true);
+  assert.match(await executor.execute(cmd('send')), /still uploading/);
+  assert.equal(sent.length, 0);
+  assert.equal(readDraft('worker-a'), 'Keep the screenshot with this draft.');
+  store.finishAttachmentUpload('worker-a', item, { filename: item.filename, path: '/fixture/screenshot.png' });
+  await executor.execute(cmd('send'));
+  assert.deepEqual(sent[0]?.[2], ['/fixture/screenshot.png']);
+});
 test('active nudges use gentle steer wording; idle nudges use wake-up wording', async () => {
   const { executor, sent } = fixture();
   await executor.execute(cmd('nudge', 'member two'));

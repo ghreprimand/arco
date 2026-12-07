@@ -85,6 +85,13 @@ export interface DraftAttachment {
   phoneUpload?: { id: string; expiresAt: number };
 }
 
+export type PendingAttachment = Pick<DraftAttachment, 'filename' | 'previewUrl' | 'isImage'> & { id: number };
+
+export interface AttachmentUploads {
+  pending: PendingAttachment[];
+  error: string | null;
+}
+
 // Phase 5 — entry-per-review for the right-pane Review tab. Built up from
 // `review_started` / `review_artifact_ready` events.
 export interface ReviewEntry {
@@ -758,6 +765,7 @@ export interface AppState {
   // URL.createObjectURL; revocation lives in the actions below so the URL
   // outlives component mount/unmount cycles.
   attachments: Record<string, DraftAttachment[]>;
+  attachmentUploads: Record<string, AttachmentUploads>;
 
   // Helpers
   getActiveJob: () => JobState | undefined;
@@ -1016,6 +1024,9 @@ export interface AppState {
   setSessionMetadata: (jobId: string, metadata?: WorkflowSessionMetadata) => void;
   setDraft: (jobId: string, text: string) => void;
   clearDraft: (jobId: string) => void;
+  stageAttachmentUploads: (jobId: string, pending: PendingAttachment[]) => boolean;
+  finishAttachmentUpload: (jobId: string, pending: PendingAttachment, result?: { filename: string; path: string } | string) => void;
+  setAttachmentUploadError: (jobId: string, error: string | null) => void;
   addAttachment: (jobId: string, att: DraftAttachment) => void;
   removeAttachment: (jobId: string, index: number) => void;
   clearAttachments: (jobId: string) => void;

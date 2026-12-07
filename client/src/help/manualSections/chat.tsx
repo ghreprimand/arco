@@ -12,7 +12,7 @@ export const chat: Section[] = [
   <p>The smaller copy keeps the picture, but PNG text chunks and colour profiles, and JPEG metadata other than EXIF, are not carried over.</p>
   <p>Linked folders above uploads are supported; links at or inside uploads are refused.</p>
   <p>This affects only regular files in Arco&apos;s uploads folder: links and escaping paths are refused. Project images read through tools or file references are never rewritten, replaced or deleted.</p>
-  <p>SEND waits for every pending attachment upload, including overlapping paste or drop batches. Completed files stay staged until the message is sent.</p>
+  <p>Pasted images show a thumbnail with Uploading status. SEND waits for the remaining uploads. Remove a pending image to leave it out. The preview stays with its draft when switching tabs.</p>
   <p>EDIT replaces the draft text and attachments with the selected message. Editing a text-only message clears any staged attachments.</p>
   <p>
   Chat is a conversation with a model, with no project attached. Most providers

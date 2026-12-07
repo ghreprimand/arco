@@ -67,31 +67,12 @@ const harness = (body: string) => `import {useState,useRef,useEffect,useCallback
 const section = (s: string, start: string, end: string) => s.slice(s.indexOf(start), s.indexOf(end, s.indexOf(start)));
 const noop = () => {};
 
-for (const file of ['ChatModeView.tsx', 'TerminalInput.tsx']) test(`B141: ${file} retains the upload guard until every batch settles`, async () => {
-  const f = await fixture(); const pending: Array<(r:any)=>void> = []; const attached: string[] = [];
-  try {
-    const {Harness} = await component('./'+file, '', {}, s => harness(`
-      const {onUpload,addAttachment}=props; const job={id:'fixture'}; const canAttach=true;
-      ${section(s,'  const [pendingUploads,','  const uploading =')}const uploading=pendingUploads>0;
-      const [uploadError,setUploadError]=useState(null);
-      ${section(s, '  const uploadAndAppend =', '\n  //')}
-      return <><button onClick={()=>uploadAndAppend([{name:'fixture.txt',type:'text/plain'}])}>UPLOAD</button><button disabled={uploading}>SEND</button></>;
-    `));
-    await f.render(Harness,{onUpload:()=>new Promise(r=>pending.push(r)),addAttachment:(_:string,a:any)=>attached.push(a.path)});
-    await f.click('UPLOAD'); await f.click('UPLOAD'); assert.equal(pending.length,2);
-    await act(async()=>pending[0]({ok:true,path:'first',filename:'first'}));
-    assert.equal([...document.querySelectorAll('button')].find(b=>b.textContent==='SEND')!.disabled,true);
-    await act(async()=>pending[1]({ok:true,path:'second',filename:'second'}));
-    assert.equal([...document.querySelectorAll('button')].find(b=>b.textContent==='SEND')!.disabled,false);
-    assert.deepEqual(attached,['first','second']);
-  } finally {await f.close();}
-});
-
 test('B143: history expands prior sessions before scrolling to its target',async()=>{
   const f=await fixture(); const jumps:number[]=[];
   try {
     const {Harness}=await component('./ChatPanel.tsx','',{},s=>harness(`
       const job={id:'fixture'}; const displayMessages=[{id:'old',role:'user',content:'old'},{id:'seed',role:'user',content:'seed'},{id:'new',role:'assistant',content:'new'}];
+      const historyTimeline={messages:displayMessages,positions:new Map()};const historyGaps=null;
       const isHandoffSeed=(s:string)=>s==='seed';const [priorSessionsExpanded,setPriorSessionsExpanded]=useState(false);
       ${section(s,'  const { visibleRows,','\n  // Phase 8') .split('  const virtualizer =')[0].split('  // Virtualizer')[0]}
       const virtualizer={scrollToIndex:props.jump};const pinnedToBottom=useRef(true);const useAppStore=(fn:any)=>fn({flashTarget:props.target});
