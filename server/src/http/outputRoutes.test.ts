@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, opendirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -522,6 +522,91 @@ test('an incomplete filename search finds other members and can widen before sel
     assert.equal((await fetch(base + selected.readUrl)).status, 403);
   } finally {
     for (const id of [viewer, indexed, walked]) workflowCwds.delete(id);
+    await deleteCluster(cluster.clusterId);
+  }
+});
+
+test('a relative Markdown destination opens the source member file despite a namesake artifact', async () => {
+  const viewer = 'destination-viewer', producer = 'destination-producer';
+  const cwd = path.join(sandbox, 'destination-viewer'), owner = path.join(sandbox, 'destination-producer');
+  const artifacts = path.join(cwd, '.arco', 'workflows', viewer, 'artifacts');
+  mkdirSync(artifacts, { recursive: true });
+  mkdirSync(owner, { recursive: true });
+  const file = path.join(owner, 'example.txt');
+  const decoy = path.join(artifacts, 'example.txt');
+  writeFileSync(file, 'Producer file');
+  writeFileSync(decoy, 'Other member artifact');
+  workflowCwds.set(viewer, cwd);
+  workflowCwds.set(producer, owner);
+  const cluster = await createCluster({ cwd, memberWorkflowIds: [viewer, producer], memberCwds: { [producer]: owner } });
+  const query = new URLSearchParams({ path: 'example.txt', workflowId: viewer, sourceWorkflowId: producer });
+  try {
+    const read = () => fetch(base + '/api/file-content?' + query);
+    const bare = await (await read()).json() as { choices: { resolvedPath: string }[] };
+    assert.deepEqual(new Set(bare.choices.map(choice => choice.resolvedPath)), new Set([file, decoy]));
+    query.set('destination', '1');
+    const exact = await (await read()).json() as { resolvedPath: string; content: string };
+    assert.equal(exact.resolvedPath, file);
+    assert.equal(exact.content, 'Producer file');
+    await deleteCluster(cluster.clusterId);
+    assert.equal((await read()).status, 403);
+  } finally {
+    workflowCwds.delete(viewer);
+    workflowCwds.delete(producer);
+    await deleteCluster(cluster.clusterId);
+  }
+});
+
+test('missing explicit destinations do not substitute a namesake from member outputs', async () => {
+  const cwd = path.join(sandbox, 'destination-missing');
+  const viewer = 'missing-viewer', producer = 'missing-producer';
+  const artifact = path.join(cwd, '.arco', 'workflows', viewer, 'artifacts', 'site');
+  mkdirSync(artifact, { recursive: true });
+  writeFileSync(path.join(artifact, 'missing.txt'), 'Unrelated file');
+  workflowCwds.set(viewer, cwd);
+  workflowCwds.set(producer, cwd);
+  const cluster = await createCluster({ cwd, memberWorkflowIds: [viewer, producer] });
+  const query = new URLSearchParams({ workflowId: viewer, sourceWorkflowId: producer, destination: '1' });
+  try {
+    for (const name of ['missing.txt', 'site/missing.txt']) {
+      query.set('path', name);
+      const response = await fetch(base + '/api/file-content?' + query);
+      assert.equal(response.status, 404);
+      const payload = await response.json() as { error: string };
+      assert.ok(payload.error.includes(`File not found: ${name}`));
+      assert.ok(payload.error.includes('Searched: ' + cwd));
+    }
+  } finally {
+    workflowCwds.delete(viewer);
+    workflowCwds.delete(producer);
+    await deleteCluster(cluster.clusterId);
+  }
+});
+
+test('unused artifact-root walk budget reaches a file deeper in the project', async () => {
+  const members = Array.from({ length: 8 }, (_, index) => `walk-share-${index}`);
+  const cwd = path.join(sandbox, 'walk-shares');
+  const nested = path.join(cwd, 'website', 'public');
+  mkdirSync(nested, { recursive: true });
+  for (const id of members) {
+    mkdirSync(path.join(cwd, '.arco', 'workflows', id, 'artifacts'), { recursive: true });
+    workflowCwds.set(id, cwd);
+  }
+  for (let i = 0; i < 1600; i++) writeFileSync(path.join(nested, `fixture-${i}.png`), '');
+  const dir = opendirSync(nested);
+  let name: string | undefined;
+  try {
+    for (let i = 0; i < 1450; i++) name = dir.readSync()?.name;
+  } finally { dir.closeSync(); }
+  assert.ok(name);
+  const cluster = await createCluster({ cwd, memberWorkflowIds: members });
+  try {
+    const response = await fetch(base + '/api/file-content?' + new URLSearchParams({ path: name, workflowId: members[0] }));
+    assert.equal(response.status, 200);
+    const file = await response.json() as { resolvedPath: string };
+    assert.equal(file.resolvedPath, path.join(nested, name));
+  } finally {
+    for (const id of members) workflowCwds.delete(id);
     await deleteCluster(cluster.clusterId);
   }
 });

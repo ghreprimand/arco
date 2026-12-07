@@ -14,6 +14,15 @@ export function looksLikeFilename(s: string | undefined | null): boolean {
   return FILENAME_RE.test(trimmed);
 }
 
+const MARKDOWN_FILE_REF_RE =
+  /`[\w./_-]+\.[A-Za-z][A-Za-z0-9]{0,7}`|\[[^\]]+\]\((?!https?:|mailto:|#)[^)]+\.[A-Za-z][A-Za-z0-9]{0,7}[^)]*\)/i;
+const LOCAL_FILE_DEFINITION_RE =
+  /^[ \t]{0,3}\[[^\]\r\n]+\]:[ \t]*<?(?![ \t<]|https?:|mailto:|#)[^\r\n<>]+\.[A-Za-z][A-Za-z0-9]{0,7}(?=[> \t\r\n]|$)/im;
+
+export function hasMarkdownFileRef(text: string): boolean {
+  return MARKDOWN_FILE_REF_RE.test(text) || LOCAL_FILE_DEFINITION_RE.test(text);
+}
+
 // Index of files the agent has touched via Read/Write/Edit tool calls in the
 // current workflow. Built upstream from displayMessages (see ChatPanel).
 // `byBasename` keys on the bare filename (`audit.md`); `byTail` keys on

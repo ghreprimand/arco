@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Open explicit conversation file targets directly, including local images and formatted links in peer mail. Missing destinations show the requested path. An incomplete filename search can use space left by small member folders.
+
 - Keep saved worker turns steady while history loads by showing each turn duration once when switching workers.
 
 - Gemini can create Arco board tasks whose titles or notes mention automation. Scheduling permission requests remain restricted.

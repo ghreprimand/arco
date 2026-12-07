@@ -32,7 +32,7 @@ interface Props {
   // artifact rather than into the cwd-relative slot we predicted.
   // The viewing workflow authorizes the read; the source identifies the
   // member whose message mentioned the file.
-  fallback?: { cwd: string; workflowId: string; sourceWorkflowId?: string };
+  fallback?: { cwd: string; workflowId: string; sourceWorkflowId?: string; destination?: boolean };
   // A6 — supplied only by callers whose file is known to live under a real
   // workflow cwd (the FILES explorer). Presence enables the Edit/Lock toggle;
   // its cwd is what the server resolves the write against (path-escape guard).
@@ -100,7 +100,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
   const refreshController = useRef<AbortController | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [mediaError, setMediaError] = useState(false);
-  useEffect(() => { setArtifactChoice(null); setChoiceUrl(null); setSearchUrl(null); setMediaError(false); }, [path, fallback?.workflowId, fallback?.cwd, fallback?.sourceWorkflowId]);
+  useEffect(() => { setArtifactChoice(null); setChoiceUrl(null); setSearchUrl(null); setMediaError(false); }, [path, fallback?.workflowId, fallback?.cwd, fallback?.sourceWorkflowId, fallback?.destination]);
   // A6 editing state. `editing` flips the buffer writable + reveals Save;
   // default is Locked (read-only). `buffer` holds the live edit; `loadedText`
   // is the last-saved/loaded baseline so the dirty flag is a simple compare.
@@ -164,6 +164,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
       params.set('cwd', fallback.cwd);
       params.set('workflowId', fallback.workflowId);
       if (fallback.sourceWorkflowId) params.set('sourceWorkflowId', fallback.sourceWorkflowId);
+      if (fallback.destination) params.set('destination', '1');
       if (artifactChoice) params.set('artifactOwner', artifactChoice);
     }
     fetch(choiceUrl || searchUrl || readUrl || `/api/file-content?${params.toString()}`)
@@ -171,7 +172,7 @@ export function FileViewerModal({ path, onClose, fallback, editContext, startLin
       .then((p) => { if (!cancelled) applyPayload(p); })
       .catch((e) => { if (!cancelled) applyPayload({ type: 'error', error: String(e) }); });
     return () => { cancelled = true; };
-  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, readUrl, previewHtml, applyPayload, artifactChoice, choiceUrl, searchUrl, reloadToken]);
+  }, [path, fallback?.cwd, fallback?.workflowId, fallback?.sourceWorkflowId, fallback?.destination, readUrl, previewHtml, applyPayload, artifactChoice, choiceUrl, searchUrl, reloadToken]);
 
   const dirty = editing && buffer !== loadedText;
 

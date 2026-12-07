@@ -4,9 +4,9 @@ import { OperatorQuestionNotice } from './OperatorQuestionNotice';
 import { useMessageSelectionStore } from '../stores/messageSelectionStore';
 import { usePhoneLayout } from '../layout/layoutRange';
 import { useLongPressSelect } from '../utils/longPress';
-import { memo, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useContext, useMemo, useRef, useState } from 'react';
 import { useAppStore, type ClusterMemberLabel } from '../stores/appStore';
-import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import type { ChatMessage as ChatMessageType } from '@arco/shared';
@@ -23,7 +23,7 @@ import { LongUserMessage } from './LongUserMessage';
 import { AttachmentPill } from './AttachmentPill';
 import { FileViewerModal } from './FileViewerModal';
 import { linkifyText } from '../utils/linkify';
-import { chatLinkTarget, linkTextFiles, looksLikeFilename, projectlessGeminiFileUrl, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
+import { chatLinkTarget, hasMarkdownFileRef, linkTextFiles, looksLikeFilename, projectlessGeminiFileUrl, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
 export type { WrittenFilesIndex };
 import { useOperatorLabel } from '../utils/operatorLabel';
 import { useTerminalStore } from '../stores/terminalStore';
@@ -85,20 +85,10 @@ function parseArtifactSystemRow(content: string):
   return null;
 }
 
-// System rows normally stay plain text, but agent/session summaries can carry
-// markdown inline-code file references (for example `00-report.md`). Render
-// just those markdown-shaped system rows through the file-link pipeline.
-const MARKDOWN_FILE_REF_RE =
-  /`[\w./_-]+\.[A-Za-z][A-Za-z0-9]{0,7}`|\[[^\]]+\]\((?!https?:|mailto:|#)[^)]+\.[A-Za-z][A-Za-z0-9]{0,7}[^)]*\)/i;
-
-function hasMarkdownFileRef(text: string): boolean {
-  return MARKDOWN_FILE_REF_RE.test(text);
-}
-
 // A Windows drive path or a local `file:` URL in a Markdown link is a local
 // viewer target; the link component resolves it through the authorized viewer.
 function chatMarkdownUrl(url: string, key: string): string {
-  return key === 'href' && (/^[A-Za-z]:[\\/]/.test(url) || /^file:/i.test(url)) ? url : defaultUrlTransform(url);
+  return (key === 'href' || key === 'src') && (/^[A-Za-z]:[\\/]/.test(url) || /^file:/i.test(url)) ? url : defaultUrlTransform(url);
 }
 
 // Extract pure text from a ReactMarkdown children prop. Markdown headings /
@@ -116,6 +106,11 @@ function nodeToText(children: unknown): string {
     return nodeToText(props?.children);
   }
   return '';
+}
+
+function hasMarkdownTarget(node: ExtraProps['node']): boolean {
+  return !!node && (node.tagName === 'a' || node.tagName === 'img' ||
+    node.children.some(child => child.type === 'element' && hasMarkdownTarget(child)));
 }
 
 // Pull the `language-xxx` className off the <code> child a markdown `pre`
@@ -245,12 +240,19 @@ function CopyablePre({
   );
 }
 
+interface ConversationFileTarget {
+  path: string;
+  destination?: boolean;
+}
+
+const InsideFileLink = createContext(false);
+
 interface Props {
   message: ChatMessageType;
   jobId?: string;
   jobCwd?: string;
   sourceWorkflowId?: string;
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: (target: ConversationFileTarget) => void;
   preserveLineBreaks?: boolean;
   // Built once per workflow in ChatPanel from every Read/Write/Edit tool call.
   // Powers chat-text filename clicks: when an agent writes a Write to
@@ -439,13 +441,13 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
   // Filename auto-link: any markdown heading / inline `code` / `[link]` / image
   // whose text resolves to a project file opens FileViewerModal.
   // State + modal live at message scope so each bubble owns its own viewer.
-  const [viewerPath, setViewerPath] = useState<string | null>(null);
+  const [viewerTarget, setViewerTarget] = useState<ConversationFileTarget | null>(null);
   // Shared mousedown coords for all FileLink spans in this bubble. A useRef
   // (not a closure variable inside FileLink) so the value survives any render
   // that lands between mousedown and mouseup.
   const fileLinkDownRef = useRef<{ x: number; y: number } | null>(null);
   const markdownComponents = useMemo<Components>(() => {
-    const FileLink = ({ filePath, children }: { filePath: string; children: React.ReactNode }) => {
+    const FileLink = ({ filePath, destination, children }: { filePath: string; destination?: boolean; children: React.ReactNode }) => {
       // The previous implementation used a plain inline span — no role="button"/tabIndex. Browsers treat
       // role="button" elements as interactive widgets and exclude them when
       // building a text selection across mixed inline content, which made
@@ -455,7 +457,11 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
       // via accessibility roles. (Lost keyboard activation of the modal —
       // worth it; the modal is reachable other ways and the loss is small.)
       // The link role now restores keyboard access while retaining drag detection.
-      const open = () => onOpenFile ? onOpenFile(filePath) : setViewerPath(filePath);
+      const open = () => {
+        const target = { path: filePath, destination };
+        if (onOpenFile) onOpenFile(target);
+        else setViewerTarget(target);
+      };
       const handleMouseDown = (e: React.MouseEvent<HTMLSpanElement>) => {
         fileLinkDownRef.current = { x: e.clientX, y: e.clientY };
       };
@@ -502,12 +508,12 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
     );
     const headingWithFilename =
       (Tag: 'h1' | 'h2' | 'h3'): Components[typeof Tag] =>
-      ({ node: _node, children, ...props }) => {
+      ({ node, children, ...props }) => {
         const text = nodeToText(children);
-        const resolved = looksLikeFilename(text) ? resolveMention(text) : null;
+        const resolved = looksLikeFilename(text) && !hasMarkdownTarget(node) ? resolveMention(text) : null;
         return (
           <Tag {...props}>
-            {resolved ? <FileLink filePath={resolved}>{children}</FileLink> : children}
+            {resolved ? <FileLink filePath={resolved}><InsideFileLink.Provider value>{children}</InsideFileLink.Provider></FileLink> : children}
           </Tag>
         );
       };
@@ -518,11 +524,12 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
       a: ({ node: _node, href, children, ...props }) => {
         // Markdown encodes local URL characters, including spaces in a checkout name.
         const resolved = href ? resolveChatFilePath(chatLinkTarget(href), jobCwd) : null;
-        if (resolved) return <FileLink filePath={resolved}>{children}</FileLink>;
+        const label = <InsideFileLink.Provider value>{children}</InsideFileLink.Provider>;
+        if (resolved) return <FileLink filePath={resolved} destination>{label}</FileLink>;
         // A refused or emptied link stays text: an empty href would open the
         // Arco page itself, and a local path outside the viewer is never opened.
-        if (!href || /^file:/i.test(href)) return <span title={href ? 'This file link cannot be opened here.' : undefined}>{children}</span>;
-        return <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+        if (!href || /^file:/i.test(href)) return <span title={href ? 'This file link cannot be opened here.' : undefined}>{label}</span>;
+        return <a {...props} href={href} target="_blank" rel="noopener noreferrer">{label}</a>;
       },
       p: ({ node: _node, children, ...props }) => (
         <p {...props}>{linkTextFiles(children, resolveText, renderTextLink)}</p>
@@ -534,8 +541,9 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
       h2: headingWithFilename('h2'),
       h3: headingWithFilename('h3'),
       code: ({ node: _node, className, children, ...props }) => {
+        const insideLink = useContext(InsideFileLink);
         // Fenced/block code carries language-xxx — leave it for rehype-highlight.
-        if (className && className.includes('language-')) {
+        if (insideLink || className?.includes('language-')) {
           return <code className={className} {...props}>{children}</code>;
         }
         const text = nodeToText(children);
@@ -546,19 +554,13 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
         return <code {...props}>{children}</code>;
       },
       img: ({ node: _node, src, alt, ...props }) => {
-        const resolved = typeof src === 'string' ? resolveChatFilePath(src, jobCwd) : null;
+        const insideLink = useContext(InsideFileLink);
+        const resolved = src ? resolveChatFilePath(chatLinkTarget(src), jobCwd) : null;
         if (resolved) {
-          return (
-            <button
-              type="button"
-              onClick={() => onOpenFile ? onOpenFile(resolved) : setViewerPath(resolved)}
-              title={resolved}
-              style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}
-            >
-              <img {...props} src={src} alt={alt} style={{ maxWidth: '100%' }} />
-            </button>
-          );
+          const label = alt || resolved.split(/[\\/]/).pop();
+          return insideLink ? <span>{label}</span> : <FileLink filePath={resolved} destination>{label}</FileLink>;
         }
+        if (!src || /^file:/i.test(src)) return <span>{alt}</span>;
         return <img {...props} src={src} alt={alt} />;
       },
     };
@@ -747,7 +749,7 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
               <>
                 {parsed.prefix}
                 <span
-                  onClick={() => setViewerPath(path)}
+                  onClick={() => setViewerTarget({ path })}
                   title={`Open ${parsed.artifactName}`}
                   style={{
                     cursor: 'pointer',
@@ -774,7 +776,7 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
           // but still need bare URLs to be clickable. Linkify emits a mix
           // of strings and <a> tags — inline inside the pre-wrap container
           // so newlines/whitespace are preserved untouched.
-          linkTextFiles(linkifyText(displayContent), (name) => resolveChatFilePath(name, jobCwd, !/[\\/]/.test(name) ? writtenFiles : undefined), (path, label, key) => <span key={key} role="link" tabIndex={0} title={path} onClick={() => setViewerPath(path)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setViewerPath(path); } }} style={{ cursor: 'pointer', textDecoration: 'underline dotted' }}>{label}</span>)
+          linkTextFiles(linkifyText(displayContent), (name) => resolveChatFilePath(name, jobCwd, !/[\\/]/.test(name) ? writtenFiles : undefined), (path, label, key) => <span key={key} role="link" tabIndex={0} title={path} onClick={() => setViewerTarget({ path })} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setViewerTarget({ path }); } }} style={{ cursor: 'pointer', textDecoration: 'underline dotted' }}>{label}</span>)
         )}
         {isUser && message.attachments && message.attachments.length > 0 && (
           <div
@@ -798,13 +800,13 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
           onRetry={!isUser && onRetryMessage && retryText !== undefined ? () => onRetryMessage(retryText, retryAttachments) : undefined}
         />
       )}
-      {viewerPath && (
+      {viewerTarget && (
         <FileViewerModal
-          path={viewerPath}
+          path={viewerTarget.path}
           previewHtml
-          readUrl={!jobCwd && jobId ? projectlessGeminiFileUrl(viewerPath, jobId) : undefined}
-          onClose={() => setViewerPath(null)}
-          fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId } : undefined}
+          readUrl={!jobCwd && jobId ? projectlessGeminiFileUrl(viewerTarget.path, jobId) : undefined}
+          onClose={() => setViewerTarget(null)}
+          fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId, destination: viewerTarget.destination } : undefined}
         />
       )}
     </div>
@@ -925,7 +927,7 @@ function PeerMessageBlock({ message, jobId, jobCwd, onMakeTask }: { message: Cha
   const pressProps = useLongPressSelect(phone && !!jobId && true, selecting, () => { if (jobId) useMessageSelectionStore.getState().toggle(jobId, message.id); });
   const isSent = message.role === 'peer-sent';
   const [open, setOpen] = useState(false);
-  const [peerViewer, setPeerViewer] = useState<string | null>(null);
+  const [peerViewer, setPeerViewer] = useState<ConversationFileTarget | null>(null);
   const openButton = useRef<HTMLButtonElement>(null);
   const senderColor = hashSenderColor(message.senderWorkflowId);
   const arrow = isSent ? '→' : '←';
@@ -1021,10 +1023,10 @@ function PeerMessageBlock({ message, jobId, jobCwd, onMakeTask }: { message: Cha
       <p>From: {isSent ? selfLabel : senderLabel}<br />To: {isSent ? senderLabel : selfLabel}<br />
         {message.timestamp ? `Sent: ${new Date(message.timestamp).toLocaleString()}` : 'Time unavailable'}</p>
       {isSent && message.peerFullContent === undefined && <p>Only the saved preview is available for this older sent message.</p>}
-      <ChatMessageInner message={{ ...message, role: 'assistant', content: isSent ? (message.peerFullContent ?? message.content) : message.content }} jobId={jobId} jobCwd={jobCwd} preserveLineBreaks onOpenFile={(path) => { setOpen(false); setPeerViewer(path); }} />
+      <ChatMessageInner message={{ ...message, role: 'assistant', content: isSent ? (message.peerFullContent ?? message.content) : message.content }} jobId={jobId} jobCwd={jobCwd} preserveLineBreaks onOpenFile={(target) => { setOpen(false); setPeerViewer(target); }} />
     </DialogShell>}
-    {peerViewer && <FileViewerModal path={peerViewer} previewHtml onClose={() => { setPeerViewer(null); setOpen(true); }}
-      fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId: isSent ? jobId : message.senderWorkflowId } : undefined} />}
+    {peerViewer && <FileViewerModal path={peerViewer.path} previewHtml onClose={() => { setPeerViewer(null); setOpen(true); }}
+      fallback={jobCwd && jobId ? { cwd: jobCwd, workflowId: jobId, sourceWorkflowId: isSent ? jobId : message.senderWorkflowId, destination: peerViewer.destination } : undefined} />}
   </>);
 }
 

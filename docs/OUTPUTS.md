@@ -4,8 +4,11 @@ Browse generated artifacts and exports for a workflow or cluster, then
 preview, copy or move them within approved folders.
 
 File links in conversations open the destination in the file viewer, including
-links in peer messages. The viewer shows the resolved absolute path and offers
-a choice when more than one file matches. Audio and video use playback controls;
+links in peer messages. Relative Markdown destinations use the producing
+workspace. If a destination is missing, the viewer shows the requested path.
+Select the label of a local Markdown image to view it. The viewer shows the
+resolved absolute path and offers choices when a filename search finds more
+than one match. Audio and video use playback controls;
 PDFs display in the viewer with a height that accounts for interface text size.
 Peer messages keep their line breaks and file links. **FORWARD** uses the full
 saved text of sent peer mail when available, including file link destinations.
@@ -16,7 +19,8 @@ when a browser cannot display a file, including TGA textures. A quoted link can 
 the exact Gemini output recorded for another member of the same cluster. In a
 saved Gemini Chat, open the exact link to an output recorded for that Chat. A
 filename search checks recorded outputs and tracked project files before walking
-folders. If the initial search is incomplete, select a listed path to open
+folders. Small member folders share their unused search budget with the
+remaining folders. If the initial search is incomplete, select a listed path to open
 it or choose **SEARCH MORE** to look for other matches. Expand **Search
 details** to see where Arco looked. Use the exact path when the wider search
 reaches its limit. Missing files report where Arco looked.

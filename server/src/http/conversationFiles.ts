@@ -139,9 +139,9 @@ interface SearchResult { matches: FileMatch[]; searched: SearchRoot[]; recordedM
 // Directory enumeration is bounded across the whole request. Listings don't
 // follow links or descend into hidden/runtime trees. A matching regular file
 // and every directory are checked under the same root before use. Each root
-// receives a share of the request budget even when another root is much larger.
+// receives a share of the budget left after earlier roots.
 async function searchName(root: SearchRoot, name: string, access: ReadAccessContext,
-  matches: Map<string, FileMatch>, maxEntries: number, maxDepth: number): Promise<boolean> {
+  matches: Map<string, FileMatch>, maxEntries: number, maxDepth: number) {
   let entries = 0;
   let incomplete = false;
   async function walk(dir: string, depth: number): Promise<void> {
@@ -152,10 +152,11 @@ async function searchName(root: SearchRoot, name: string, access: ReadAccessCont
     try {
       if (await access.confinedPath(dir, [root.dir], 'directory') !== dir) return;
       for await (const entry of await opendir(dir)) {
-        if (entries++ >= maxEntries || matches.size >= MAX_CHOICES) {
+        if (entries >= maxEntries || matches.size >= MAX_CHOICES) {
           incomplete = true;
           break;
         }
+        entries++;
         if (entry.name.startsWith('.') || ['node_modules', 'raw-tools'].includes(entry.name.toLowerCase())) continue;
         const file = path.join(dir, entry.name);
         if (entry.isDirectory()) await walk(file, depth + 1);
@@ -172,11 +173,11 @@ async function searchName(root: SearchRoot, name: string, access: ReadAccessCont
     }
   }
   await walk(root.dir, 0);
-  return incomplete;
+  return { entries, incomplete };
 }
 
 export async function resolveConversationFile(asked: string, scope: ConversationScope,
-  options: { exact: boolean; sourceKnown: boolean; legacyOwner: string; pass?: number }): Promise<SearchResult> {
+  options: { exact: boolean; sourceKnown: boolean; legacyOwner: string; pass?: number; destination?: boolean }): Promise<SearchResult> {
   const { source } = scope;
   const access = await createReadAccessContext();
   if (!asked || asked.includes('\0')) throw new FileAccessError();
@@ -207,7 +208,7 @@ export async function resolveConversationFile(asked: string, scope: Conversation
   if (!options.legacyOwner) {
     result.searched.push(project);
     await probe(() => exactFile(absolute, source, scope, access));
-    if (options.exact || qualified || (!bare && matches.size)) {
+    if (options.exact || options.destination || qualified || (!bare && matches.size)) {
       if (options.exact && matches.size && !matches.has(asked)) throw missingFile();
       return finish();
     }
@@ -294,11 +295,14 @@ export async function resolveConversationFile(asked: string, scope: Conversation
   };
   const walkRoots = async (roots: SearchRoot[]) => {
     const { entries, depth } = SEARCH_LIMITS[pass];
-    const perRoot = Math.floor(entries / roots.length);
+    let left = entries;
     let incomplete = false;
-    for (const root of roots) {
+    for (const [index, root] of roots.entries()) {
       if (matches.size >= MAX_CHOICES) { result.truncated = true; break; }
-      if (await searchName(root, asked, access, matches, perRoot, depth)) incomplete = true;
+      const share = Math.floor(left / (roots.length - index));
+      const walked = await searchName(root, asked, access, matches, share, depth);
+      left -= walked.entries;
+      if (walked.incomplete) incomplete = true;
     }
     if (incomplete) {
       result.truncated = true;

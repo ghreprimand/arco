@@ -9,6 +9,7 @@ import { conversationSearchPass, conversationOutputContext, conversationPeerIds,
 import { sendFileBytes } from './fileBytes.js';
 import { readExplorerHandle } from './fileRead.js';
 import { resolveBrowserRead } from './readConfinement.js';
+import { resolveBoundCwd } from './writeConfinement.js';
 import { buildHtmlFilePreview, MEDIA_PREVIEW_MIME } from './htmlFilePreview.js';
 
 const PREVIEW_MIME: Record<string, string> = { ...MEDIA_PREVIEW_MIME, '.pdf': 'application/pdf' };
@@ -31,6 +32,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
   const viewer = params.get('workflowId') || '';
   const source = params.get('sourceWorkflowId') || '';
   const legacyOwner = params.get('artifactOwner') || '';
+  const destination = params.get('destination') === '1';
   const previewHtml = params.get('previewHtml') === '1';
   const download = params.get('download') === '1';
   const bytes = download || params.get('bytes') === '1';
@@ -83,7 +85,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
   };
 
   try {
-    if ((source && !viewer) || (legacyOwner && exact) || (exact && !path.isAbsolute(asked))) throw new FileAccessError();
+    if ((source && !viewer) || (legacyOwner && (exact || destination)) || (exact && !path.isAbsolute(asked))) throw new FileAccessError();
     const key = geminiSessionKey(asked);
     if (refreshing && (!key || !source || !exact || bytes)) throw new FileAccessError();
     if (key !== undefined && (!key || !viewer || legacyOwner || !path.isAbsolute(asked))) throw new FileAccessError();
@@ -148,7 +150,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
 
     if (scope) {
       const pass = conversationSearchPass(params.get('searchPass'));
-      const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner, pass });
+      const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner, pass, destination });
       const locations = found.searched.map(root => root.artifacts ? `${root.member.name} artifacts (${root.dir})` : root.dir);
       if (found.recordedMembers.length) locations.push(`recorded Gemini outputs for ${found.recordedMembers.join(', ')}`);
       const search = locations.length ? ` Searched: ${[...new Set(locations)].join(', ')}.` : '';
@@ -174,7 +176,13 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
       match = chosen;
     } else {
       if (legacyOwner) throw new FileAccessError();
-      const resolved = await resolveBrowserRead(asked, cwd, viewer);
+      let target = asked;
+      if (destination && !path.isAbsolute(asked)) {
+        const bound = await resolveBoundCwd(cwd, viewer);
+        if (!bound.ok) throw new FileAccessError();
+        target = path.resolve(bound.cwd, asked);
+      }
+      const resolved = await resolveBrowserRead(target, cwd, viewer);
       if (exact && resolved !== asked) return json(res, 404, { type: 'error', error: `File not found: ${asked}.` });
       match = { path: resolved };
     }
