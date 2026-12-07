@@ -51,10 +51,19 @@ test('ACP permissions wait for a decision, respect skip-permissions and refuse s
  const { requestAcpPermission, resolveAcpPermission, cancelAcpPermissions } = await import('../acp/permissionGate.js');
  const options = [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }];
  const params = { toolCall: { title: 'Run command', rawInput: { command: 'printf fixture' } }, options };
+ const board = {
+   name: 'mcp_arco-cluster_cluster_task_create',
+   title: 'Run mcp_arco-cluster_cluster_task_create',
+   kind: 'other',
+   rawInput: { title: 'Review automation', notes: 'Review the cron documentation once.', body: 'Audit schedule examples.' },
+ };
  assert.deepEqual(await requestAcpPermission('fixture', params, true), { outcome: { outcome: 'selected', optionId: 'yes' } });
+ assert.deepEqual(await requestAcpPermission('fixture', { toolCall: board, options }, true), { outcome: { outcome: 'selected', optionId: 'yes' } });
  assert.deepEqual(await requestAcpPermission('fixture', { ...params, toolCall: { title: 'schedule task' } }, true), { outcome: { outcome: 'selected', optionId: 'no' } });
+ assert.deepEqual(await requestAcpPermission('fixture', { toolCall: { ...board, name: undefined }, options }, true), { outcome: { outcome: 'selected', optionId: 'no' } });
+ assert.deepEqual(await requestAcpPermission('fixture', { toolCall: { ...board, rawInput: { ...board.rawInput, unrecognized: 'cron job' } }, options }, true), { outcome: { outcome: 'selected', optionId: 'no' } });
  let settled = false;
- const blocked = requestAcpPermission('fixture', params).then(value => { settled = true; return value; });
+ const blocked = requestAcpPermission('fixture', { toolCall: board, options }).then(value => { settled = true; return value; });
  await tick(); assert.equal(settled, false);
  assert.equal(resolveAcpPermission('fixture', 'unknown', 'approve', false), false);
  cancelAcpPermissions('fixture');
