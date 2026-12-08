@@ -96,7 +96,8 @@ test('Astra director gets developer-level Arco identity and operating contract',
   assert.ok(text?.includes('operator-assigned role'));
   assert.ok(text?.includes('Arco cluster director contract'));
   assert.ok(text?.includes('call cluster_plan_read'));
-  assert.ok(text?.includes('Do not write or edit product code or tests yourself'));
+  assert.ok(text?.includes('Delegate worker tasks to cluster peers through peer_send and track them on the board.'));
+  assert.ok(text?.includes('Do not produce those outputs yourself or substitute provider-local subagents for cluster peers.'));
   assert.match(text!, /stay available to the operator/);
   assert.match(text!, /Follow operator and project instructions on long checks and when to end the turn/);
   assert.doesNotMatch(text!, /60 seconds|Do not wait inside a turn|Poll that session until it exits/);

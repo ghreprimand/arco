@@ -33,6 +33,10 @@ async def main():
                 await route.fulfill(status=200, content_type='text/css', body='')
                 return
             if url.scheme == 'http' and url.netloc == '127.0.0.1:' + PORT and route.request.method == 'GET':
+                if url.path == '/api/workflows/events' and parse_qs(url.query).get('view') == ['worker-chat']:
+                    before = int(parse_qs(url.query).get('beforeSeq', ['1'])[0])
+                    await route.fulfill(json={'rows': [], 'from': 0, 'before': before, 'turnStarts': []})
+                    return
                 if url.path == '/api/cluster-snapshots':
                     # MEMBERS resolves saved folders through the server, even for an empty list.
                     assert parse_qs(url.query) == {'cwd': ['/projects/fixture']}, url.query

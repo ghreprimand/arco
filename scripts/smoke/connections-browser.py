@@ -351,7 +351,11 @@ async def scoped_login(playwright,server):
         await claude.get_by_text('Reported CLI account: fixture@example.invalid',exact=True).wait_for()
         assert 'claude' in state['checks'], 'completed sign-in did not check the provider'
         assert await dialog.count()==1,'a successful provider does not close a manually opened Connections screen'
-        state['status']['codex']={'loggedIn':True,'accountStatuses':[{'id':'fixture','label':'Fixture account','email':'profile@example.invalid','loggedIn':True}]}
+        state['status']['codex'] = {
+            'loggedIn': True,
+            'defaultAccount': {'loggedIn': False},
+            'accountStatuses': [{'id':'fixture','label':'Fixture account','email':'profile@example.invalid','loggedIn':True}],
+        }
         codex=await choose(dialog,'Codex')
         await codex.get_by_role('button',name='Check connection',exact=True).click()
         await codex.get_by_role('list',name='Configured account statuses').get_by_text('Fixture account',exact=False).wait_for()
