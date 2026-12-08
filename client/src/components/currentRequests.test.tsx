@@ -259,3 +259,24 @@ test('skill details close on Escape or an outside press while conversation activ
     assert.equal(summary.getAttribute('aria-expanded'), 'false');
   } finally { await f.close(); }
 });
+
+test('a touch tap keeps the conversation tail in place until there is a scroll gesture', async () => {
+  const f = await fixture();
+  const pinned: boolean[] = [];
+  try {
+    const { Harness } = await component('./ChatPanel.tsx', '', {}, s => harness(`
+      const scrollRef = useRef(null);
+      const historyAnchor = useRef(undefined);
+      const setPinned = props.setPinned;
+      ${section(s, '  // Unpin the instant', '  }, [setPinned]);')}  }, [setPinned]);
+      return <div data-fixture-scroll ref={scrollRef}><a href="#">Preview</a></div>;
+    `));
+    await f.render(Harness, { setPinned: (value: boolean) => pinned.push(value) });
+    const link = document.querySelector('[data-fixture-scroll] a')!;
+    const touch = (type: string) => link.dispatchEvent(new window.Event(type, { bubbles: true }));
+    await act(async () => { touch('touchstart'); touch('touchend'); });
+    assert.deepEqual(pinned, []);
+    await act(async () => { touch('touchstart'); touch('touchmove'); });
+    assert.deepEqual(pinned, [false]);
+  } finally { await f.close(); }
+});

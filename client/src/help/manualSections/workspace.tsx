@@ -902,6 +902,8 @@ export const workspace: Section[] = [
     body: (
       <>
   <p>Choose a conversation link or a local image label to open its destination. A relative link in peer mail uses the sender&apos;s workspace. If that destination is missing, the viewer shows the requested path.</p>
+  <p>Use an absolute conversation link to preview or download an ordinary file outside the project in an Agent tab, standard cluster member or Chat.
+  The viewer opens it read-only. Protected files and unrelated artifacts stay blocked. Isolated members and Research clusters keep their existing file boundaries.</p>
   <p>Conversation links can open recorded Gemini outputs from the same cluster. If a filename search is incomplete,
   select a listed path to open it or choose SEARCH MORE to look for other matches. Expand Search details to see where Arco looked.
   Use the exact path if the search reaches its limit. Choose DOWNLOAD FILE for formats the viewer cannot display.</p>

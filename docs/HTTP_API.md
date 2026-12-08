@@ -168,7 +168,14 @@ that member's project or worktree. Registered Gemini session files still use
 the producing workflow's output manifest.
 
 An absolute target uses its exact path, including an authorized tracked output
-that was moved. Explicit project-relative paths beginning with `./` stay
+that was moved. For an ordinary conversation, pass the viewing workflow and
+the absolute destination to preview or download a regular file outside the
+project. For a projectless Chat, include `destination=1` on the preview request.
+Use the returned download or media URL for the exact follow-up request. The
+server checks both the requested and resolved paths and refuses protected
+files, unrelated artifacts and external reads for isolated members and
+Research clusters. The external HTML preview resolves assets within the
+document's folder and subfolders. Explicit project-relative paths beginning with `./` stay
 project-relative. For other relative paths, an unresolved path can match the
 same relative path under member artifact folders. Bare filenames can also
 match nested files. The search starts with the sender's project and artifacts

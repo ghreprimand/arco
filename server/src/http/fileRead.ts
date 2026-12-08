@@ -3,7 +3,7 @@ import type { FileHandle } from 'fs/promises';
 import { extname, resolve } from 'path';
 import { MAX_TEXT_SIZE, MAX_IMAGE_SIZE } from '../server/constants.js';
 
-const IMAGE_MIME: Record<string, string> = {
+export const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',

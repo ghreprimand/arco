@@ -11,7 +11,7 @@ import { AiEditAffordance } from './editor/AiEditAffordance';
 
 type FilePayload =
   | { type: 'text'; content: string; size: number; resolvedPath?: string; htmlPreview?: string; downloadUrl?: string }
-  | { type: 'image'; dataUrl: string; size: number; resolvedPath?: string }
+  | { type: 'image'; dataUrl: string; size: number; resolvedPath?: string; downloadUrl?: string }
   | { type: 'audio' | 'video' | 'pdf'; url: string; size: number; resolvedPath?: string; downloadUrl?: string }
   | { type: 'binary'; size: number; resolvedPath?: string; downloadUrl?: string }
   | { type: 'too-large'; size: number; kind: 'text' | 'image'; resolvedPath?: string }

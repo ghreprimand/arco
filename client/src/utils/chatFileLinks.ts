@@ -60,9 +60,11 @@ export function chatLinkTarget(href: string): string {
 
 const GEMINI_OUTPUT_PATH_RE = /[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i;
 
-export function projectlessGeminiFileUrl(file: string, workflowId: string): string | undefined {
-  if (!(file.startsWith('/') || WINDOWS_ABSOLUTE_RE.test(file)) || !GEMINI_OUTPUT_PATH_RE.test(file)) return undefined;
-  const params = new URLSearchParams({ path: file, workflowId, exact: '1', previewHtml: '1' });
+export function projectlessConversationFileUrl(file: string, workflowId: string): string | undefined {
+  if (!file.startsWith('/') && !WINDOWS_ABSOLUTE_RE.test(file)) return undefined;
+  const params = new URLSearchParams({ path: file, workflowId, previewHtml: '1' });
+  if (GEMINI_OUTPUT_PATH_RE.test(file)) params.set('exact', '1');
+  else params.set('destination', '1');
   return `/api/file-content?${params}`;
 }
 

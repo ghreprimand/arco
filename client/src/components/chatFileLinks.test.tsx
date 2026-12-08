@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 import React, { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { linkTextFiles, projectlessGeminiFileUrl, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
+import { linkTextFiles, projectlessConversationFileUrl, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
 
 const empty = (): WrittenFilesIndex => ({ byBasename: new Map(), byTail: new Map() });
 const styles = registerHooks({
@@ -88,11 +88,16 @@ test('Antigravity replies use the ordinary agent label', async () => {
 
 test('a projectless Chat requests only the exact recorded Gemini target with its viewer identity', () => {
   const path = '/fixture/.gemini/antigravity-cli/brain/22222222-2222-4222-8222-222222222222/nested/review.html';
-  const url = new URL(projectlessGeminiFileUrl(path, 'saved-chat')!, 'http://localhost');
+  const url = new URL(projectlessConversationFileUrl(path, 'saved-chat')!, 'http://localhost');
   assert.equal(url.pathname, '/api/file-content');
   assert.deepEqual(Object.fromEntries(url.searchParams), { path, workflowId: 'saved-chat', exact: '1', previewHtml: '1' });
-  assert.equal(projectlessGeminiFileUrl('review.html', 'saved-chat'), undefined);
-  assert.equal(projectlessGeminiFileUrl('/fixture/project/review.html', 'saved-chat'), undefined);
+  assert.equal(projectlessConversationFileUrl('review.html', 'saved-chat'), undefined);
+});
+
+test('a projectless Chat requests an absolute conversation destination with its viewer identity', () => {
+  const path = '/fixture/export/review.html';
+  const url = new URL(projectlessConversationFileUrl(path, 'saved-chat')!, 'http://localhost');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { path, workflowId: 'saved-chat', destination: '1', previewHtml: '1' });
 });
 
 test('an operator reference link renders its destination instead of a filename label', async () => {

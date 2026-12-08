@@ -534,10 +534,9 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   // alone races with the streaming-content ResizeObserver: within the same
   // frame the observer can read `pinnedToBottom=true` and yank the scroll
   // back to bottom before the browser's scroll event has fired to flip the
-  // flag. Wheel / touchstart / key-based scroll intents arrive *before* the
-  // scroll itself, so unpinning here wins the race. We only unpin on upward
-  // intent (negative wheel delta, scrolling keys) — downward wheel that
-  // lands back at the bottom is then re-pinned by onScroll's < 40px check.
+  // flag. Wheel, touch movement and scroll keys arrive before scrolling.
+  // A tap must keep the tail in place until the browser activates the link.
+  // Downward wheel at the bottom can re-pin via onScroll's < 40px check.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -545,7 +544,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
       historyAnchor.current = undefined;
       if (e.deltaY < 0) setPinned(false);
     };
-    const onTouchStart = () => {
+    const onTouchMove = () => {
       historyAnchor.current = undefined;
       setPinned(false);
     };
@@ -565,12 +564,12 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
     };
     el.addEventListener('pointerdown', onPointerDown);
     el.addEventListener('wheel', onWheel, { passive: true });
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: true });
     el.addEventListener('keydown', onKeyDown);
     return () => {
       el.removeEventListener('pointerdown', onPointerDown);
       el.removeEventListener('wheel', onWheel);
-      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('keydown', onKeyDown);
     };
   }, [setPinned]);

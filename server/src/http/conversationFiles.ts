@@ -1,11 +1,12 @@
 import path from 'node:path';
 import { opendir } from 'node:fs/promises';
+import { isIsolatedAccessMode } from '@arco/shared';
 import * as clusters from '../clusterStore.js';
 import { createReadAccessContext, FileAccessError, isPathWithin, safeDirectory, type ReadAccessContext } from '../fileAccessPolicy.js';
 import { runGit } from '../git.js';
 import { outputContext } from '../outputs.js';
 import { readOutputIndex } from '../outputStore.js';
-import { listGeminiArtifacts } from '../providers/antigravity/artifacts.js';
+import { geminiSessionKey, listGeminiArtifacts } from '../providers/antigravity/artifacts.js';
 import { artifactsDir } from '../workers/limits.js';
 import { resolveBoundCwd } from './writeConfinement.js';
 import { resolveBrowserRead } from './readConfinement.js';
@@ -44,11 +45,32 @@ export interface FileMatch {
   name?: string;
   artifact?: boolean;
   gemini?: boolean;
+  external?: boolean;
 }
 
 const missing = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '');
 const missingFile = () => Object.assign(new Error('File not found.'), { code: 'ENOENT' });
 const artifactOwner = (file: string) => /(?:^|[\\/])\.arco[\\/]workflows[\\/]([^\\/]+)[\\/]artifacts(?:[\\/]|$)/i.exec(file)?.[1];
+
+function assertOrdinaryConversationPath(file: string) {
+  if (artifactOwner(file) || geminiSessionKey(file) !== undefined) throw new FileAccessError();
+}
+
+export async function externalConversationFile(file: string, access: ReadAccessContext): Promise<FileMatch> {
+  assertOrdinaryConversationPath(file);
+  const { real } = await access.inspect(file, undefined, 'file');
+  assertOrdinaryConversationPath(real);
+  return { path: real, external: true };
+}
+
+export async function externalConversationAsset(file: string, directory: string): Promise<string> {
+  assertOrdinaryConversationPath(file);
+  const access = await createReadAccessContext();
+  if (await access.rootDirectory(directory) !== directory) throw new FileAccessError();
+  const real = await access.confinedPath(file, [directory]);
+  assertOrdinaryConversationPath(real);
+  return real;
+}
 
 export async function conversationScope(viewerId: string, sourceId: string) {
   if (!WORKFLOW_ID.test(viewerId) || (sourceId && !WORKFLOW_ID.test(sourceId))) throw new FileAccessError();
@@ -74,7 +96,10 @@ export async function conversationScope(viewerId: string, sourceId: string) {
   };
   const viewer = await member(viewerId);
   const source = sourceId ? await member(sourceId) : viewer;
-  return { source, member, memberIds: cluster?.members ?? [viewerId], clustered: !!cluster };
+  const isolated = Boolean(cluster?.research)
+    || isIsolatedAccessMode(cluster?.memberAccessModes?.[viewerId])
+    || isIsolatedAccessMode(cluster?.memberAccessModes?.[source.workflowId]);
+  return { source, member, memberIds: cluster?.members ?? [viewerId], clustered: !!cluster, isolated };
 }
 
 export type ConversationScope = Awaited<ReturnType<typeof conversationScope>>;
@@ -177,7 +202,7 @@ async function searchName(root: SearchRoot, name: string, access: ReadAccessCont
 }
 
 export async function resolveConversationFile(asked: string, scope: ConversationScope,
-  options: { exact: boolean; sourceKnown: boolean; legacyOwner: string; pass?: number; destination?: boolean }): Promise<SearchResult> {
+  options: { exact: boolean; sourceKnown: boolean; legacyOwner: string; pass?: number; destination?: boolean; allowExternal?: boolean }): Promise<SearchResult> {
   const { source } = scope;
   const access = await createReadAccessContext();
   if (!asked || asked.includes('\0')) throw new FileAccessError();
@@ -207,7 +232,15 @@ export async function resolveConversationFile(asked: string, scope: Conversation
   if (!path.isAbsolute(asked) && path.win32.isAbsolute(asked)) return finish();
   if (!options.legacyOwner) {
     result.searched.push(project);
-    await probe(() => exactFile(absolute, source, scope, access));
+    await probe(async () => {
+      try {
+        return await exactFile(absolute, source, scope, access);
+      } catch (err) {
+        if (!(err instanceof FileAccessError) || !options.allowExternal || scope.isolated || !path.isAbsolute(asked)) throw err;
+        const external = await externalConversationFile(absolute, access);
+        return { ...external, workflowId: source.workflowId };
+      }
+    });
     if (options.exact || options.destination || qualified || (!bare && matches.size)) {
       if (options.exact && matches.size && !matches.has(asked)) throw missingFile();
       return finish();

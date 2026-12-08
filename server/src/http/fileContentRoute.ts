@@ -2,12 +2,14 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { FileHandle } from 'node:fs/promises';
 import { openCheckedFile } from '../checkedFile.js';
-import { FileAccessError } from '../fileAccessPolicy.js';
+import { createReadAccessContext, FileAccessError } from '../fileAccessPolicy.js';
 import { geminiSessionKey, openGeminiArtifact, recordedGeminiSession, refreshGeminiArtifacts } from '../providers/antigravity/artifacts.js';
+import { getClusterIdForWorkflow } from '../clusterStore.js';
+import { workflows } from '../server/state.js';
 import { outputContext } from '../outputs.js';
-import { conversationSearchPass, conversationOutputContext, conversationPeerIds, conversationScope, resolveConversationFile, type ConversationScope, type FileMatch } from './conversationFiles.js';
+import { conversationSearchPass, conversationOutputContext, conversationPeerIds, conversationScope, externalConversationAsset, externalConversationFile, resolveConversationFile, type ConversationScope, type FileMatch } from './conversationFiles.js';
 import { sendFileBytes } from './fileBytes.js';
-import { readExplorerHandle } from './fileRead.js';
+import { IMAGE_MIME, readExplorerHandle } from './fileRead.js';
 import { resolveBrowserRead } from './readConfinement.js';
 import { resolveBoundCwd } from './writeConfinement.js';
 import { buildHtmlFilePreview, MEDIA_PREVIEW_MIME } from './htmlFilePreview.js';
@@ -52,8 +54,9 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     const extension = path.extname(match.path).toLowerCase();
     const mime = PREVIEW_MIME[extension];
     if (bytes) {
-      if (!download && !mime) throw new FileAccessError();
-      await sendFileBytes(req, res, handle, size, path.basename(match.path), download ? undefined : mime);
+      const byteMime = mime ?? (match.external ? IMAGE_MIME[extension] : undefined);
+      if (!download && !byteMime) throw new FileAccessError();
+      await sendFileBytes(req, res, handle, size, path.basename(match.path), download ? undefined : byteMime);
       return true;
     }
     const payload = mime
@@ -63,6 +66,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
         : await readExplorerHandle(match.path, handle, size);
     const html = previewHtml && 'content' in payload && payload.type === 'text' && (extension === '.html' || extension === '.htm');
     const htmlPreview = html ? await buildHtmlFilePreview(payload.content, match.path, async (file) => {
+      if (match.external) return openCheckedFile(await externalConversationAsset(file, path.dirname(match.path)));
       if (gemini) {
         const key = geminiSessionKey(file);
         if (!key || !match.workflowId) throw new FileAccessError();
@@ -80,7 +84,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     return json(res, 200, { ...payload, resolvedPath: match.path,
       ...(html ? { htmlPreview } : {}),
       ...(match.artifact ? { artifactOwner: match.name } : {}),
-      ...(mime || html || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
+      ...(match.external || mime || html || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
     });
   };
 
@@ -91,10 +95,13 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     if (key !== undefined && (!key || !viewer || legacyOwner || !path.isAbsolute(asked))) throw new FileAccessError();
 
     let match: FileMatch;
+    const config = workflows.get(viewer)?.config;
+    const projectlessConversation = !!config && (config.kind === 'chat' || (config.kind !== 'cluster' && !config.workingDirectory))
+      && !getClusterIdForWorkflow(viewer) && (!source || source === viewer) && (destination || exact);
     const scope = viewer ? await conversationScope(viewer, source).catch(err => {
       // Older call sites can read a tracked output of a saved workflow even
       // when it has no live tab. Keep the narrow tracked-output lookup below.
-      if (err instanceof FileAccessError && !legacyOwner && (!source || (key && source === viewer))) return undefined;
+      if (err instanceof FileAccessError && !legacyOwner && (!source || (key && source === viewer) || projectlessConversation)) return undefined;
       throw err;
     }) : undefined;
 
@@ -150,7 +157,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
 
     if (scope) {
       const pass = conversationSearchPass(params.get('searchPass'));
-      const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner, pass, destination });
+      const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner, pass, destination, allowExternal: true });
       const locations = found.searched.map(root => root.artifacts ? `${root.member.name} artifacts (${root.dir})` : root.dir);
       if (found.recordedMembers.length) locations.push(`recorded Gemini outputs for ${found.recordedMembers.join(', ')}`);
       const search = locations.length ? ` Searched: ${[...new Set(locations)].join(', ')}.` : '';
@@ -182,9 +189,13 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
         if (!bound.ok) throw new FileAccessError();
         target = path.resolve(bound.cwd, asked);
       }
-      const resolved = await resolveBrowserRead(target, cwd, viewer);
-      if (exact && resolved !== asked) return json(res, 404, { type: 'error', error: `File not found: ${asked}.` });
-      match = { path: resolved };
+      try {
+        match = { path: await resolveBrowserRead(target, cwd, viewer) };
+      } catch (err) {
+        if (!(err instanceof FileAccessError) || !projectlessConversation || !path.isAbsolute(asked)) throw err;
+        match = await externalConversationFile(target, await createReadAccessContext());
+      }
+      if (exact && match.path !== asked) return json(res, 404, { type: 'error', error: `File not found: ${asked}.` });
     }
 
     if (match.gemini) {

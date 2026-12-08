@@ -25,6 +25,12 @@ it or choose **SEARCH MORE** to look for other matches. Expand **Search
 details** to see where Arco looked. Use the exact path when the wider search
 reaches its limit. Missing files report where Arco looked.
 
+In an ordinary Agent tab, cluster member or Chat, use an absolute link to
+preview or download an ordinary file outside the project. These previews are
+read-only. Protected files and unrelated workflow artifacts are refused.
+Isolated members and Research clusters keep their existing file boundaries.
+Filename searches, FILES and writes still use their existing roots.
+
 Conversation links to `.html` and `.htm` open in **PREVIEW**. Select **SOURCE**
 to read the original markup. The static preview can display inline CSS,
 relative stylesheets and images, and native audio and video controls. Put

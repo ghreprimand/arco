@@ -1960,7 +1960,7 @@ export const miscHelp: Record<string, HelpEntry> = {
   },
   'fileviewer.search-more': {
     title: 'Search more',
-    body: <p>Continue an incomplete filename search with a wider limit. Select a result to open it. A link to a specific destination shows the requested path if the file is missing. Expand Search details to see where Arco looked. Use the full path in the conversation if the file is still missing.</p>,
+    body: <p>Continue an incomplete filename search with a wider limit. Select a result to open it. A link to a specific destination shows the requested path if the file is missing. Expand Search details to see where Arco looked. Use the full path in the conversation if the file is still missing. An absolute link in an ordinary conversation can preview or download a file outside the project. Protected files and unrelated artifacts stay blocked.</p>,
     manualSection: 'editing-a-file',
   },
   'fileviewer.toggle-edit': {

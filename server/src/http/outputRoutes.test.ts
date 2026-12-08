@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, mkdtempSync, opendirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, opendirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -20,6 +20,7 @@ for (const [i, id] of ids.entries()) {
 }
 const { tryHandleOutputRoutes } = await import('./outputRoutes.js');
 const { tryHandleFileContent } = await import('./fileContentRoute.js');
+const { tryHandleFileWriteRoutes } = await import('./fileWriteRoutes.js');
 const { createCluster, deleteCluster } = await import('../clusterStore.js');
 const { workflows, workflowCwds } = await import('../server/state.js');
 const { tryHandleImageWriteRoutes } = await import('./imageWriteRoutes.js');
@@ -28,6 +29,7 @@ const server = createServer((req, res) => {
     if (await tryHandleOutputRoutes(req, res)) return;
     if (await tryHandleImageWriteRoutes(req, res)) return;
     if (await tryHandleFileContent(req, res)) return;
+    if (await tryHandleFileWriteRoutes(req, res)) return;
     res.writeHead(404); res.end();
   })();
 });
@@ -609,4 +611,138 @@ test('unused artifact-root walk budget reaches a file deeper in the project', as
     for (const id of members) workflowCwds.delete(id);
     await deleteCluster(cluster.clusterId);
   }
+});
+
+test('explicit external conversation links preview and download in a cluster, Agent tab and Chat', async () => {
+  const [viewer, peer, agent, chat] = ['external-viewer', 'external-peer', 'external-agent', 'external-chat'];
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, peer] });
+  workflowCwds.set(viewer, project);
+  workflowCwds.set(agent, project);
+  workflows.set(chat, { config: { kind: 'chat' } } as never);
+  const outside = path.join(sandbox, 'external-preview');
+  mkdirSync(outside);
+  const image = path.join(outside, 'stairs-preview.png');
+  const report = path.join(outside, 'report.html');
+  const notes = path.join(outside, 'notes.txt');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const source = '<h1>Report</h1><img src="stairs-preview.png"><img src="../outside.png"><img src="linked.png">';
+  const outsideAsset = path.join(sandbox, 'outside.png');
+  const escapedAsset = Buffer.from('out-of-folder image fixture');
+  writeFileSync(image, png);
+  writeFileSync(report, source);
+  writeFileSync(notes, 'Synthetic notes');
+  writeFileSync(outsideAsset, escapedAsset);
+  try { symlinkSync(outsideAsset, path.join(outside, 'linked.png')); }
+  catch (err) {
+    if (process.platform !== 'win32' || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+  }
+  try {
+    let peerDownload = '';
+    for (const [workflowId, sourceWorkflowId] of [[viewer, peer], [agent], [chat]]) {
+      const open = (file: string) => fetch(base + '/api/file-content?' + new URLSearchParams({
+        workflowId, ...(sourceWorkflowId ? { sourceWorkflowId } : {}), path: file, destination: '1', previewHtml: '1',
+      }));
+      const response = await open(image);
+      assert.equal(response.status, 200, workflowId);
+      const preview = await response.json() as { type: string; resolvedPath: string; dataUrl: string; downloadUrl: string };
+      assert.equal(preview.type, 'image');
+      assert.equal(preview.resolvedPath, image);
+      assert.equal(preview.dataUrl, 'data:image/png;base64,' + png.toString('base64'));
+      const byteUrl = new URL(preview.downloadUrl, base);
+      byteUrl.searchParams.delete('download');
+      byteUrl.searchParams.set('bytes', '1');
+      const bytes = await fetch(byteUrl);
+      assert.equal(bytes.headers.get('content-type'), 'image/png');
+      assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), png);
+      if (sourceWorkflowId) peerDownload = preview.downloadUrl;
+      const download = await fetch(base + preview.downloadUrl);
+      assert.match(download.headers.get('content-disposition') ?? '', /^attachment/);
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+      const html = await (await open(report)).json() as { htmlPreview: string; content: string };
+      assert.equal(html.content, source);
+      assert.ok(html.htmlPreview.includes(preview.dataUrl));
+      assert.ok(!html.htmlPreview.includes(escapedAsset.toString('base64')));
+      assert.equal((await (await open(notes)).json() as { content: string }).content, 'Synthetic notes');
+    }
+    assert.equal((await fetch(base + '/api/file-content?' + new URLSearchParams({ path: image, exact: '1' }))).status, 403);
+    await deleteCluster(cluster.clusterId);
+    const removedSource = await fetch(base + '/api/file-content?' + new URLSearchParams({
+      path: image, workflowId: viewer, sourceWorkflowId: peer, destination: '1',
+    }));
+    assert.equal(removedSource.status, 403);
+    assert.ok(peerDownload);
+    assert.equal((await fetch(base + peerDownload)).status, 403);
+  } finally {
+    workflowCwds.delete(viewer);
+    workflowCwds.delete(agent);
+    workflows.delete(chat);
+    await deleteCluster(cluster.clusterId);
+  }
+});
+
+test('external conversation links refuse protected targets and outsider artifacts, including aliases', async () => {
+  const viewer = 'external-guard-viewer';
+  const outside = path.join(sandbox, 'external-guard');
+  mkdirSync(outside);
+  const secret = path.join(outside, '.env');
+  const artifact = path.join(otherProject, '.arco', 'workflows', ids[1], 'artifacts', 'output-1.txt');
+  writeFileSync(secret, 'synthetic-only');
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain', 'abcdef00-0000-4000-8000-000000000003');
+  mkdirSync(brain, { recursive: true });
+  const sessionFile = path.join(brain, 'unrecorded.txt');
+  writeFileSync(sessionFile, 'unrecorded fixture');
+  const targets = [secret, artifact, sessionFile];
+  if (process.platform !== 'win32') targets.push('/etc/hostname');
+  for (const [i, target] of [secret, artifact, sessionFile].entries()) {
+    const alias = path.join(outside, `alias-${i}.txt`);
+    try { symlinkSync(target, alias); }
+    catch (err) {
+      if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') continue;
+      throw err;
+    }
+    targets.push(alias);
+  }
+  workflowCwds.set(viewer, project);
+  try {
+    for (const file of targets) {
+      const response = await fetch(base + '/api/file-content?' + new URLSearchParams({
+        workflowId: viewer, path: file, destination: '1',
+      }));
+      assert.equal(response.status, 403, path.basename(file));
+    }
+  } finally { workflowCwds.delete(viewer); }
+});
+
+test('isolated sources, isolated viewers and Research clusters cannot open external links', async () => {
+  const [viewer, isolated, director, researcher] = ['external-standard', 'external-isolated', 'external-director', 'external-researcher'];
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, isolated], memberAccessModes: { [isolated]: 'isolated' } });
+  const research = await createCluster({ cwd: project, memberWorkflowIds: [director, researcher], research: { projectId: 'fixture' } });
+  const file = path.join(sandbox, 'external-fence.txt');
+  writeFileSync(file, 'synthetic fixture');
+  try {
+    for (const [workflowId, sourceWorkflowId] of [[isolated, isolated], [viewer, isolated], [director, director]]) {
+      const response = await fetch(base + '/api/file-content?' + new URLSearchParams({
+        workflowId, sourceWorkflowId, path: file, destination: '1',
+      }));
+      assert.equal(response.status, 403, workflowId);
+    }
+  } finally {
+    await deleteCluster(cluster.clusterId);
+    await deleteCluster(research.clusterId);
+  }
+});
+
+test('external conversation previews do not grant file writes', async () => {
+  const id = 'external-read-only';
+  const file = path.join(sandbox, 'external-read-only.txt');
+  writeFileSync(file, 'unchanged');
+  workflowCwds.set(id, project);
+  try {
+    const response = await fetch(base + '/api/files/write', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wfid: id, path: file, content: 'replacement' }),
+    });
+    assert.equal(response.status, 400);
+    assert.equal(readFileSync(file, 'utf8'), 'unchanged');
+  } finally { workflowCwds.delete(id); }
 });

@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Preview and download ordinary files outside the project from absolute links in Agent tabs, standard cluster conversations and Chats. The viewer opens these files read-only. Tapping a file link keeps the conversation in place as the viewer opens.
+
 ## v0.2.10 - 2026-12-08
 
 - Apply and pin Arco skills on Gemini work turns. The skill list refreshes on resume when its entries change, and agents can discover Creative writing critique when it is enabled.
