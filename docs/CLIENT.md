@@ -10,7 +10,7 @@ This doc covers the store, components, render pipeline, theme + shader system, a
 
 ## Worker conversation scrollback
 
-A standard cluster conversation, including the Director's, opens up to 20 whole turns started within the past 24 hours. Active work and unanswered questions remain accessible. The same window applies to saved, live, and cached rows. A conversation with no recent turns starts with its history folded.
+A standard cluster conversation, including the Director's, opens the latest 20 whole turns regardless of age. Active work and unanswered questions remain accessible. The same window applies to saved, live, and cached rows.
 
 Select **Show earlier turns** to open the preceding page without moving the text in view. Select it again for the next older page. A very large turn can continue over several pages. **Read full saved message** opens a message that exceeds the row budget. Use **Previous part** and **Next part** to read it in order. Outside standard cluster conversations, **PRIOR SESSIONS** shows earlier sessions. The separate **LOAD EARLIER MESSAGES** control loads older Claude session records.
 

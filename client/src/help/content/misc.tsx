@@ -1754,7 +1754,7 @@ export const miscHelp: Record<string, HelpEntry> = {
     title: 'Show earlier turns or load earlier messages',
     body: (
       <>
-        <p>Standard cluster conversations open the latest 20 whole turns started in the past 24 hours.
+        <p>Standard cluster conversations open the latest 20 whole turns regardless of age.
           Select <C>Show earlier turns</C> to open the preceding page. Select it again for more history.
           A large turn may span several pages.</p>
         <p><C>LOAD EARLIER MESSAGES</C> loads the next older page of provider session messages.</p>

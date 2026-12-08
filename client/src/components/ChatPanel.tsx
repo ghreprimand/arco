@@ -111,7 +111,7 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   }, [isClusterWorker]);
   const pinnedClusterTail = isClusterWorker && !tailDetached;
   const workerHistory = useWorkerChatHistory(job.id, job.config.workingDirectory, job.snapshotReceived === true,
-    isClusterWorker, () => preserveHistoryScroll.current(), job.busy ? job.turnStartedAt : undefined);
+    isClusterWorker, () => preserveHistoryScroll.current());
   const [savedText, setSavedText] = useState<{ workflowId: string; seq: number }>();
   const displayMessages = useMemo(() => {
     const messages = workerHistory.rows ? mergeWorkerHistory(job.messages, workerHistory.rows) : job.messages;
@@ -134,20 +134,12 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
   const jumpRow = jumpMissing && jumpResult?.target === flashTarget ? jumpResult.row : undefined;
   const foldInput = useMemo(() => jumpRow ? orderConversation([...combinedHistory.messages, jumpRow]) : combinedHistory.messages,
     [combinedHistory.messages, jumpRow]);
-  const [windowAt, setWindowAt] = useState(Date.now);
   const [cachedOpened, setCachedOpened] = useState<{ workflowId: string; at: number; seq?: number }>();
   const opened = cachedOpened?.workflowId === job.id ? cachedOpened : workerHistory.opened;
   const activeAt = job.busy ? job.turnStartedAt : undefined;
   const folded = useMemo(() => isClusterWorker ? workerConversationWindow(foldInput,
-    workerHistory.starts ?? [], Math.max(windowAt, Date.now()), activeAt, opened, flashTarget?.messageId) : undefined,
-    [isClusterWorker, foldInput, workerHistory.starts, windowAt, activeAt, opened?.seq, opened?.at, flashTarget?.messageId]);
-  useEffect(() => {
-    if (!isClusterWorker) return;
-    const refresh = () => { preserveHistoryScroll.current(); setWindowAt(Date.now()); };
-    const timer = window.setTimeout(refresh, Math.max(0, Math.min(60_000, (folded?.expiresAt ?? Infinity) - Date.now())));
-    window.addEventListener('focus', refresh);
-    return () => { window.clearTimeout(timer); window.removeEventListener('focus', refresh); };
-  }, [isClusterWorker, folded?.expiresAt, windowAt]);
+    workerHistory.starts ?? [], activeAt, opened, flashTarget?.messageId) : undefined,
+    [isClusterWorker, foldInput, workerHistory.starts, activeAt, opened?.seq, opened?.at, flashTarget?.messageId]);
   const historyTimeline = useMemo(() => folded ? { ...combinedHistory, messages: folded.messages } : combinedHistory,
     [combinedHistory, folded]);
   const savedBefore = workerHistory.before === undefined ? undefined

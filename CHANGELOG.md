@@ -7,7 +7,7 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 - Apply and pin Arco skills on Gemini work turns. The skill list refreshes on resume when its entries change, and agents can discover Creative writing critique when it is enabled.
 
-- Open the latest 20 whole turns started in the past 24 hours in standard cluster conversations. Use Show earlier turns for more history. Active work and unanswered questions remain accessible.
+- Open the latest 20 whole turns regardless of age in standard cluster conversations. Use Show earlier turns for more history. Active work and unanswered questions remain accessible.
 
 - Keep typing and scrolling responsive while a cluster member opens saved history.
 

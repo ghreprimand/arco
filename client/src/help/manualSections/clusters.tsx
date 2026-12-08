@@ -293,8 +293,8 @@ export const clusters: Section[] = [
   composer, and primitive bar.
   </p>
   <p>
-  A standard cluster conversation opens the latest 20 whole turns started
-  in the past 24 hours, including in the Director's conversation.
+  A standard cluster conversation opens the latest 20 whole turns regardless
+  of age, including in the Director's conversation.
   Active work and unanswered questions remain accessible.
   Select <Code>Show earlier turns</Code> to open the preceding page.
   Select it again for more history. The text already in view stays in place.

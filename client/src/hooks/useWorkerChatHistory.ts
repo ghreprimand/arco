@@ -3,7 +3,6 @@ import type { ChatMessage } from '@arco/shared';
 import { orderConversation } from '../utils/eventTranscript';
 import { isHandoffSeed } from '../utils/handoffSeeds';
 
-export const CLUSTER_HISTORY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TURNS = 20;
 const LOCAL_PAGE_TURNS = 16;
 
@@ -178,22 +177,19 @@ export function indexWorkerPage(page: Page): IndexedPage {
   })) };
 }
 
-export function clipWorkerPage(page: Page, cutoff: number, remaining: number, activeAt?: number) {
-  const starts = page.turnStarts;
-  const recent = starts.filter(turn => turn.at >= cutoff || turn.at === activeAt);
-  const oldest = recent.at(-remaining);
-  const expired = recent.length !== starts.length;
-  const from = Math.max(page.from, oldest?.seq ?? (expired ? recent[0]?.seq ?? page.before : page.from));
+export function clipWorkerPage(page: Page, remaining: number) {
+  const oldest = page.turnStarts.at(-remaining);
+  const from = Math.max(page.from, oldest?.seq ?? page.from);
   // A page can begin inside its oldest turn. Count a turn only when the page
-  // includes its start, and keep paging through that turn if it is eligible.
-  const completed = recent.filter(turn => turn.seq >= from).length;
-  const done = from === 0 || expired || completed === remaining;
+  // includes its start, and keep paging through it until the window is full.
+  const completed = page.turnStarts.filter(turn => turn.seq >= from).length;
+  const done = from === 0 || completed === remaining;
   return { page: { ...page, from, rows: page.rows.filter(row => row.eventSeq! >= from) }, completed, done };
 }
 
-/** The view's age/count limit applies after the transcript sources are combined. */
+/** The view's turn limit applies after the transcript sources are combined. */
 export function workerConversationWindow(
-  rows: ChatMessage[], savedStarts: TurnStart[], now: number, activeAt?: number,
+  rows: ChatMessage[], savedStarts: TurnStart[], activeAt?: number,
   opened?: TurnStart, jumpId?: string,
 ) {
   const startsBySeq = new Map<number, TurnStart>();
@@ -238,8 +234,8 @@ export function workerConversationWindow(
   const sequenced = [...startsBySeq.values()].sort((a, b) => a.seq! - b.seq!);
   for (const start of sequenced) startsByTime.delete(start.at);
   const turns = [...sequenced, ...startsByTime.values()].sort((a, b) => a.at - b.at || (a.seq ?? 0) - (b.seq ?? 0));
-  const cutoff = now - CLUSTER_HISTORY_MS;
-  const recent = new Set(turns.filter(turn => turn.at >= cutoff && turn.at <= now).slice(-DEFAULT_TURNS));
+  const defaultFloor = Math.max(0, turns.length - DEFAULT_TURNS);
+  const recent = new Set(turns.slice(defaultFloor));
   const atOrBefore = (starts: TurnStart[], n: number, key: 'at' | 'seq') => {
     let low = 0;
     let high = starts.length;
@@ -256,8 +252,7 @@ export function workerConversationWindow(
   };
   const jump = jumpId ? rows.find(row => row.id === jumpId) : undefined;
   const jumpTurn = jump && owner(jump);
-  const defaultFloor = [...recent][0];
-  const earlier = turns.filter(turn => turn.at < (opened?.at ?? defaultFloor?.at ?? Infinity));
+  const earlier = opened ? turns.filter(turn => turn.at < opened.at) : turns.slice(0, defaultFloor);
   const messages = rows.filter(row => {
     if (row === jump || row.isStreaming || (row.operatorQuestion?.status === 'pending' && !row.historicalQuestion)) return true;
     const turn = owner(row);
@@ -266,11 +261,9 @@ export function workerConversationWindow(
       || turn && turn === atOrBefore(turns, activeAt, 'at'))) return true;
     if (opened && (opened.seq !== undefined && row.eventSeq !== undefined
       ? row.eventSeq >= opened.seq : row.timestamp >= opened.at)) return true;
-    return !turn && row.timestamp >= cutoff;
+    return !turn;
   });
-  const first = [...recent][0];
-  return { messages, before: first?.seq, earlier: earlier.at(-Math.min(earlier.length, LOCAL_PAGE_TURNS)),
-    expiresAt: first ? first.at + CLUSTER_HISTORY_MS + 1 : undefined };
+  return { messages, before: turns[defaultFloor]?.seq, earlier: earlier[Math.max(0, earlier.length - LOCAL_PAGE_TURNS)] };
 }
 
 export function placeWorkerHistoryRows(messages: ChatMessage[], indexed: (IndexedPage & { loaded: boolean })[]) {
@@ -322,7 +315,7 @@ async function readWorkerPage(cwd: string, workflowId: string, before: number | 
 }
 
 export function useWorkerChatHistory(
-  workflowId: string, cwd: string, ready: boolean, enabled: boolean, preserveScroll: () => void, activeAt?: number,
+  workflowId: string, cwd: string, ready: boolean, enabled: boolean, preserveScroll: () => void,
 ) {
   const source = JSON.stringify([workflowId, cwd]);
   const [history, setHistory] = useState<History>();
@@ -333,8 +326,6 @@ export function useWorkerChatHistory(
   const [retry, setRetry] = useState(0);
   const manualRequest = useRef<AbortController | null>(null);
   const viewportRequest = useRef<AbortController | null>(null);
-  const active = useRef(activeAt);
-  active.current = activeAt;
   const preserve = useRef(preserveScroll);
   preserve.current = preserveScroll;
 
@@ -347,7 +338,6 @@ export function useWorkerChatHistory(
     const controller = new AbortController();
     void (async () => {
       let before: number | undefined;
-      const cutoff = Date.now() - CLUSTER_HISTORY_MS;
       let remaining = DEFAULT_TURNS;
       let head = 0;
       const automatic: IndexedPage[] = [];
@@ -365,7 +355,7 @@ export function useWorkerChatHistory(
           const response = await readWorkerPage(cwd, workflowId, before, controller.signal);
           if (controller.signal.aborted) return;
           if (before === undefined) head = response.before;
-          const { page, completed, done } = clipWorkerPage(response, cutoff, remaining, active.current);
+          const { page, completed, done } = clipWorkerPage(response, remaining);
           remaining -= completed;
           if (page.from < page.before) {
             automatic.push(indexWorkerPage(page));
