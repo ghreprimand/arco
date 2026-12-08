@@ -17,7 +17,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from playwright.async_api import async_playwright
 
@@ -36,6 +36,7 @@ def parse_version():
 
 
 VERSION = parse_version()
+FIXTURE_NOW = 1794004800000
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'scripts' / 'smoke'))
 import host_isolation  # noqa: E402
@@ -46,17 +47,18 @@ host_isolation.enter_isolated_network()
 
 
 def free_port():
-    while True:
+    for _ in range(5):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         if port != 3002:
             return port
+    raise RuntimeError('Could not choose a capture port.')
 
 
 def job(wid, name, text):
     return {'id': wid, 'currentSessionId': wid,
-            'config': {'name': name, 'workingDirectory': '/projects/harbor', 'primaryProvider': 'claude', 'primaryModel': 'sonnet', 'primaryEffort': 'high'},
+            'config': {'name': name, 'workingDirectory': '/projects/harbor', 'primaryProvider': 'claude', 'primaryModel': 'sonnet', 'primaryEffort': 'high', 'claudeTransport': 'native'},
             'messages': [{'id': wid + '-user', 'role': 'user', 'content': 'Please coordinate the next release.', 'timestamp': 1793400000000, 'isStreaming': False},
                          {'id': wid + '-reply', 'role': 'assistant', 'content': text, 'timestamp': 1793400060000, 'isStreaming': False}],
             'workers': {}, 'reviews': [], 'research': [], 'handoffs': [], 'activity': [], 'sessionChat': [],
@@ -72,18 +74,31 @@ def fixture_state(cluster_view):
                'The existing documentation identifies two setup steps that need clearer guidance.']
     jobs = {f'worker-{i}': job(f'worker-{i}', name, replies[i]) for i, name in enumerate(names)}
     jobs['worker-0']['messages'].insert(1, {'id': 'peer-msg', 'role': 'peer-received', 'content': 'The focused checks are green. Please review the patch.', 'senderWorkflowId': 'worker-1', 'senderDisplayName': 'Builder', 'timestamp': 1793400030000, 'isStreaming': False})
-    members = [{'workflowId': f'worker-{i}', 'displayName': name, 'status': 'idle', 'role': name} for i, name in enumerate(names)]
+    members = [{'workflowId': f'worker-{i}', 'displayName': name, 'status': 'idle', 'role': name, **({'tier': 'standard'} if i else {})} for i, name in enumerate(names)]
     cluster = {'clusterId': 'demo-cluster', 'name': 'Release readiness', 'cwd': '/projects/harbor', 'createdAt': '2026-10-31T12:00:00Z', 'members': members, 'mailboxDepth': {}, 'taskBoardMode': 'cluster', 'taskBoardAttached': True, 'taskBoardKey': 'demo', 'progressTracking': 'both', 'efficiencyLevel': 'balanced'}
     return {'state': {'jobs': jobs, 'clusters': {'demo-cluster': cluster}, 'activeClusterId': 'demo-cluster' if cluster_view else None, 'activeJobId': None, 'showHome': not cluster_view, 'showCreator': False, 'clusterCardLayout': 'rows', 'clusterFocusedMember': {'demo-cluster': 'worker-0'}}, 'version': 0}
 
 
-def api_data(path):
+def api_data(path, query):
     roots = [{'name': 'Projects', 'path': '/projects', 'exists': True}]
     projects = [{'id': f'00000000-0000-4000-8000-{i:012}', 'name': name, 'path': f'/projects/{slug}', 'source': 'registered', 'exists': True, 'rootPath': '/projects', 'pinned': i == 1} for i, (name, slug) in enumerate([('Harbor', 'harbor'), ('Field notes', 'field-notes'), ('Studio', 'studio')], 1)]
     if path == '/api/settings':
         return {'themeId': 'phosphor:arco:electric', 'fontPackOverride': 'victor-mono-uniform', 'textBrightness': 25, 'uiScale': 1.1, 'projectRoots': roots, 'onboardingComplete': True, 'enabledProviders': {'claude': True, 'codex': False}, 'updateCheck': False}
     if path == '/api/auth-status':
-        return {key: {'loggedIn': key == 'claude'} for key in ['claude', 'codex', 'cursor', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'github']}
+        status = {key: {'loggedIn': False} for key in [
+            'codex', 'cursor', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'github', 'antigravity-cli',
+        ]}
+        status['claude'] = {
+            'loggedIn': True,
+            'native': {
+                'credentialsPresent': True, 'checkedAt': FIXTURE_NOW, 'state': 'present',
+                'execution': 'unverified', 'binding': {'source': 'claude-native', 'storeId': 'claude.native'},
+            },
+        }
+        status['codex']['defaultAccount'] = {'loggedIn': False}
+        return status
+    if path == '/api/workflows/events' and query.get('view') == ['worker-chat']:
+        return {'rows': [], 'from': 0, 'before': int(query.get('beforeSeq', ['1'])[0]), 'turnStarts': []}
     if path == '/api/installation-history': return {'used': True}
     if path == '/api/projects':
         picker = sorted([dict(project, name=project['path'].rsplit('/', 1)[-1], locationPaths=['/projects']) for project in projects], key=lambda item: item['name'].casefold())
@@ -110,55 +125,94 @@ def encode_webp(png_bytes, target):
 
 async def capture(base):
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(executable_path=os.environ.get('ARCO_TEST_CHROME') or None)
+        browser = await playwright.chromium.launch(executable_path=host_isolation.chrome_executable() or None)
         try:
             for name in ['home', 'cluster']:
-                context = await browser.new_context(viewport={'width': 1920, 'height': 1080}, device_scale_factor=2, timezone_id='UTC')
-                state = json.dumps(fixture_state(name == 'cluster'))
-                tasks = [{'id': f'task-{i}', 'title': title, 'status': status, 'links': [], 'notes': '', 'priority': 50, 'parentIds': [], 'blockedReason': '', 'reviewRequired': False, 'goalMode': False, 'createdAt': 1793400000000, 'updatedAt': 1793400000000} for i, (title, status) in enumerate([('Review the release checklist', 'review'), ('Verify the project list', 'in_progress'), ('Update setup guidance', 'todo')], 1)]
-                snapshot = json.dumps({'type': 'task_ledger_snapshot', 'workflowId': 'worker-0', 'cwd': '/projects/harbor', 'boardKey': 'demo', 'tasks': tasks})
+                context = await browser.new_context(viewport={'width': 1920, 'height': 1080}, device_scale_factor=2, timezone_id='UTC', service_workers='block')
+                fixture = fixture_state(name == 'cluster')
+                state = json.dumps(fixture)
+                jobs = fixture['state']['jobs']
+                cluster = fixture['state']['clusters']['demo-cluster']
+                workspace = {'workflows': [{'workflowId': wid, 'config': job['config']} for wid, job in jobs.items()],
+                             'clusters': [{'clusterId': cluster['clusterId'], 'memberIds': list(jobs)}]}
+                tasks = [{'id': f'task-{i}', 'title': title, 'status': status, 'links': [], 'notes': '', 'priority': 50, 'parentIds': [], 'blockedReason': '', 'reviewRequired': False, 'goalMode': False, 'createdAt': 1793400000000, 'updatedAt': FIXTURE_NOW} for i, (title, status) in enumerate([('Review the release checklist', 'ready'), ('Verify the project list', 'in_progress'), ('Update setup guidance', 'todo')], 1)]
+                snapshot = {'type': 'task_ledger_snapshot', 'workflowId': 'worker-0', 'cwd': '/projects/harbor', 'boardKey': 'demo', 'tasks': tasks}
                 await context.add_init_script(f"""
                   const RealDate = Date;
                   window.Date = class extends RealDate {{
-                    constructor(...args) {{ super(...(args.length ? args : [1794004800000])); }}
-                    static now() {{ return 1794004800000; }}
+                    constructor(...args) {{ super(...(args.length ? args : [{FIXTURE_NOW}])); }}
+                    static now() {{ return {FIXTURE_NOW}; }}
                   }};
                   localStorage.setItem('arco-jobs', {json.dumps(state)}); localStorage.setItem('arco_ui_scale', '1.1');
                   localStorage.setItem('arco.clusterSidePanelTab.byCluster', JSON.stringify({{'demo-cluster':'board'}}));
                   class FixtureSocket {{
                     static CONNECTING=0; static OPEN=1; static CLOSING=2; static CLOSED=3;
-                    constructor() {{ this.readyState=0; setTimeout(()=>{{ this.readyState=1; this.onopen?.(new Event('open')); this.onmessage?.({{data:JSON.stringify({{type:'connected',sessionId:'demo'}})}}); setTimeout(()=>{{ for (let i=0;i<4;i++) this.onmessage?.({{data:JSON.stringify({{type:'workflow_state_snapshot',workflowId:'worker-'+i,workers:{{}},busy:false,transcriptTail:[]}})}}); this.onmessage?.({{data:{json.dumps(snapshot)}}}); }}, 250); }}, 20); }}
-                    send() {{}} close() {{this.readyState=3;}}
+                    constructor() {{
+                      this.readyState=0;
+                      setTimeout(()=>{{
+                        this.readyState=1;
+                        this.onopen?.(new Event('open'));
+                        this.receive({{type:'connected', sessionId:'demo'}});
+                      }}, 20);
+                    }}
+                    receive(message) {{
+                      queueMicrotask(()=>this.onmessage?.({{data:JSON.stringify(message)}}));
+                    }}
+                    send(raw) {{
+                      const message = JSON.parse(raw);
+                      if (message.type === 'workspace_sync') {{
+                        this.receive({{type:'workspace_snapshot', workspace:{json.dumps(workspace)}}});
+                      }} else if (message.type === 'rehydrate_workflows') {{
+                        for (const {{workflowId}} of message.workflows) {{
+                          this.receive({{type:'workflow_state_snapshot', workflowId, workers:{{}}, busy:false, transcriptTail:[], lastSeq:0}});
+                        }}
+                      }} else if (message.type === 'cluster_subscribe') {{
+                        this.receive({{type:'cluster_state', clusterId:message.clusterId, state:{json.dumps(cluster)}}});
+                        this.receive({json.dumps(snapshot)});
+                      }}
+                    }}
+                    close() {{ this.readyState=3; }}
                   }}
                   window.WebSocket=FixtureSocket;
                 """)
                 async def route_request(route):
                     u = urlparse(route.request.url)
+                    if u.netloc == 'fonts.googleapis.com' and u.path == '/css2':
+                        # The default font pack is bundled. Keep the shell's optional
+                        # fallback stylesheet out of this offline capture.
+                        await route.fulfill(content_type='text/css', body='')
+                        return
                     if u.netloc != urlparse(base).netloc:
                         await route.abort(); return
                     if u.path.startswith('/api/'):
-                        await route.fulfill(json=api_data(u.path)); return
+                        await route.fulfill(json=api_data(u.path, parse_qs(u.query))); return
                     await route.continue_()
                 await context.route('**/*', route_request)
                 page = await context.new_page()
                 errors = []
                 page.on('pageerror', lambda e: errors.append(str(e.stack)))
+                page.on('console', lambda message: errors.append(f'{message.text} ({message.location.get("url", "")})') if message.type == 'error' else None)
                 await page.goto(base, wait_until='domcontentloaded')
                 if name == 'home':
                     await page.locator('#home-title').wait_for(timeout=30000)
+                    await page.get_by_text('1 provider ready', exact=False).wait_for(timeout=10000)
                 else:
                     await page.get_by_text('Release readiness', exact=False).first.wait_for(timeout=30000)
                     await page.get_by_text('The release plan is ready.', exact=False).first.wait_for(timeout=30000)
                     await page.get_by_text('Update setup guidance', exact=False).first.wait_for(timeout=30000)
-                    older = page.get_by_text('1 older', exact=False).first
-                    if await older.is_visible():
-                        await older.click()
                     await page.get_by_text('Review the release checklist', exact=False).first.wait_for(timeout=30000)
+                    settings = page.get_by_test_id('cluster-settings-toggle')
+                    if await settings.is_visible() and await settings.get_attribute('aria-expanded') == 'false':
+                        await settings.click()
+                    await page.get_by_label('Work size worker').select_option('worker-1')
+                    await page.get_by_role('group', name='Work size for Builder').wait_for()
                 try:
                     # Healthy connection is a light with aria-label Online (no ONLINE text label).
                     await page.get_by_label('Online', exact=True).first.wait_for(timeout=5000)
                 except Exception as exc:
                     raise RuntimeError(f'Fixture failed to reach online state: {errors}; {await page.locator("body").inner_text()}') from exc
+                if await page.get_by_test_id('header-layout').inner_text() != 'AUTO: STANDARD':
+                    raise RuntimeError(f'{name} did not open in Automatic Standard layout.')
                 await page.evaluate('document.fonts.ready')
                 await page.wait_for_timeout(1200)
                 if errors: raise RuntimeError('Browser errors: ' + '; '.join(errors))

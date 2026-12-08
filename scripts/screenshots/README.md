@@ -17,11 +17,14 @@ pass `--version X.Y.Z` to show a different one.
 The script requires a network namespace, creates a temporary home and synthetic
 projects, starts the built server on a free loopback port, and serves a fixture
 for all browser API and WebSocket data. It stops the server and deletes the
-temporary home on exit. No provider or model calls are made. `ARCO_TEST_CHROME`
-may select an existing Chromium executable.
+temporary home on exit. No provider or model calls are made. It uses the same
+Chromium lookup as the browser smokes. Use `ARCO_TEST_CHROME` to choose an
+existing Chromium executable. If Chromium reports a socket path length error,
+set `TMPDIR` to a temporary folder with a short path and run the command again.
 
 Each capture is visually reviewed for private content before its SHA-256 digest
-is updated in `scripts/public-audit.mjs`. The audit rejects replacements whose
+is added to the front of its list in `scripts/public-audit.mjs`. Keep the earlier
+reviewed digests for history scans. The audit rejects replacements whose
 bytes do not match the reviewed digest. Rendering may vary between systems, so
 a regenerated image must be reviewed again before its digest is changed.
 
