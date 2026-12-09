@@ -191,6 +191,28 @@ test('Antigravity usage reads structured pools and rejects invalid data', async 
   assert.equal(parseAntigravityUsage(JSON.stringify(data)), null);
 });
 
+test('Antigravity usage retains all pools when some buckets have no reset time', async () => {
+  const { parseAntigravityUsage } = await import('./providers/antigravity/usage.js');
+  const reset = '2030-01-01T00:00:00Z';
+  const active = { name: 'Weekly', remaining_fraction: 0.42, reset_time: reset };
+  const data = { status: 'SUCCESS', command: { name: 'usage', data: { groups: [
+    { name: 'Gemini Models', buckets: [active] },
+    { name: 'Claude and GPT models', buckets: [
+      { name: 'Five hour', remaining_fraction: 1 },
+      { name: 'Weekly', remaining_fraction: 1, reset_time: null },
+      { name: 'Monthly', remaining_fraction: 1, reset_time: '' },
+    ] },
+  ] } } };
+  assert.deepEqual(parseAntigravityUsage(JSON.stringify(data)), [
+    { name: 'Gemini Models · Weekly', percentLeft: 42, reset },
+    { name: 'Claude and GPT models · Five hour', percentLeft: 100, reset: null },
+    { name: 'Claude and GPT models · Weekly', percentLeft: 100, reset: null },
+    { name: 'Claude and GPT models · Monthly', percentLeft: 100, reset: null },
+  ]);
+  active.reset_time = 'invalid date';
+  assert.equal(parseAntigravityUsage(JSON.stringify(data)), null);
+});
+
 test('Native catalog and allowance are scoped to the selected profile', async () => {
   const { saveClaudeNativeProfile } = await import('./settings.js');
   const { getCatalog } = await import('./providers/claude-native/catalog.js');

@@ -59,10 +59,12 @@ export function UsageBar({ usage }: Props) {
   );
 }
 
+interface AntigravityUsagePool { name: string; percentLeft: number; reset: string | null }
+
 function AntigravityStatus() {
   const [open, setOpen] = useProviderHover();
   const placeRef = useKeepInWindow();
-  const [pools, setPools] = useState<Array<{ name: string; percentLeft: number; reset: string }> | null>(null);
+  const [pools, setPools] = useState<AntigravityUsagePool[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const request = useRef(0);
@@ -84,7 +86,7 @@ function AntigravityStatus() {
     finally { inFlight.current = false; if (id === request.current) setLoading(false); }
   };
   useEffect(() => { if (open) void refresh(); }, [open]);
-  const groups = new Map<string, Array<{ name: string; percentLeft: number; reset: string }>>();
+  const groups = new Map<string, AntigravityUsagePool[]>();
   for (const pool of pools ?? []) {
     const [family, ...rest] = pool.name.split(' · ');
     const rows = groups.get(family) ?? [];
