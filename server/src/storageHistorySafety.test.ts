@@ -45,17 +45,52 @@ test('B09: an append queued during compaction survives its replacement', async (
   assert.ok((await ledger.readRecent(500)).some(r => r.ts === 1001));
 });
 
-test('B11: a split UTF-8 JSONL row is emitted once after its newline', async () => {
+async function watchSessionEntries(file: string, initialOffset: number) {
   const { watchSessionJsonl } = await import('./sessionJsonl.js');
+  const seen: unknown[] = [];
+  let notify: (() => void) | undefined;
+  const stop = watchSessionJsonl(file, initialOffset, entry => {
+    seen.push(entry);
+    notify?.();
+  });
+  async function waitForCount(count: number): Promise<void> {
+    if (seen.length >= count) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        notify = () => { if (seen.length >= count) resolve(); };
+        timer = setTimeout(reject, 3000);
+      });
+    } catch {
+      const fileState = await fs.readFile(file).then(bytes =>
+        `${bytes.length} bytes: ${JSON.stringify(bytes.toString('utf8'))}`,
+      (error: unknown) => `unreadable: ${String(error)}`);
+      assert.fail(`Expected ${count} entries within 3000 ms; received ${JSON.stringify(seen)}. File: ${fileState}`);
+    } finally {
+      clearTimeout(timer);
+      notify = undefined;
+    }
+  }
+  return { seen, stop, waitForCount };
+}
+
+test('B11: a split UTF-8 JSONL row is emitted once after its newline', async () => {
   const file = join(root, 'split.jsonl'); await fs.writeFile(file, '');
-  const seen: unknown[] = [], stop = watchSessionJsonl(file, 0, e => seen.push(e));
+  const { seen, stop, waitForCount } = await watchSessionEntries(file, 0);
   try {
-    const row = Buffer.from(JSON.stringify({ type: 'user', message: { content: 'caf\u00e9' } }) + '\n');
+    const entry = { type: 'user', message: { content: 'caf\u00e9' } };
+    const row = Buffer.from(JSON.stringify(entry) + '\n');
     const split = row.indexOf(Buffer.from('\u00e9')) + 1;
     await fs.appendFile(file, row.subarray(0, split)); await pause();
     assert.equal(seen.length, 0);
-    await fs.appendFile(file, row.subarray(split)); await pause(150);
-    assert.equal(seen.length, 1); assert.equal((seen[0] as any).message.content, 'caf\u00e9');
+    await fs.appendFile(file, row.subarray(split));
+    await waitForCount(1);
+    assert.deepEqual(seen, [entry]);
+
+    const next = { type: 'user', uuid: 'next' };
+    await fs.appendFile(file, JSON.stringify(next) + '\n');
+    await waitForCount(2);
+    assert.deepEqual(seen, [entry, next]);
   } finally { stop(); }
 });
 
@@ -274,13 +309,22 @@ test('B197: a mapped parent file collision is refused before any rewrite', async
 });
 
 test('B11: initial loading leaves a partial final record for the watcher', async () => {
-  const { loadSessionJsonl, watchSessionJsonl } = await import('./sessionJsonl.js');
+  const { loadSessionJsonl } = await import('./sessionJsonl.js');
   const file = join(root, 'initial-tail.jsonl'), complete = JSON.stringify({ type: 'user', uuid: 'first' }) + '\n';
   await fs.writeFile(file, complete + '{"type":"assistant"');
   const loaded = await loadSessionJsonl(file); assert.equal(loaded.entries.length, 1); assert.equal(loaded.byteLength, Buffer.byteLength(complete));
-  const seen: unknown[] = [], stop = watchSessionJsonl(file, loaded.byteLength, e => seen.push(e));
-  try { await fs.appendFile(file, '}\n'); await pause(150); assert.equal(seen.length, 1); }
-  finally { stop(); }
+  const { seen, stop, waitForCount } = await watchSessionEntries(file, loaded.byteLength);
+  try {
+    const entry = { type: 'assistant' };
+    await fs.appendFile(file, '}\n');
+    await waitForCount(1);
+    assert.deepEqual(seen, [entry]);
+
+    const next = { type: 'user', uuid: 'next' };
+    await fs.appendFile(file, JSON.stringify(next) + '\n');
+    await waitForCount(2);
+    assert.deepEqual(seen, [entry, next]);
+  } finally { stop(); }
 });
 
 test('B10: a title generation completing after session rotation cannot rename the new session', async () => {
