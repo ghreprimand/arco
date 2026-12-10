@@ -6,7 +6,7 @@ import './components/Home/home.css';
 import { HomeView } from './components/Home/HomeView';
 import './components/Connections/connections.css';
 import './components/workSurface/workSurface.css';
-import { parseConnectionStatus } from './components/Connections/model';
+import { refreshAuthStatus } from './utils/providerStatusCheck';
 import { useConnectionsDeepLinks } from './components/Connections/Connections';
 import { useSettingsDeepLinks } from './components/settings/SettingsLayout';
 import { useStartupStore } from './stores/startupStore';
@@ -65,7 +65,7 @@ import { useTensionDriver } from './hooks/useTension';
 import { installThemeScramble } from './utils/themeScramble';
 import { useAppStore } from './stores/appStore';
 import { enabledLocalStatusProviders } from '@arco/shared';
-import type { Capabilities, UsageInfo, CodexUsageInfo, CursorUsageInfo, LocalRuntimeSnapshot, AuthStatusByProvider, ArcoSettings } from '@arco/shared';
+import type { Capabilities, UsageInfo, CodexUsageInfo, CursorUsageInfo, LocalRuntimeSnapshot, ArcoSettings } from '@arco/shared';
 import { RESEARCH_DEFAULT_ROUNDS } from '@arco/shared';
 import { refreshClaudeAllowance } from './utils/claudeAllowance';
 
@@ -124,7 +124,6 @@ function AppBody() {
   const setCodexUsage = useAppStore((s) => s.setCodexUsage);
   const setCursorUsage = useAppStore((s) => s.setCursorUsage);
   const authStatus = useAppStore((s) => s.authStatus);
-  const setAuthStatus = useAppStore((s) => s.setAuthStatus);
   const setLocalRuntimeStatus = useAppStore(s => s.setLocalRuntimeStatus);
   const setClaudeNativeCatalog = useAppStore((s) => s.setClaudeNativeCatalog);
   const setCodexCatalog = useAppStore((s) => s.setCodexCatalog);
@@ -214,22 +213,15 @@ function AppBody() {
   // Preserve the CLI recovery polling cadence independently of Native presence.
   const claudeLoggedIn = authStatus?.claude?.cli?.loggedIn ?? authStatus?.claude?.loggedIn ?? null;
   useEffect(() => {
-    let cancelled = false;
-    const run = () => {
-      fetch('/api/auth-status')
-        .then(async (r) => parseConnectionStatus(r.ok, await r.json()))
-        .then((d) => { if (!cancelled && d) setAuthStatus(d); })
-        .catch(() => { /* leave previous value */ });
-    };
-    // First mount (claudeLoggedIn === null) fetches once; the value landing
-    // re-runs this effect, which then schedules the steady poll.
-    if (claudeLoggedIn === null) {
-      run();
-      return () => { cancelled = true; };
-    }
-    const id = setInterval(run, claudeLoggedIn ? AUTH_POLL_MS : AUTH_POLL_LOGGED_OUT_MS);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [setAuthStatus, claudeLoggedIn, connected]);
+    const abort = new AbortController();
+    void refreshAuthStatus(abort.signal);
+    return () => abort.abort();
+  }, [connected]);
+  useEffect(() => {
+    const abort = new AbortController();
+    const id = setInterval(() => void refreshAuthStatus(abort.signal), claudeLoggedIn ? AUTH_POLL_MS : AUTH_POLL_LOGGED_OUT_MS);
+    return () => { abort.abort(); clearInterval(id); };
+  }, [claudeLoggedIn]);
 
   useEffect(() => {
     if (!connected) return;

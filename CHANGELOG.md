@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Open Antigravity usage from G before sign-in status is confirmed, and update G as soon as a usage check or Gemini turn confirms sign-in.
+
 - Show all Antigravity usage pools when some buckets have no reset time.
 
 - Preview and download ordinary files outside the project from absolute links in Agent tabs, standard cluster conversations and Chats. The viewer opens these files read-only. Tapping a file link keeps the conversation in place as the viewer opens.

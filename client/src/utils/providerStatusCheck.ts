@@ -1,5 +1,17 @@
 import type { ArcoSettings, AuthLoginTarget, AuthStatus, CursorCatalogSnapshot } from '@arco/shared';
 import { useAppStore } from '../stores/appStore';
+import { parseConnectionStatus } from '../components/Connections/model';
+
+let authRequest = 0;
+
+export async function refreshAuthStatus(signal?: AbortSignal): Promise<void> {
+  const request = ++authRequest;
+  try {
+    const response = await fetch('/api/auth-status', { cache: 'no-store', signal });
+    const status = parseConnectionStatus(response.ok, await response.json());
+    if (!signal?.aborted && request === authRequest && status) useAppStore.getState().setAuthStatus(status);
+  } catch { /* keep the previous status */ }
+}
 
 export async function refreshSignedInCursorCatalog(): Promise<void> {
   try {

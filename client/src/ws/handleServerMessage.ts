@@ -17,6 +17,7 @@ import { markAskNoticeAnswered, parseAskNotice } from '../components/AskUserQues
 import { handleAttentionEvent, clearQuestionAlert } from '../alerts/desktopAlerts';
 import { applyOperatorQuestion, reconcileOperatorQuestions } from './operatorQuestions';
 import { useAppStore } from '../stores/appStore';
+import { refreshAuthStatus } from '../utils/providerStatusCheck';
 import { useDraftStore } from '../stores/draftStore';
 import { applyWorkspace, sendWorkspaceSync } from './workspaceSync';
 import { useTerminalStore } from '../stores/terminalStore';
@@ -270,6 +271,10 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
 
         case 'app_update_status_changed':
           void useAppUpdateStore.getState().refresh().catch(() => {});
+          break;
+
+        case 'auth_status_changed':
+          void refreshAuthStatus();
           break;
 
         case 'settings_updated':

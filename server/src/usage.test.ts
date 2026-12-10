@@ -3,7 +3,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 const root = mkdtempSync(join(tmpdir(), 'arco-allowance-'));
 installIsolatedTestHome(root);
@@ -211,6 +211,52 @@ test('Antigravity usage retains all pools when some buckets have no reset time',
   ]);
   active.reset_time = 'invalid date';
   assert.equal(parseAntigravityUsage(JSON.stringify(data)), null);
+});
+
+test('only a valid Antigravity usage reading confirms readiness and broadcasts the change', async () => {
+  const { initNotifications } = await import('./notifications.js');
+  const { getAntigravityUsage } = await import('./providers/antigravity/usage.js');
+  const { antigravityStatus, noteAntigravityTurnSuccess, noteAntigravitySignInRequired } = await import('./providers/antigravity/status.js');
+  const events: string[] = [];
+  await initNotifications(message => events.push(message.type));
+  const bin = join(root, 'usage-bin');
+  mkdirSync(bin);
+  const windows = process.platform === 'win32';
+  const fixture = join(bin, windows ? 'agy.cjs' : 'agy');
+  const launcher = windows ? '' : '#!/usr/bin/env node\n';
+  const args = JSON.stringify(['-p', '/usage', '--output-format', 'json']);
+  const payload = JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [
+    { name: 'Gemini', buckets: [{ name: 'Weekly', remaining_fraction: 1 }] },
+  ] } } });
+  const writeUsage = (stdout: string) => writeFileSync(fixture, launcher + `
+    if (JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(args)}) console.log(${JSON.stringify(stdout)});
+  `, { mode: 0o755 });
+  if (windows) writeFileSync(join(bin, 'agy.cmd'), '@node "%~dp0agy.cjs" %*\r\n');
+  const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path') ?? 'PATH';
+  const previousPath = process.env[pathKey];
+  process.env[pathKey] = [bin, previousPath].filter(Boolean).join(delimiter);
+  try {
+    writeUsage('{}');
+    assert.equal((await antigravityStatus()).probeFailed, true);
+    assert.equal(await getAntigravityUsage(), null);
+    assert.equal((await antigravityStatus()).probeFailed, true);
+    assert.deepEqual(events, []);
+    writeUsage(payload);
+    assert.equal((await getAntigravityUsage())?.length, 1);
+    assert.equal((await antigravityStatus()).loggedIn, true);
+    assert.deepEqual(events, ['auth_status_changed']);
+    noteAntigravityTurnSuccess();
+    assert.equal(events.length, 1);
+    noteAntigravitySignInRequired();
+    assert.equal((await antigravityStatus()).signInRejected, true);
+    noteAntigravityTurnSuccess();
+    assert.equal((await antigravityStatus()).loggedIn, true);
+    assert.deepEqual(events, Array(3).fill('auth_status_changed'));
+  } finally {
+    if (previousPath === undefined) delete process.env[pathKey];
+    else process.env[pathKey] = previousPath;
+    await initNotifications(() => {});
+  }
 });
 
 test('Native catalog and allowance are scoped to the selected profile', async () => {

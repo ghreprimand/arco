@@ -9,8 +9,9 @@ import { claudeAuthPresentation, nativeAccountStatus, selectedClaudeTransport } 
 import { refreshClaudeAllowance } from '../utils/claudeAllowance';
 import { dismissProviderHovers, useProviderHover } from './providerPanelState';
 import { useKeepInWindow } from '../layout/keepInWindow';
-import { providerIndicator, providerShown, type ProviderIndicator } from './providerIndicator';
+import { providerIndicator, providerRuntime, providerShown, type ProviderIndicator } from './providerIndicator';
 import { useStartupStore } from '../stores/startupStore';
+import { refreshAuthStatus } from '../utils/providerStatusCheck';
 
 interface Props {
   usage: UsageInfo | null;
@@ -41,19 +42,28 @@ export function UsageBar({ usage }: Props) {
   const claudeAccount = claudeTransport === 'native' ? claudeConfig?.providerAccountRef : undefined;
   const input = { auth: authStatus, capabilities, claudeTransport, codexAccount, claudeAccount };
   // An enabled provider keeps its slot whatever its state; a disabled one
-  // disappears, as in the Versions list. Only a ready provider shows usage.
-  const slot = (provider: 'claude' | 'codex' | 'cursor' | 'antigravity-cli', ready: () => ReactElement) => {
+  // disappears, as in the Versions list. These providers show usage only
+  // when ready. Antigravity also checks usage to confirm its sign-in.
+  const slot = (provider: 'claude' | 'codex' | 'cursor', ready: () => ReactElement) => {
     if (!providerShown(settings, provider)) return null;
     const view = providerIndicator(provider, input);
     return view.state === 'ready' ? ready() : <ProviderNeeds key={provider} view={view} />;
   };
+
+  const antigravity = providerIndicator('antigravity-cli', input);
+  const antigravityUnknown = antigravity.state === 'unknown'
+    && providerRuntime('antigravity-cli', capabilities, claudeTransport) === 'installed';
 
   return (
     <div data-help="header.live-status" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
       {slot('claude', () => <ClaudeStatus key={claudeAccount ?? 'global'} usage={claudeAccount ? null : usage} account={claudeAccount} />)}
       {slot('codex', () => <CodexStatus usage={codexUsage} />)}
       {slot('cursor', () => <CursorStatus usage={cursorUsage} />)}
-      {slot('antigravity-cli', () => <AntigravityStatus />)}
+      {providerShown(settings, 'antigravity-cli') && (
+        antigravity.state === 'ready' || antigravityUnknown
+          ? <AntigravityStatus unknown={antigravityUnknown} />
+          : <ProviderNeeds view={antigravity} />
+      )}
       <LocalRuntimeIndicator />
     </div>
   );
@@ -61,7 +71,7 @@ export function UsageBar({ usage }: Props) {
 
 interface AntigravityUsagePool { name: string; percentLeft: number; reset: string | null }
 
-function AntigravityStatus() {
+function AntigravityStatus({ unknown }: { unknown: boolean }) {
   const [open, setOpen] = useProviderHover();
   const placeRef = useKeepInWindow();
   const [pools, setPools] = useState<AntigravityUsagePool[] | null>(null);
@@ -78,9 +88,10 @@ function AntigravityStatus() {
       const response = await fetch('/api/antigravity-usage');
       const data = response.ok ? await response.json() : null;
       if (id === request.current) {
-        const next = Array.isArray(data?.pools) ? data.pools : null;
+        const next = Array.isArray(data?.pools) && data.pools.length ? data.pools : null;
         setPools(next);
         setFailed(!next);
+        if (next && unknown && !useAppStore.getState().connected) void refreshAuthStatus();
       }
     } catch { if (id === request.current) { setPools(null); setFailed(true); } }
     finally { inFlight.current = false; if (id === request.current) setLoading(false); }
@@ -98,17 +109,23 @@ function AntigravityStatus() {
   return <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}
     onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}
     onFocus={() => setOpen(true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
-    onClick={e => { if ((e.target as HTMLElement).closest('[data-testid="provider-dot"]')) setOpen(true); }}
-    onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).closest('[data-testid="provider-dot"]')) { e.preventDefault(); setOpen(true); } }}>
-    <StatusDot letter="G" name="Antigravity CLI" state="live" title="Antigravity CLI: LIVE (hover for usage)" />
-    {open && <div ref={placeRef} role="tooltip" style={{ position: 'absolute', top: '100%', right: 0, boxSizing: 'border-box', minWidth: 'min(340px, calc(100vw / var(--ui-scale, 1) - 48px))', padding: '10px 14px', background: 'var(--color-bg-panel)', border: '1px solid var(--color-border-hairline)', borderRadius: '4px', boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)', fontFamily: 'var(--font-content)', zIndex: 30 }}>
+    onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}>
+    <StatusDot letter="G" name="Antigravity CLI" state={unknown ? 'unknown' : 'live'} expanded={open} onOpen={() => setOpen(true)}
+      title={unknown ? 'Antigravity CLI: sign-in status unknown (open for usage)' : 'Antigravity CLI: LIVE (hover for usage)'} />
+    {open && <div ref={placeRef} role="group" aria-label="Antigravity CLI usage" style={{ position: 'absolute', top: '100%', right: 0, boxSizing: 'border-box', minWidth: 'min(340px, calc(100vw / var(--ui-scale, 1) - 48px))', padding: '10px 14px', background: 'var(--color-bg-panel)', border: '1px solid var(--color-border-hairline)', borderRadius: '4px', boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)', fontFamily: 'var(--font-content)', zIndex: 30 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px', lineHeight: 1.45 }}>
         <UsageTitle name="Antigravity CLI" onRefresh={() => void refresh()} busy={loading} failed={failed} />
         {loading && pools && <span role="status">Updating usage...</span>}
         {loading && !pools ? <span>Loading usage...</span> : pools ? [...groups].map(([family, rows]) => <div key={family} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
           <span>{family}</span>
           {rows.map((row, index) => <UsageRow key={`${row.name}-${index}`} label={row.name} util={100 - row.percentLeft} resetsAt={row.reset} />)}
-        </div>) : <span>Usage unavailable here; run /usage in agy.</span>}
+        </div>) : <>
+          <span>{unknown ? 'Usage unavailable. Sign-in status is unknown.' : 'Usage unavailable here; run /usage in agy.'}</span>
+          {unknown && <button type="button" className="provider-status-link" onClick={() => {
+            dismissProviderHovers();
+            useStartupStore.getState().openConnections('antigravity-cli');
+          }}>Open Connections</button>}
+        </>}
       </div>
     </div>}
   </div>;
@@ -154,29 +171,31 @@ function ProviderNeeds({ view }: { view: ProviderIndicator }) {
 
 // The compact dot trigger shared by every provider. `live` = filled accent dot,
 // `ready` = hollow ring (daemon up but idle), `down` = filled danger dot.
-type DotState = 'live' | 'ready' | 'down';
+type DotState = 'live' | 'ready' | 'down' | 'unknown';
 
 // One letter per provider, the same everywhere a provider is marked: A Claude
 // (Anthropic), C Codex, X Cursor, O Ollama, L llama.cpp. Labels name the
 // provider in full.
-function StatusDot({ letter, name, state, title, href }: { letter: string; name: string; state: DotState; title?: string; href?: string }) {
+function StatusDot({ letter, name, state, title, href, expanded, onOpen }: {
+  letter: string; name: string; state: DotState; title?: string; href?: string; expanded?: boolean; onOpen?: () => void;
+}) {
   const color = state === 'down'
     ? 'var(--color-danger)'
     : state === 'ready'
       ? 'var(--color-accent-primary-dim)'
-      : 'var(--color-accent-secondary)';
+      : state === 'unknown' ? 'var(--color-fg-muted)' : 'var(--color-accent-secondary)';
   const content = (
     <span
       className="display-font"
       title={title}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10px', letterSpacing: '0.5px', color, cursor: href ? 'pointer' : 'default' }}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10px', letterSpacing: '0.5px', color, cursor: href || onOpen ? 'pointer' : 'default' }}
     >
       <span
         style={{
           width: '7px',
           height: '7px',
           borderRadius: '50%',
-          background: state === 'ready' ? 'transparent' : color,
+          background: state === 'ready' || state === 'unknown' ? 'transparent' : color,
           border: `1.5px solid ${color}`,
           flexShrink: 0,
         }}
@@ -184,6 +203,11 @@ function StatusDot({ letter, name, state, title, href }: { letter: string; name:
       {letter}
     </span>
   );
+  if (onOpen) {
+    return <button type="button" className="provider-status-link" data-testid="provider-dot"
+      aria-label={`${name} status details`} aria-description={title} aria-expanded={expanded} onClick={onOpen}
+      style={{ display: 'inline-flex', border: 0, padding: 0, background: 'transparent' }}>{content}</button>;
+  }
   if (!href) {
     // Local dots (Ollama) have no external page; keep them keyboard-focusable
     // so the same hover details open on focus as the linked provider dots.

@@ -1044,6 +1044,10 @@ export interface SettingsUpdatedMessage {
   cwd?: string;
 }
 
+export interface AuthStatusChangedMessage {
+  type: 'auth_status_changed';
+}
+
 export interface SystemErrorMessage {
   type: 'error';
   // Present when the failure belongs to one workflow (for example a provider
@@ -1595,6 +1599,7 @@ export type ServerMessage =
   | CapabilitiesUpdatedMessage
   | CapabilitiesChangedMessage
   | SettingsUpdatedMessage
+  | AuthStatusChangedMessage
   | ConversationChangedMessage
   | PrimaryArtifactMessage
   | QuotaStatusMessage

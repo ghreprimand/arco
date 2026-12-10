@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ArcoSettings, AuthStatusByProvider, CodexUsageInfo, CursorUsageInfo } from '@arco/shared';
+import type { ArcoSettings, AuthStatus, AuthStatusByProvider, CodexUsageInfo, CursorUsageInfo } from '@arco/shared';
 import { useAppStore } from '../stores/appStore';
 import { UsageBar } from './UsageBar';
+import { useStartupStore } from '../stores/startupStore';
+import { handleServerMessage } from '../ws/handleServerMessage';
 
 test('Codex and Cursor dropdowns show a provider title and their usage only', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost', pretendToBeVisual: true });
@@ -107,6 +109,78 @@ test('Antigravity usage reads again on each open and keeps the previous reading 
   } finally {
     await act(async () => root.unmount()); useAppStore.setState(before, true); useAppStore.persist.setOptions({ storage });
     for (const name of ['window', 'document', 'localStorage', 'IS_REACT_ACT_ENVIRONMENT', 'fetch']) { if (globals[name]) Object.defineProperty(globalThis, name, globals[name]); else Reflect.deleteProperty(globalThis, name); }
+    dom.window.close();
+  }
+});
+
+
+test('unconfirmed Antigravity opens usage, offers Connections on failure, and updates when the server confirms sign-in', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost', pretendToBeVisual: true });
+  const globals = Object.getOwnPropertyDescriptors(globalThis), before = useAppStore.getState();
+  const startup = useStartupStore.getState();
+  const storage = useAppStore.persist.getOptions().storage;
+  const unknown = { loggedIn: false, probeFailed: true, error: 'Sign-in status is unknown.' };
+  const ready = { loggedIn: true, installedModels: ['gemini-fixture'] };
+  const rejected = { loggedIn: false, signInRejected: true };
+  let providerAuth: AuthStatus = unknown;
+  let pools: unknown = null;
+  let authReads = 0;
+  Object.defineProperties(globalThis, {
+    window: { configurable: true, value: dom.window }, document: { configurable: true, value: dom.window.document }, localStorage: { configurable: true, value: dom.window.localStorage },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+    fetch: { configurable: true, value: async (url: string, init?: RequestInit) => {
+      if (url === '/api/auth-status') {
+        assert.equal(init?.cache, 'no-store');
+        authReads++;
+        return Response.json({ 'antigravity-cli': providerAuth });
+      }
+      assert.equal(url, '/api/antigravity-usage');
+      return Response.json({ pools });
+    } },
+  });
+  useAppStore.persist.setOptions({ storage: { getItem: () => null, setItem() {}, removeItem() {} } });
+  useAppStore.setState({
+    authStatus: { 'antigravity-cli': unknown } as AuthStatusByProvider,
+    capabilities: { antigravityVersion: '1.5.27' } as never,
+    connected: true, jobs: {}, activeJobId: 'unrelated-tab',
+    settings: { enabledProviders: { claude: false, codex: false, cursor: false, 'antigravity-cli': true } } as ArcoSettings,
+  });
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  const refreshFromServer = () => handleServerMessage({ type: 'auth_status_changed' }, { wsRef: { current: null }, scheduleReconnect() {} });
+  const query = <T extends Element>(selector: string) => dom.window.document.querySelector<T>(selector)!;
+  try {
+    await act(async () => root.render(createElement(UsageBar, { usage: null })));
+    const dot = query<HTMLButtonElement>('button[aria-label="Antigravity CLI status details"]');
+    assert.match(dot.getAttribute('aria-description')!, /sign-in status unknown/);
+    await act(async () => dot.focus());
+    assert.equal(dot.getAttribute('aria-expanded'), 'true');
+    const panel = query<HTMLElement>('[role="group"][aria-label="Antigravity CLI usage"]');
+    assert.match(panel.textContent!, /Usage unavailable. Sign-in status is unknown./);
+    const connections = [...panel.querySelectorAll('button')].find(button => button.textContent === 'Open Connections')!;
+    await act(async () => { connections.focus(); connections.click(); });
+    assert.equal(useStartupStore.getState().setupProvider, 'antigravity-cli');
+
+    pools = [{ name: 'Gemini Models · Weekly', percentLeft: 100, reset: null }];
+    providerAuth = ready;
+    await act(async () => { dot.focus(); refreshFromServer(); });
+    assert.equal(authReads, 1);
+    assert.match(dot.getAttribute('aria-description')!, /LIVE/);
+    assert.match(query('[role="group"]').textContent!, /Gemini Models.*Weekly.*0%/);
+    assert.equal(useAppStore.getState().authStatus?.['antigravity-cli']?.loggedIn, true);
+
+    providerAuth = rejected;
+    await act(async () => refreshFromServer());
+    assert.equal(authReads, 2);
+    assert.match(query('[data-provider="antigravity-cli"]').getAttribute('aria-label')!, /rejected the saved sign-in/);
+  } finally {
+    await act(async () => root.unmount());
+    useStartupStore.setState(startup, true);
+    useAppStore.setState(before, true);
+    useAppStore.persist.setOptions({ storage });
+    for (const name of ['window', 'document', 'localStorage', 'IS_REACT_ACT_ENVIRONMENT', 'fetch']) {
+      if (globals[name]) Object.defineProperty(globalThis, name, globals[name]);
+      else Reflect.deleteProperty(globalThis, name);
+    }
     dom.window.close();
   }
 });
