@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+## v0.2.11 - 2026-12-10
+
 - Open Antigravity usage from G before sign-in status is confirmed, and update G as soon as a usage check or Gemini turn confirms sign-in.
 
 - Show all Antigravity usage pools when some buckets have no reset time.
