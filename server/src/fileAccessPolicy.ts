@@ -12,7 +12,7 @@ import { UPSTREAM_STATE_DIRECTORY } from './envAliases.js';
 
 export class FileAccessError extends Error {
   readonly code = 'EACCES';
-  constructor() { super('file access is outside the permitted roots or targets protected state'); }
+  constructor(message = 'file access is outside the permitted roots or targets protected state') { super(message); }
 }
 
 export function isPathWithin(root: string, target: string, pathApi = path): boolean {
@@ -48,6 +48,10 @@ function protectedRoots(): { root: string; temporaryRoot?: string }[] {
 }
 
 export function assertSpellingSafe(target: string, pathApi = path): void {
+  checkSpelling(target, pathApi);
+}
+
+function checkSpelling(target: string, pathApi: typeof path, workflowRoot?: string): void {
   if (target.includes('\0') || /^\\\\[?.]\\/.test(target)) throw new FileAccessError();
   if (pathApi.sep === '\\') {
     const resolved = pathApi.resolve(target);
@@ -68,8 +72,13 @@ export function assertSpellingSafe(target: string, pathApi = path): void {
     || /\.(pem|key|p12|pfx)$/.test(base)) throw new FileAccessError();
   // Keep project artifacts, handoffs and plans usable without making runtime
   // transcripts, settings, account homes, cluster vaults or logs browseable.
+  const workflowArcoIndex = workflowRoot && isPathWithin(workflowRoot, target, pathApi)
+    ? pathApi.resolve(workflowRoot).split(pathApi.sep).length - 4
+    : -1;
   for (let i = 0; i < parts.length; i++) {
     if (parts[i] !== '.arco') continue;
+    if (i === workflowArcoIndex) continue;
+    if (workflowArcoIndex !== -1 && i > workflowArcoIndex) throw new FileAccessError();
     const runtimeUploads = isPathWithin(pathApi.join(homedir(), '.arco'), target, pathApi) || isPathWithin(runtimeHome(), target, pathApi);
     if (!runtimePathAllowed(parts.slice(i + 1), runtimeUploads)) throw new FileAccessError();
   }
@@ -87,7 +96,7 @@ export function assertSafePath(target: string): void {
   assertSpellingSafe(target);
   // The runtime home may itself be a symlink/volume alias. Its canonical
   // provider-accounts/settings/vault paths stay private even without an
-  // `.arco` component in their real names. Scratch cannot alias those paths.
+  // `.arco` component in their real names. Workflow file links cannot alias those paths.
   const runtimeRoots = [path.join(homedir(), '.arco'), runtimeHome()];
   for (const runtime of [...runtimeRoots]) {
     try { runtimeRoots.push(realpathSync(runtime)); } catch { /* not created */ }
@@ -145,6 +154,12 @@ export function confinedPath(target: string, roots: readonly string[], kind: 'fi
 // Use the callback resolver's async walk, not fs.promises.realpath's native
 // resolver: the synchronous policy retains Windows short-name spellings.
 const realpathAsync = promisify(realpath);
+export type WorkflowFileTree = 'artifacts' | 'scratch';
+
+export function workflowFileRoot(cwd: string, owner: string, tree: WorkflowFileTree): string {
+  return path.join(cwd, '.arco', 'workflows', owner, tree);
+}
+
 export interface ReadAccessContext {
   assertSafePath(target: string): void;
   realpath(target: string): Promise<string>;
@@ -154,6 +169,7 @@ export interface ReadAccessContext {
   prepareRoots(roots: readonly string[]): Promise<Array<{ root: string; canonical: string }>>;
   inspect(target: string, roots?: readonly { root: string; canonical: string }[], kind?: 'file' | 'directory' | 'either'): Promise<{ real: string; isDirectory: boolean }>;
   confinedPath(target: string, roots: readonly string[], kind?: 'file' | 'directory' | 'either'): Promise<string>;
+  workflowFile(target: string, cwd: string, canonicalCwd: string, owner: string, tree: WorkflowFileTree): Promise<string>;
 }
 
 /** A fresh request snapshot of authority; targets themselves are never cached. */
@@ -170,8 +186,8 @@ export async function createReadAccessContext(): Promise<ReadAccessContext> {
     .map(root => rootRealpath(root).catch(() => undefined)));
   runtimeRoots.push(...canonical.slice(0, runtimeRoots.length).filter((p): p is string => p !== undefined));
   const protectedCanonical = canonical.slice(2);
-  const assert = (target: string) => {
-    assertSpellingSafe(target);
+  const assert = (target: string, workflowRoot?: string) => {
+    checkSpelling(target, path, workflowRoot);
     for (const root of runtimeRoots) {
       if (isPathWithin(root, target) && !runtimePathAllowed(path.relative(root, target).split(path.sep).map(p => p.toLowerCase()), true)) throw new FileAccessError();
     }
@@ -207,6 +223,24 @@ export async function createReadAccessContext(): Promise<ReadAccessContext> {
   const prepareRoots: ReadAccessContext['prepareRoots'] = async roots => (await Promise.all(roots.map(async root => {
     try { return { root, canonical: await rootDirectory(root) }; } catch { return null; }
   }))).filter((p): p is { root: string; canonical: string } => p !== null);
-  return { assertSafePath: assert, realpath: realpathAsync, rootRealpath, safeDirectory: safe, rootDirectory, prepareRoots, inspect,
+  // Only the conversation reader supplies a bound project and authorized owner.
+  // Validate both spellings against that one tree. Runtime-home checks above
+  // still apply, even when one of those homes is itself a filesystem alias.
+  const workflowFile: ReadAccessContext['workflowFile'] = async (target, cwd, canonicalCwd, owner, tree) => {
+    if (!/^[a-z0-9_-]{1,64}$/i.test(owner) || !path.isAbsolute(target)) throw new FileAccessError();
+    const written = workflowFileRoot(cwd, owner, tree);
+    const canonical = workflowFileRoot(canonicalCwd, owner, tree);
+    const root = isPathWithin(canonical, target) ? canonical : written;
+    if (!isPathWithin(root, target)) throw new FileAccessError();
+    if (runtimeRoots.some(runtime => isPathWithin(runtime, target) || isPathWithin(runtime, canonical))) throw new FileAccessError();
+    assert(target, root);
+    if (await rootRealpath(canonical) !== canonical) throw new FileAccessError();
+    const real = await realpathAsync(target);
+    if (!isPathWithin(canonical, real)) throw new FileAccessError();
+    assert(real, canonical);
+    if (!(await stat(real)).isFile()) throw new FileAccessError();
+    return real;
+  };
+  return { assertSafePath: (target) => assert(target), realpath: realpathAsync, rootRealpath, safeDirectory: safe, rootDirectory, prepareRoots, inspect, workflowFile,
     confinedPath: async (target, roots, kind = 'file') => (await inspect(target, await prepareRoots(roots), kind)).real };
 }

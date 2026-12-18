@@ -29,7 +29,14 @@ In an ordinary Agent tab, cluster member or Chat, use an absolute link to
 preview or download an ordinary file outside the project. These previews are
 read-only. Protected files and unrelated workflow artifacts are refused.
 Isolated members and Research clusters keep their existing file boundaries.
-Filename searches, FILES and writes still use their existing roots.
+In an Agent tab or standard cluster conversation, open an absolute link into
+`.arco/workflows/<id>/artifacts/` or `.arco/workflows/<id>/scratch/` to preview
+or download a file in a project bound to the tab or a current standard
+cluster member. The link can point to output from a replaced or removed
+member or an earlier cluster in that project. These previews are read-only.
+Arco refuses protected files, links that escape the artifact or scratch
+folder, and workflow files in unrelated projects. Filename search, FILES and
+writes still use their existing access rules.
 
 Conversation links to `.html` and `.htm` open in **PREVIEW**. Select **SOURCE**
 to read the original markup. The static preview can display inline CSS,

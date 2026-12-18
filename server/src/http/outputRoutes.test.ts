@@ -21,7 +21,7 @@ for (const [i, id] of ids.entries()) {
 const { tryHandleOutputRoutes } = await import('./outputRoutes.js');
 const { tryHandleFileContent } = await import('./fileContentRoute.js');
 const { tryHandleFileWriteRoutes } = await import('./fileWriteRoutes.js');
-const { createCluster, deleteCluster } = await import('../clusterStore.js');
+const { createCluster, deleteCluster, replaceMember } = await import('../clusterStore.js');
 const { workflows, workflowCwds } = await import('../server/state.js');
 const { tryHandleImageWriteRoutes } = await import('./imageWriteRoutes.js');
 const server = createServer((req, res) => {
@@ -745,4 +745,206 @@ test('external conversation previews do not grant file writes', async () => {
     assert.equal(response.status, 400);
     assert.equal(readFileSync(file, 'utf8'), 'unchanged');
   } finally { workflowCwds.delete(id); }
+});
+
+test('absolute conversation links preview and download the current Agent or cluster member scratch file', async () => {
+  const [viewer, member, agent] = ['scratch-viewer', 'scratch-member', 'scratch-agent'];
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, member], memberCwds: { [member]: otherProject } });
+  workflowCwds.set(viewer, project);
+  workflowCwds.set(member, otherProject);
+  workflowCwds.set(agent, project);
+  const memberDir = path.join(otherProject, '.arco', 'workflows', member, 'scratch', 'wt_fixture');
+  const agentDir = path.join(project, '.arco', 'workflows', 'prior-agent', 'scratch');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const outside = path.join(sandbox, 'scratch-outside.png');
+  for (const dir of [memberDir, agentDir]) mkdirSync(dir, { recursive: true });
+  const memberArtifact = path.join(otherProject, '.arco', 'workflows', member, 'artifacts', 'fixture.txt');
+  mkdirSync(path.dirname(memberArtifact), { recursive: true });
+  writeFileSync(memberArtifact, 'Member artifact');
+  const notes = path.join(memberDir, 'notes.txt');
+  const audio = path.join(memberDir, 'sample.ogg');
+  const html = path.join(memberDir, 'report.html');
+  writeFileSync(notes, 'Member notes');
+  writeFileSync(audio, 'Synthetic bytes');
+  writeFileSync(html, '<h1>Report</h1><img src="cover.png"><img src="linked.png">');
+  writeFileSync(path.join(memberDir, 'cover.png'), Buffer.from(png, 'base64'));
+  writeFileSync(outside, Buffer.from('Outside image'));
+  writeFileSync(path.join(agentDir, 'standalone.txt'), 'Agent notes');
+  try { symlinkSync(outside, path.join(memberDir, 'linked.png')); }
+  catch (err) { if (process.platform !== 'win32' || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err; }
+
+  const open = async (file: string, workflowId = viewer) => {
+    const response = await fetch(base + '/api/file-content?' + new URLSearchParams({ path: file, workflowId, previewHtml: '1' }));
+    assert.equal(response.status, 200, path.basename(file));
+    return response.json() as Promise<{ type: string; content?: string; htmlPreview?: string; resolvedPath: string; url: string; downloadUrl: string }>;
+  };
+  try {
+    const text = await open(notes);
+    assert.equal(text.type, 'text');
+    assert.equal(text.resolvedPath, notes);
+    assert.equal(text.content, 'Member notes');
+    const download = await fetch(base + text.downloadUrl);
+    assert.equal(download.status, 200);
+    assert.match(download.headers.get('content-disposition') ?? '', /^attachment/);
+    assert.equal(await download.text(), 'Member notes');
+    assert.equal((await open(path.join(agentDir, 'standalone.txt'), agent)).content, 'Agent notes');
+
+    const clip = await open(audio);
+    assert.equal(clip.type, 'audio');
+    assert.equal(clip.resolvedPath, audio);
+    assert.equal(new URL(clip.url, base).searchParams.get('sourceWorkflowId'), member);
+    const bytes = await fetch(base + clip.url, { headers: { Range: 'bytes=0-8' } });
+    assert.equal(bytes.status, 206);
+    assert.equal(bytes.headers.get('content-type'), 'audio/ogg');
+    assert.equal(bytes.headers.get('content-range'), 'bytes 0-8/15');
+    assert.equal(await bytes.text(), 'Synthetic');
+
+    const report = await open(html);
+    assert.ok(report.htmlPreview?.includes('data:image/png;base64,' + png));
+    assert.ok(!report.htmlPreview?.includes(Buffer.from('Outside image').toString('base64')));
+
+    const artifact = await open(memberArtifact);
+    assert.equal(new URL(artifact.downloadUrl, base).searchParams.get('sourceWorkflowId'), member);
+    assert.equal(await (await fetch(base + artifact.downloadUrl)).text(), 'Member artifact');
+    await deleteCluster(cluster.clusterId);
+    assert.equal((await fetch(base + artifact.downloadUrl)).status, 403);
+    assert.equal((await fetch(base + clip.url)).status, 403);
+    assert.equal((await fetch(base + text.downloadUrl)).status, 403);
+  } finally {
+    for (const id of [viewer, member, agent]) workflowCwds.delete(id);
+    await deleteCluster(cluster.clusterId);
+  }
+});
+
+test('workflow links preserve project, secret, isolation, Chat and write boundaries', async () => {
+  const [viewer, isolated, director, researcher, outsider] = ['scratch-standard', 'scratch-isolated', 'scratch-director', 'scratch-researcher', 'scratch-outsider'];
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, isolated], memberAccessModes: { [isolated]: 'isolated' } });
+  const research = await createCluster({ cwd: project, memberWorkflowIds: [director, researcher], research: { projectId: 'scratch-fixture' } });
+  workflowCwds.set(viewer, project);
+  const scratch = (id: string) => path.join(project, '.arco', 'workflows', id, 'scratch');
+  const fixture = (id: string, name: string) => {
+    const file = path.join(scratch(id), name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'Fixture');
+    return file;
+  };
+  const own = fixture(viewer, 'own.txt');
+  const other = path.join(otherProject, '.arco', 'workflows', outsider, 'scratch', 'outsider.txt');
+  mkdirSync(path.dirname(other), { recursive: true });
+  writeFileSync(other, 'Outsider');
+  const isolatedFile = fixture(isolated, 'isolated.txt');
+  const nestedArtifact = path.join(project, '.arco', 'workflows', viewer, 'artifacts', 'nested', '.arco', 'plans', 'private.txt');
+  mkdirSync(path.dirname(nestedArtifact), { recursive: true });
+  writeFileSync(nestedArtifact, 'Private');
+  const isolatedArtifact = path.join(project, '.arco', 'workflows', isolated, 'artifacts', 'isolated.txt');
+  mkdirSync(path.dirname(isolatedArtifact), { recursive: true });
+  writeFileSync(isolatedArtifact, 'Isolated');
+  const chat = 'workflow-file-chat', incognito = 'workflow-file-incognito';
+  workflows.set(chat, { config: { kind: 'chat' } } as never);
+  workflows.set(incognito, { config: { kind: 'agent', incognito: true } } as never);
+  const wrongProject = path.join(otherProject, '.arco', 'workflows', viewer, 'scratch', 'same-id.txt');
+  mkdirSync(path.dirname(wrongProject), { recursive: true });
+  writeFileSync(wrongProject, 'Wrong project');
+  const rejected: Array<[string, string?, string?]> = [
+    [other], [wrongProject], [fixture(viewer, '.env')], [fixture(viewer, '.git/config')],
+    [fixture(viewer, 'test.key')], [fixture(viewer, 'credentials.json')],
+    [isolatedFile, viewer], [isolatedFile, viewer, isolated], [isolatedArtifact, viewer],
+    [own, chat], [own, incognito], [nestedArtifact], [path.dirname(own)],
+    [own, isolated, viewer], [fixture(director, 'research.txt'), director],
+  ];
+  const ordinary = path.join(sandbox, 'scratch-escape-target.txt');
+  writeFileSync(ordinary, 'Escaped fixture');
+  for (const [alias, target] of [[path.join(project, 'outsider-scratch-alias.txt'), other],
+    [path.join(scratch(viewer), 'escaped.txt'), ordinary],
+    [path.join(scratch(viewer), 'hidden-peer.txt'), isolatedFile],
+    [path.join(project, 'nested-state-alias.txt'), nestedArtifact]]) {
+    try { symlinkSync(target, alias); rejected.push([alias]); }
+    catch (err) { if (process.platform !== 'win32' || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err; }
+  }
+  try {
+    for (const [file, workflowId = viewer, source] of rejected) {
+      const response = await fetch(base + '/api/file-content?' + new URLSearchParams({
+        path: file, workflowId, ...(source ? { sourceWorkflowId: source } : {}), destination: '1',
+      }));
+      assert.equal(response.status, 403, path.basename(file));
+    }
+    const ordinaryRead = await fetch(base + '/api/file-content?' + new URLSearchParams({ path: own, workflowId: viewer, exact: '1' }));
+    assert.equal(ordinaryRead.status, 403);
+    const post = (route: string, body: object) => fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await post('/api/files/write', { wfid: viewer, path: own, content: 'Changed' })).status, 400);
+    const image = path.join(scratch(viewer), 'new.png');
+    const imageWrite = await post('/api/image/write', { workflowId: viewer, path: image, dataUrl: 'data:image/png;base64,AA==' });
+    assert.equal((await imageWrite.json() as { ok: boolean }).ok, false);
+    assert.equal(readFileSync(own, 'utf8'), 'Fixture');
+    assert.throws(() => readFileSync(image), { code: 'ENOENT' });
+  } finally {
+    workflowCwds.delete(viewer);
+    await deleteCluster(cluster.clusterId);
+    await deleteCluster(research.clusterId);
+    workflows.delete(chat);
+    workflows.delete(incognito);
+  }
+});
+
+
+test('absolute workflow links from replaced and removed senders open project files with usable follow-up URLs', async () => {
+  const [viewer, former, replacement, removed, isolated] = [
+    'history-viewer', 'history-former', 'history-replacement', 'history-removed', 'history-isolated',
+  ];
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, former] });
+  for (const id of [viewer, replacement]) workflowCwds.set(id, project);
+  const fixture = (cwd: string, id: string, name: string, contents: string) => {
+    const file = path.join(cwd, '.arco', 'workflows', id, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, contents);
+    return file;
+  };
+  const image = fixture(project, former, 'artifacts/chart.png', 'Synthetic PNG bytes');
+  const audio = fixture(project, removed, 'scratch/clip.ogg', 'Synthetic Ogg bytes');
+  const report = fixture(project, former, 'artifacts/report.html', '<img src="chart.png">');
+  const outside = fixture(otherProject, former, 'artifacts/chart.png', 'Other project');
+  const ordinary = path.join(project, 'ordinary.txt');
+  writeFileSync(ordinary, 'Ordinary text');
+  const brainFile = path.join(home, '.gemini', 'antigravity-cli', 'brain', 'abcdef00-0000-4000-8000-000000000012', 'chart.png');
+  const open = (file: string, sourceWorkflowId: string, options: Record<string, string> = {}) => fetch(
+    base + '/api/file-content?' + new URLSearchParams({ path: file, workflowId: viewer, sourceWorkflowId, previewHtml: '1', ...options }));
+  try {
+    assert.ok(await replaceMember(cluster.clusterId, former, replacement));
+    const fromFormer = await open(image, former);
+    assert.equal(fromFormer.status, 200);
+    const preview = await fromFormer.json() as { resolvedPath: string; type: string; downloadUrl: string };
+    assert.equal(preview.type, 'image');
+    assert.equal(preview.resolvedPath, image);
+    assert.equal(new URL(preview.downloadUrl, base).searchParams.get('sourceWorkflowId'), viewer);
+    assert.equal(await (await fetch(base + preview.downloadUrl)).text(), 'Synthetic PNG bytes');
+    const html = await (await open(report, former)).json() as { htmlPreview: string };
+    assert.ok(html.htmlPreview.includes('data:image/png;base64,' + Buffer.from('Synthetic PNG bytes').toString('base64')));
+
+    const fromRemoved = await open(audio, removed);
+    assert.equal(fromRemoved.status, 200);
+    const media = await fromRemoved.json() as { url: string; downloadUrl: string };
+    const range = await fetch(base + media.url, { headers: { Range: 'bytes=10-12' } });
+    assert.equal(range.status, 206);
+    assert.equal(await range.text(), 'Ogg');
+    assert.equal(await (await fetch(base + media.downloadUrl)).text(), 'Synthetic Ogg bytes');
+    assert.equal((await open(ordinary, removed)).status, 200);
+    assert.equal((await open(audio, removed, { exact: '1' })).status, 403);
+    assert.equal((await open('ordinary.txt', removed)).status, 403);
+    for (const sender of [former, removed]) {
+      const response = await open(outside, sender);
+      assert.equal(response.status, 403);
+      const { error } = await response.json() as { error: string };
+      assert.match(error, /project bound to this conversation/);
+      assert.ok(!error.includes(otherProject));
+    }
+
+    assert.ok(await replaceMember(cluster.clusterId, replacement, isolated, 'isolated'));
+    for (const file of [image, ordinary]) assert.equal((await open(file, former)).status, 403);
+    await deleteCluster(cluster.clusterId);
+    for (const file of [outside, brainFile]) assert.equal((await open(file, former, { exact: '1' })).status, 403);
+    assert.equal(await (await fetch(base + preview.downloadUrl)).text(), 'Synthetic PNG bytes');
+  } finally {
+    for (const id of [viewer, replacement]) workflowCwds.delete(id);
+    await deleteCluster(cluster.clusterId);
+  }
 });

@@ -20,7 +20,7 @@ process.env.USERPROFILE = home;
 process.env.CODEX_HOME = customProvider;
 process.env.ARCO_UPLOADS_DIR = path.join(fixture, 'uploads');
 const { UPSTREAM_STATE_DIRECTORY } = await import('./envAliases.js');
-const { assertSpellingSafe, assertSafePath, isProtectedRoot, confinedPath, safeDirectory } = await import('./fileAccessPolicy.js');
+const { assertSpellingSafe, assertSafePath, isProtectedRoot, confinedPath, safeDirectory, createReadAccessContext } = await import('./fileAccessPolicy.js');
 const { resolveBoundCwd } = await import('./http/writeConfinement.js');
 const { patchSettings } = await import('./settings.js');
 const { resolveBrowserRead, listBrowserDirectory, resolveWorkflowDocument } = await import('./http/readConfinement.js');
@@ -369,4 +369,38 @@ test('Windows local application root excludes only Temp from its protected subtr
   const appData = path.win32.dirname(local);
   assert.equal(isProtectedRoot(appData, temp, path.win32.join(local, 'Temp'), path.win32), false);
   assert.equal(isProtectedRoot(appData, path.win32.join(appData, 'Roaming', 'session.txt'), path.win32.join(local, 'Temp'), path.win32), true);
+});
+
+
+test('workflow scratch is checked only by the scoped conversation reader and cannot name runtime state', async () => {
+  const owner = 'scratch-owner';
+  const scratch = path.join(project, '.arco', 'workflows', owner, 'scratch');
+  const note = file(path.join(scratch, 'note.txt'));
+  const runtime = path.join(home, '.arco', 'workflows', owner, 'scratch');
+  const customRuntime = path.join(process.env.ARCO_HOME!, '.arco', 'workflows', owner, 'scratch');
+  const access = await createReadAccessContext();
+  assert.equal(await access.workflowFile(note, project, project, owner, 'scratch'), note);
+  await assert.rejects(access.inspect(note, undefined, 'file'), { code: 'EACCES' });
+  await assert.rejects(resolveBrowserRead(note, project), { code: 'EACCES' });
+  await assert.rejects(listBrowserDirectory(scratch, false, access), { code: 'EACCES' });
+  await assert.rejects(access.workflowFile(file(path.join(scratch, 'nested', '.arco', 'settings.json')), project, project, owner, 'scratch'), { code: 'EACCES' });
+  const linkedOwner = 'linked-scratch-owner';
+  const linkedRoot = path.join(project, '.arco', 'workflows', linkedOwner, 'scratch');
+  mkdirSync(path.dirname(linkedRoot), { recursive: true });
+  symlinkSync(scratch, linkedRoot, 'junction');
+  await assert.rejects(access.workflowFile(path.join(linkedRoot, 'note.txt'), project, project, linkedOwner, 'scratch'), { code: 'EACCES' });
+  const artifacts = path.join(project, '.arco', 'workflows', owner, 'artifacts');
+  const image = file(path.join(artifacts, 'chart.png'));
+  assert.equal(await access.workflowFile(image, project, project, owner, 'artifacts'), image);
+  const nested = file(path.join(artifacts, 'nested', '.arco', 'plans', 'private.md'));
+  await assert.rejects(access.workflowFile(nested, project, project, owner, 'artifacts'), { code: 'EACCES' });
+  const linkedArtifacts = path.join(project, '.arco', 'workflows', linkedOwner, 'artifacts');
+  symlinkSync(artifacts, linkedArtifacts, 'junction');
+  await assert.rejects(access.workflowFile(path.join(linkedArtifacts, 'chart.png'), project, project, linkedOwner, 'artifacts'), { code: 'EACCES' });
+  const runtimeAlias = file(path.join(process.env.ARCO_HOME!, '.arco', 'workflows', owner, 'artifacts', 'chart.png'));
+  await assert.rejects(access.workflowFile(runtimeAlias, process.env.ARCO_HOME!, process.env.ARCO_HOME!, owner, 'artifacts'), { code: 'EACCES' });
+  for (const [root, cwd] of [[runtime, home], [customRuntime, process.env.ARCO_HOME!]]) {
+    const target = file(path.join(root, 'runtime.txt'));
+    await assert.rejects(access.workflowFile(target, cwd, cwd, owner, 'scratch'), { code: 'EACCES' });
+  }
 });

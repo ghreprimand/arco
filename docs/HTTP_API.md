@@ -162,10 +162,14 @@ The client may follow up with an `upload_complete` WS message; the server echoes
 
 Returns a file preview for conversation links, attachments and the file viewer.
 `workflowId` identifies the viewing workflow. Its server-side working directory
-takes precedence over `cwd`. When supplied, `sourceWorkflowId` must identify the
-viewer or a current member of the viewer's cluster. Relative targets start in
-that member's project or worktree. Registered Gemini session files still use
-the producing workflow's output manifest.
+takes precedence over `cwd`. A `sourceWorkflowId` identifies the viewer or a
+current cluster member. While the cluster exists, a replaced sender's ID
+resolves to the current slot. For an explicit absolute link inside the
+viewer's own project, a standard cluster can fall back to the viewer's
+binding when the sender no longer has a slot. Exact follow-up requests and
+Gemini session links require a known binding. Relative targets start in the
+source member's project or worktree. Registered Gemini session files still
+use the producing workflow's output manifest.
 
 An absolute target uses its exact path, including an authorized tracked output
 that was moved. For an ordinary conversation, pass the viewing workflow and
@@ -175,7 +179,17 @@ Use the returned download or media URL for the exact follow-up request. The
 server checks both the requested and resolved paths and refuses protected
 files, unrelated artifacts and external reads for isolated members and
 Research clusters. The external HTML preview resolves assets within the
-document's folder and subfolders. Explicit project-relative paths beginning with `./` stay
+document's folder and subfolders. For an absolute link into `.arco/workflows/<id>/artifacts/` or
+`.arco/workflows/<id>/scratch/`, include `destination=1` or `previewHtml=1`.
+An Agent tab or standard cluster conversation can read those files within
+its bound project or a current standard member's bound project. Older
+workflow IDs in those projects work for preview, same-tree HTML assets,
+media ranges and downloads. Follow-up URLs pin a current owner or a
+current binding for the file's project. The server checks that binding
+again and refuses isolated sources or viewers, Research, Chat, Incognito,
+protected files, linked roots and paths that escape the tree. Directory
+browsing and write routes do not use this authorization.
+Explicit project-relative paths beginning with `./` stay
 project-relative. For other relative paths, an unresolved path can match the
 same relative path under member artifact folders. Bare filenames can also
 match nested files. The search starts with the sender's project and artifacts

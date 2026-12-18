@@ -7,7 +7,7 @@ import { geminiSessionKey, openGeminiArtifact, recordedGeminiSession, refreshGem
 import { getClusterIdForWorkflow } from '../clusterStore.js';
 import { workflows } from '../server/state.js';
 import { outputContext } from '../outputs.js';
-import { conversationSearchPass, conversationOutputContext, conversationPeerIds, conversationScope, externalConversationAsset, externalConversationFile, resolveConversationFile, type ConversationScope, type FileMatch } from './conversationFiles.js';
+import { conversationSearchPass, conversationOutputContext, conversationPeerIds, conversationScope, externalConversationAsset, externalConversationFile, resolveConversationFile, workflowFileLocation, workflowProjectError, workflowScopeError, type ConversationScope, type FileMatch } from './conversationFiles.js';
 import { sendFileBytes } from './fileBytes.js';
 import { IMAGE_MIME, readExplorerHandle } from './fileRead.js';
 import { resolveBrowserRead } from './readConfinement.js';
@@ -38,6 +38,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
   const previewHtml = params.get('previewHtml') === '1';
   const download = params.get('download') === '1';
   const bytes = download || params.get('bytes') === '1';
+  const explicit = destination || previewHtml;
   const exact = bytes || params.get('exact') === '1';
   if (req.method === 'HEAD' && !bytes) return false;
 
@@ -46,6 +47,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     if (cwd) query.set('cwd', cwd);
     if (viewer) query.set('workflowId', viewer);
     if (match.workflowId) query.set('sourceWorkflowId', match.workflowId);
+    if (match.workflowTree) query.set('destination', '1');
     if (!mode && previewHtml) query.set('previewHtml', '1');
     if (mode) query.set(mode, '1');
     return ROUTE + '?' + query;
@@ -54,7 +56,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     const extension = path.extname(match.path).toLowerCase();
     const mime = PREVIEW_MIME[extension];
     if (bytes) {
-      const byteMime = mime ?? (match.external ? IMAGE_MIME[extension] : undefined);
+      const byteMime = mime ?? (match.external || match.workflowTree ? IMAGE_MIME[extension] : undefined);
       if (!download && !byteMime) throw new FileAccessError();
       await sendFileBytes(req, res, handle, size, path.basename(match.path), download ? undefined : byteMime);
       return true;
@@ -76,15 +78,17 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
       // worktree. Its directory alone grants no additional authority.
       if (scope && match.workflowId) {
         const ownerScope = { ...scope, source: await scope.member(match.workflowId) };
-        const asset = (await resolveConversationFile(file, ownerScope, { exact: true, sourceKnown: true, legacyOwner: '' })).matches[0];
-        if (asset?.path !== file || asset.workflowId !== match.workflowId) throw new FileAccessError();
+        const asset = (await resolveConversationFile(file, ownerScope, {
+          exact: true, sourceKnown: true, legacyOwner: '', allowWorkflowFiles: Boolean(match.workflowTree),
+        })).matches[0];
+        if (asset?.path !== file || asset.workflowId !== match.workflowId || asset.workflowTree !== match.workflowTree) throw new FileAccessError();
       } else if (await resolveBrowserRead(file, cwd, viewer) !== file) throw new FileAccessError();
       return openCheckedFile(file);
     }).catch(() => '') : undefined;
     return json(res, 200, { ...payload, resolvedPath: match.path,
       ...(html ? { htmlPreview } : {}),
       ...(match.artifact ? { artifactOwner: match.name } : {}),
-      ...(match.external || mime || html || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
+      ...(match.external || match.workflowTree || mime || html || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
     });
   };
 
@@ -98,7 +102,8 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     const config = workflows.get(viewer)?.config;
     const projectlessConversation = !!config && (config.kind === 'chat' || (config.kind !== 'cluster' && !config.workingDirectory))
       && !getClusterIdForWorkflow(viewer) && (!source || source === viewer) && (destination || exact);
-    const scope = viewer ? await conversationScope(viewer, source).catch(err => {
+    const staleSourcePath = !exact && key === undefined && explicit && path.isAbsolute(asked) ? asked : undefined;
+    const scope = viewer ? await conversationScope(viewer, source, staleSourcePath).catch(err => {
       // Older call sites can read a tracked output of a saved workflow even
       // when it has no live tab. Keep the narrow tracked-output lookup below.
       if (err instanceof FileAccessError && !legacyOwner && (!source || (key && source === viewer) || projectlessConversation)) return undefined;
@@ -157,7 +162,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
 
     if (scope) {
       const pass = conversationSearchPass(params.get('searchPass'));
-      const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner, pass, destination, allowExternal: true });
+      const found = await resolveConversationFile(asked, scope, { exact, sourceKnown: Boolean(source), legacyOwner, pass, destination, allowExternal: true, allowWorkflowFiles: explicit });
       const locations = found.searched.map(root => root.artifacts ? `${root.member.name} artifacts (${root.dir})` : root.dir);
       if (found.recordedMembers.length) locations.push(`recorded Gemini outputs for ${found.recordedMembers.join(', ')}`);
       const search = locations.length ? ` Searched: ${[...new Set(locations)].join(', ')}.` : '';
@@ -183,6 +188,12 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
       match = chosen;
     } else {
       if (legacyOwner) throw new FileAccessError();
+      if (explicit && workflowFileLocation(asked)) {
+        if (config?.kind === 'chat' || config?.incognito) {
+          throw workflowScopeError();
+        }
+        throw workflowProjectError();
+      }
       let target = asked;
       if (destination && !path.isAbsolute(asked)) {
         const bound = await resolveBoundCwd(cwd, viewer);
@@ -194,6 +205,10 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
       } catch (err) {
         if (!(err instanceof FileAccessError) || !projectlessConversation || !path.isAbsolute(asked)) throw err;
         match = await externalConversationFile(target, await createReadAccessContext());
+      }
+      if (explicit && workflowFileLocation(match.path)) {
+        if (config?.kind === 'chat' || config?.incognito) throw workflowScopeError();
+        throw workflowProjectError();
       }
       if (exact && match.path !== asked) return json(res, 404, { type: 'error', error: `File not found: ${asked}.` });
     }
