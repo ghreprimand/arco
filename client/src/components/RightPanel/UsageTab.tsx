@@ -6,6 +6,8 @@ import type { CursorUsageInfo, ProviderName, UsageProviderStats, UsageStatsRespo
 import { EmptyState } from './FilesTab';
 import { formatTokens, cacheUnreported } from './format';
 import { CursorIncludedGauge } from '../CursorIncludedGauge';
+import { openArchive } from '../../explorer/launch';
+import { emptiedScratchText, emptyScratchQuestion, responseError, storageAction } from '../../explorer/storageShared';
 
 // Workbench Expansion §D3 — Usage analytics over time.
 //
@@ -39,11 +41,14 @@ function UsageContent({ cwd }: { cwd: string | undefined }) {
   // API rather than summed from per-turn events (ACP carries no token counts).
   // Its card rides on top of the per-project aggregation and renders even when
   // that aggregation is empty — a Cursor-only project has no per-turn events.
+  // The figures are the whole account's, so the card is shown only in a
+  // project where a conversation ran a Cursor turn; the header provider
+  // indicator carries the account-wide view everywhere else.
   const cursorUsage = useAppStore((s) => s.cursorUsage);
   const cursorLoggedIn = useAppStore((s) => s.authStatus?.cursor?.loggedIn ?? false);
   const setCursorUsage = useAppStore((s) => s.setCursorUsage);
-  const showCursor = cursorLoggedIn && !!cursorUsage;
   const [data, setData] = useState<UsageStatsResponse | null>(null);
+  const showCursor = cursorLoggedIn && !!cursorUsage && (data?.cursorConversations ?? 0) > 0;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Bump to refetch.
@@ -395,7 +400,7 @@ function RatioBar({ ratio, color }: { ratio: number; color: string }) {
 }
 
 interface StorageFileRow { path: string; bytes: number }
-interface StorageItem { id: string; open: boolean; lastActive: number; eventBytes: number; eventTypes: Record<string, number>; artifactBytes: number; handoffBytes: number; checkpointBytes: number; scratchBytes?: number; otherBytes?: number; largestFiles: StorageFileRow[]; largeFiles: StorageFileRow[]; errors: number }
+interface StorageItem { id: string; name?: string; busy?: boolean; scratchHasGit?: boolean; open: boolean; lastActive: number; eventBytes: number; eventTypes: Record<string, number>; artifactBytes: number; handoffBytes: number; checkpointBytes: number; scratchBytes?: number; otherBytes?: number; largestFiles: StorageFileRow[]; largeFiles: StorageFileRow[]; errors: number }
 interface StorageResult { measuredAt: number; stateBytes: number; allocatedBytes?: number; hardLinkBytes?: number; nestedFolders?: number; checkpointBytes: number; buckets?: Record<string, { bytes: number; files: number }>; workflows: StorageItem[]; largestFiles: StorageFileRow[]; largeFiles: StorageFileRow[]; errors: number }
 const LARGE_BYTES = 500 * 1024 * 1024;
 // One label per server bucket; every measured byte is in exactly one.
@@ -420,7 +425,7 @@ function useStorageReport(query: Record<string, string>) {
     try {
       const params = new URLSearchParams({ ...query, ...(refresh ? { refresh: '1' } : {}) });
       const response = await fetch(`/api/storage-report?${params}`);
-      if (!response.ok) throw new Error('Storage report could not be read.');
+      if (!response.ok) throw new Error(await responseError(response, 'Storage report could not be read'));
       setReport(await response.json() as StorageResult);
     } catch (err) { setError(err instanceof Error ? err.message : 'Storage report could not be read.'); }
     finally { setLoading(false); }
@@ -444,19 +449,39 @@ function StorageReportPanel({ cwd }: { cwd: string }) {
   const home = useStorageReport({ scope: 'home' });
   if (!cwd) return null;
   const { report, loading, error, scan } = project;
+  const [emptying, setEmptying] = useState('');
+  const [notice, setNotice] = useState('');
+  const [actionError, setActionError] = useState('');
+  async function empty(w: StorageItem) {
+    const title = w.name || w.id.slice(0, 8);
+    if (!window.confirm(emptyScratchQuestion(title, w.scratchBytes ?? 0, w.scratchHasGit))) return;
+    setEmptying(w.id); setActionError(''); setNotice('');
+    try { setNotice(emptiedScratchText(title, await storageAction('empty-scratch', { path: cwd, workflowId: w.id }))); await scan(true); }
+    catch (err) { setActionError(err instanceof Error ? err.message : 'Scratch could not be emptied.'); }
+    finally { setEmptying(''); }
+  }
+  const scratchOpen = report ? report.workflows.reduce((n, w) => n + (w.open ? w.scratchBytes ?? 0 : 0), 0) : 0;
+  const scratchClosed = report ? report.workflows.reduce((n, w) => n + (w.open ? 0 : w.scratchBytes ?? 0), 0) : 0;
   return <section data-help="rightpanel.storage.scan" style={{ overflowWrap: 'anywhere', padding: '10px 14px', borderBottom: '1px solid var(--color-border)', color: 'var(--color-fg)' }}>
     <strong>STORAGE</strong>{' '}
     <button type="button" data-help="rightpanel.storage.scan" disabled={loading} onClick={() => void scan(!!report)}>{loading ? 'MEASURING...' : report ? 'MEASURE AGAIN' : 'MEASURE STORAGE'}</button>{' '}
-    <button type="button" data-help="rightpanel.storage.home" disabled={home.loading} onClick={() => void home.scan(!!home.report)}>{home.loading ? 'MEASURING...' : 'MEASURE ARCO FOLDER'}</button>
-    <p>Read-only sizes. Nothing is changed or deleted.</p>
+    <button type="button" data-help="rightpanel.storage.home" disabled={home.loading} onClick={() => void home.scan(!!home.report)}>{home.loading ? 'MEASURING...' : 'MEASURE ARCO FOLDER'}</button>{' '}
+    <button type="button" data-help="rightpanel.storage.open" onClick={() => { void openArchive('storage', cwd); }}>OPEN STORAGE</button>
+    <p>Measuring is read-only. EMPTY SCRATCH asks first and removes only unkept scratch files. OPEN STORAGE shows this project in ARTIFACTS &gt; STORAGE, with archive and delete.</p>
     {error && <p role="alert">{error}</p>}
+    {actionError && <p role="alert">{actionError}</p>}
+    {notice && <p role="status">{notice}</p>}
     {home.error && <p role="alert">{home.error}</p>}
     {home.report && <details open><summary>Arco folder</summary><StorageSummary report={home.report} label="Arco folder" /></details>}
     {report && <>
       <StorageSummary report={report} label="project state" />
+      <p data-help="rightpanel.storage.scratch-total">{scratchOpen + scratchClosed > 0
+        ? `Scratch in this project: ${bytes(scratchOpen + scratchClosed)} (${bytes(scratchOpen)} in open conversations, ${bytes(scratchClosed)} in closed or orphaned conversations).`
+        : 'No scratch files in this project.'}</p>
       <p>Files at least 500 MiB are marked LARGE. Sizes can change during a scan.</p>
       {report.workflows.map(w => <details key={w.id}>
-        <summary>{w.id.slice(0, 8)} - {w.open ? 'Open' : 'Closed or orphaned'} - {w.lastActive ? new Date(w.lastActive).toLocaleString() : 'No activity time'}</summary>
+        <summary>{w.name || w.id.slice(0, 8)} - {w.open ? 'Open' : 'Closed or orphaned'} - {w.lastActive ? new Date(w.lastActive).toLocaleString() : 'No activity time'}{w.scratchBytes ? ` - scratch ${bytes(w.scratchBytes)}` : ''}</summary>
+        {!!w.scratchBytes && <p><button type="button" data-help="storage.empty-scratch" aria-label={`EMPTY SCRATCH of ${w.name || w.id.slice(0, 8)}`} disabled={!!emptying || loading || !!w.busy} title={w.busy ? 'The conversation is working; empty its scratch when it is idle' : undefined} onClick={() => void empty(w)}>{emptying === w.id ? 'EMPTYING...' : 'EMPTY SCRATCH'}</button></p>}
         <p>Logs {bytes(w.eventBytes)}; artifacts {bytes(w.artifactBytes)}; handoffs {bytes(w.handoffBytes)}; checkpoints {bytes(w.checkpointBytes)}{w.scratchBytes ? `; scratch ${bytes(w.scratchBytes)}` : ''}{w.otherBytes ? `; other files ${bytes(w.otherBytes)}` : ''}. {w.errors ? `${w.errors} read errors.` : ''}</p>
         <ul>{Object.entries(w.eventTypes).sort((a,b) => b[1]-a[1]).map(([type,size]) => <li key={type}>{type}: {bytes(size)}</li>)}</ul>
         <ul>{w.largestFiles.map(file => <li key={file.path}>{file.path}: {bytes(file.bytes)} {file.bytes >= LARGE_BYTES ? 'LARGE' : ''}</li>)}</ul>
@@ -470,28 +495,47 @@ export function UsageTab({ job }: { job: JobState }) {
   return <ProjectUsageTab cwd={job.config.workingDirectory || ''} workflowId={job.config.incognito ? undefined : job.id} />;
 }
 
+interface ScratchMeasurement { bytes: number; measuredAt: number; errors?: number; busy?: boolean; hasGit?: boolean }
 function ScratchUsage({ workflowId, name }: { workflowId: string; name?: string }) {
-  const [measurement, setMeasurement] = useState<{ bytes: number; measuredAt: number } | null>(null);
+  const [measurement, setMeasurement] = useState<ScratchMeasurement | null>(null);
   const [limit, setLimit] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
+  const [emptying, setEmptying] = useState(false);
+  // The size and the warning limit are read separately: a failed limit read
+  // must not hide a size that was measured. Each failure shows the server's
+  // own message.
   async function measure() {
     setLoading(true); setError('');
     try {
-      const [response, policy] = await Promise.all([fetch(`/api/storage/scratch?${new URLSearchParams({ workflowId })}`), fetch('/api/storage/policy')]);
-      if (!response.ok || !policy.ok) throw new Error('Scratch size or warning setting could not be read.');
-      const data = await response.json() as { bytes: number; measuredAt: number };
-      const options = await policy.json() as { scratchWarningGiB: number };
-      setMeasurement(data); setLimit(options.scratchWarningGiB * 1024 ** 3);
-    } catch (err) { setError(err instanceof Error ? err.message : 'Scratch could not be measured.'); }
+      const [response, policy] = await Promise.all([fetch(`/api/storage/scratch?${new URLSearchParams({ workflowId })}`), fetch('/api/storage/policy').catch(() => null)]);
+      if (!response.ok) throw new Error(await responseError(response, 'Scratch could not be measured'));
+      setMeasurement(await response.json() as ScratchMeasurement);
+      if (!policy?.ok) { setLimit(null); setError(policy ? `The scratch warning limit could not be read: ${await responseError(policy, 'request failed')}` : 'The scratch warning limit could not be read.'); }
+      else setLimit((await policy.json() as { scratchWarningGiB: number }).scratchWarningGiB * 1024 ** 3);
+    } catch (err) { setError(`${err instanceof Error ? err.message : 'Scratch could not be measured.'}${measurement ? ' The earlier measurement may be stale.' : ''}`); }
     finally { setLoading(false); }
   }
-  useEffect(() => { setMeasurement(null); setError(''); setLimit(null); }, [workflowId]);
-  return <section style={{ padding: '10px 14px', borderBottom: '1px solid var(--color-border)', color: 'var(--color-fg)' }}>
+  async function empty() {
+    const title = name || 'this conversation';
+    if (!measurement || !window.confirm(emptyScratchQuestion(title, measurement.bytes, measurement.hasGit))) return;
+    setEmptying(true); setError(''); setNotice('');
+    // The request names only the workflow; the server uses the folder the tab
+    // or member is bound to.
+    try { setNotice(emptiedScratchText(title, await storageAction('empty-scratch', { workflowId }))); await measure(); }
+    // A failure can leave scratch partly emptied: show what remains, then why.
+    catch (err) { await measure(); setError(err instanceof Error ? err.message : 'Scratch could not be emptied.'); }
+    finally { setEmptying(false); }
+  }
+  useEffect(() => { setMeasurement(null); setError(''); setNotice(''); setLimit(null); }, [workflowId]);
+  return <section data-help="rightpanel.scratch" style={{ overflowWrap: 'anywhere', padding: '10px 14px', borderBottom: '1px solid var(--color-border)', color: 'var(--color-fg)' }}>
     <strong>SCRATCH{name ? ` - ${name}` : ''}</strong>{' '}
-    <button type="button" disabled={loading} onClick={() => void measure()}>{loading ? 'MEASURING...' : measurement ? 'REFRESH' : 'MEASURE SCRATCH'}</button>
-    {measurement && <p>{bytes(measurement.bytes)}; measured {new Date(measurement.measuredAt).toLocaleString()}. The measurement may be stale if scratch changed.{limit !== null && measurement.bytes > limit && ' Scratch exceeds the warning limit.'}</p>}
-    {error && <p role="alert">{error}{measurement ? ' The earlier measurement may be stale.' : ''}</p>}
+    <button type="button" data-help="rightpanel.scratch" disabled={loading || emptying} onClick={() => void measure()}>{loading ? 'MEASURING...' : measurement ? 'REFRESH' : 'MEASURE SCRATCH'}</button>
+    {measurement && measurement.bytes > 0 && <>{' '}<button type="button" data-help="storage.empty-scratch" aria-label={`EMPTY SCRATCH${name ? ` of ${name}` : ''}`} disabled={loading || emptying} onClick={() => void empty()}>{emptying ? 'EMPTYING...' : 'EMPTY SCRATCH'}</button></>}
+    {measurement && <p>{bytes(measurement.bytes)}; measured {new Date(measurement.measuredAt).toLocaleString()}. The measurement may be stale if scratch changed.{measurement.errors ? ` ${measurement.errors} read ${measurement.errors === 1 ? 'error' : 'errors'}; total may be incomplete.` : ''}{limit !== null && measurement.bytes > limit && ' Scratch exceeds the warning limit.'}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {error && <p role="alert">{error}</p>}
   </section>;
 }
 

@@ -33,6 +33,8 @@ const INITIAL_LENS: LensId = (() => {
   const want = new URLSearchParams(window.location.search).get('lens');
   return LENSES.some((l) => l.id === want) ? want as LensId : 'artifacts';
 })();
+// `&cwd=<project>` names the project the window was opened from.
+const INITIAL_PROJECT = new URLSearchParams(window.location.search).get('cwd');
 
 export function ExplorerApp() {
   const [lens, setLens] = useState<LensId>(INITIAL_LENS);
@@ -150,7 +152,7 @@ export function ExplorerApp() {
             <RecentsLens focusTick={focusTick} treeRoot={root} onOpen={(path) => setViewerFile({ path })} onRevealInTree={revealInTree} />
           )}
           {activeLens.id === 'plans' && <PlansLens focusTick={focusTick} />}
-          {activeLens.id === 'storage' && <StorageLens focusTick={focusTick} />}
+          {activeLens.id === 'storage' && <StorageLens focusTick={focusTick} initialProject={INITIAL_PROJECT} />}
           {activeLens.id === 'tree' && (
             root ? (
               <FileExplorer cwd={root} revealPath={reveal?.path} revealNonce={reveal?.nonce} />

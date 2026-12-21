@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeepButton, UnkeepButton } from '../components/KeepButton';
 import { formatRelativeTime } from '../components/RightPanel/format';
+import { EMPTY_SCRATCH_EFFECT, SCRATCH_GIT_WARNING, emptiedScratchText, emptyScratchQuestion, formatBytes, storageAction as post } from './storageShared';
 
 // STORAGE lens (docs/STORAGE_PLAN.md, P7.5) - where the disk space goes, for
 // every project Arco knows about plus Arco's own folder, largest first. Reads
@@ -25,6 +26,7 @@ interface Archive { workflowId: string; bytes: number; archivedAt: number }
 interface Conversation {
   id: string; name?: string; open: boolean; busy?: boolean; lastActive: number;
   eventBytes: number; artifactBytes: number; handoffBytes: number; checkpointBytes: number; scratchBytes?: number; otherBytes?: number;
+  scratchEntries?: Array<{ name: string; bytes: number; dir: boolean }>; scratchEntryCount?: number; scratchHasGit?: boolean;
   keep?: { readable: boolean; whole: boolean; items: number };
 }
 interface ProjectReport { measuredAt: number; workflows: Conversation[]; archives?: Archive[] }
@@ -39,35 +41,31 @@ const LABELS: Record<string, string> = {
   archives: 'Archived conversations', other: 'Other',
 };
 
-export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ['KiB', 'MiB', 'GiB', 'TiB']; let value = n / 1024; let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
-  return `${value.toFixed(1)} ${units[unit]}`;
-}
+export { formatBytes };
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, '') === b.replace(/[\\/]+$/, '');
 
-async function post(action: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const r = await fetch(`/api/storage/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, confirm: true }) });
-  const data = await r.json().catch(() => ({})) as Record<string, unknown>;
-  if (!r.ok) throw new Error(typeof data.message === 'string' ? data.message : `Request failed (${r.status})`);
-  return data;
-}
-
-export function StorageLens({ focusTick }: { focusTick: number }) {
+// `initialProject`: the project the window was opened from (OPEN STORAGE in
+// MEMORY > USAGE). Its row opens once, when the first measurement lists it.
+export function StorageLens({ focusTick, initialProject }: { focusTick: number; initialProject?: string | null }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  const wanted = useRef(initialProject || null);
+  const openedRow = useRef<HTMLElement | null>(null);
 
   async function measure(refresh: boolean) {
     setLoading(true); setError('');
     try {
       const r = await fetch(`/api/storage-report?scope=all${refresh ? '&refresh=1' : ''}`);
       if (!r.ok) throw new Error('The storage report could not be read.');
-      setOverview(await r.json() as Overview);
+      const next = await r.json() as Overview;
+      setOverview(next);
+      const match = wanted.current ? next.projects.find((p) => p.kind === 'project' && samePath(p.path, wanted.current!)) : undefined;
+      if (match) { wanted.current = null; setExpanded(match.path); }
       setStale(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setLoading(false); }
@@ -76,6 +74,8 @@ export function StorageLens({ focusTick }: { focusTick: number }) {
   // started from here or by the daily run, never in the background of the lens.
   useEffect(() => { void measure(false); }, []);
   void focusTick;
+  // Bring the project opened from MEMORY > USAGE into view once.
+  useEffect(() => { if (initialProject && expanded && samePath(expanded, initialProject)) openedRow.current?.scrollIntoView?.({ block: 'start' }); }, [expanded, initialProject]);
 
   const rows: Array<{ key: string; label: string; path?: string; kind: 'home' | 'project' | 'chat'; bytes: number; buckets: Buckets; biggest: Biggest | null; row?: ProjectRow }> = overview
     ? [
@@ -98,7 +98,7 @@ export function StorageLens({ focusTick }: { focusTick: number }) {
       {notice && <div role="status" style={{ ...muted, color: 'var(--color-accent-primary)' }}>{notice}</div>}
       {overview?.budget.over && (
         <div role="alert" data-help="storage.budget-notice" style={alert}>
-          Arco's storage ({formatBytes(overview.totalBytes)}) is over the disk budget of {formatBytes(overview.budget.limitBytes)}. Archive or delete closed conversations below, or raise the budget.
+          Arco's storage ({formatBytes(overview.totalBytes)}) is over the disk budget of {formatBytes(overview.budget.limitBytes)}. Open a project below to empty scratch folders or to archive or delete closed conversations, or raise the budget.
         </div>
       )}
       <PolicyControls />
@@ -108,7 +108,7 @@ export function StorageLens({ focusTick }: { focusTick: number }) {
           const open = expanded === r.key;
           const expandable = r.kind === 'project';
           return (
-            <section key={r.key} style={{ borderTop: '1px solid var(--color-border-hairline)', padding: '8px 0' }}>
+            <section key={r.key} ref={open ? openedRow : undefined} style={{ borderTop: '1px solid var(--color-border-hairline)', padding: '8px 0' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 {expandable ? (
                   <button className="display-font" data-help="storage.project" aria-expanded={open} title={r.path} onClick={() => setExpanded(open ? null : r.key)} style={chip(open)}>
@@ -172,17 +172,24 @@ function Conversations({ path, onDone, onError }: { path: string; onDone: (m: st
   if (!report) return <p style={muted}>Reading conversations...</p>;
   const size = (c: Conversation) => c.eventBytes + c.artifactBytes + c.handoffBytes + c.checkpointBytes + (c.scratchBytes ?? 0) + (c.otherBytes ?? 0);
   const live = report.workflows.filter((c) => size(c) > 0);
+  const scratchTotal = live.reduce((n, c) => n + (c.scratchBytes ?? 0), 0);
   return (
     <div style={{ margin: '6px 0 4px 18px' }}>
       {live.length === 0 && !(report.archives ?? []).length && <p style={muted}>No conversations.</p>}
+      {scratchTotal > 0 && <p data-help="storage.empty-scratch" style={muted}>Scratch in this project: {formatBytes(scratchTotal)}. {EMPTY_SCRATCH_EFFECT}</p>}
       {live.map((c) => {
         const title = c.name || c.id.slice(0, 8);
         const working = c.open || c.busy;
         const keepText = !c.keep ? '' : !c.keep.readable ? 'KEEP list unreadable' : c.keep.whole ? 'Kept' : c.keep.items ? `${c.keep.items} kept ${c.keep.items === 1 ? 'item' : 'items'}` : '';
+        const scratch = c.scratchBytes ?? 0;
+        const state = c.busy ? 'Working' : c.open ? 'Open' : 'Closed (idle)';
+        const entries = c.scratchEntries ?? [];
+        const more = Math.max(0, (c.scratchEntryCount ?? entries.length) - entries.length);
         return (
-          <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '3px 0' }}>
-            <span style={{ minWidth: '180px' }} title={c.id}>{title}</span>
-            <span style={muted}>{formatBytes(size(c))} - {working ? 'Open' : 'Closed'}{c.lastActive ? ` - ${formatRelativeTime(c.lastActive)}` : ''}</span>
+          <div key={c.id} data-conversation={c.id} style={{ padding: '3px 0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ minWidth: 'min(180px, 100%)', overflowWrap: 'anywhere' }} title={c.id}>{title}</span>
+            <span style={muted}>{formatBytes(size(c))} total{scratch > 0 ? `, ${formatBytes(scratch)} scratch` : ''} - {state}{c.lastActive ? ` - ${formatRelativeTime(c.lastActive)}` : ''}</span>
             {keepText && <span data-help="storage.keep" style={{ ...muted, color: 'var(--color-accent-primary)' }}>{keepText}</span>}
             <KeepButton cwd={path} workflowId={c.id} itemPath="." help="storage.keep" className="display-font" style={btn}
               disabled={!!busy || !c.keep?.readable || c.keep.whole}
@@ -202,9 +209,20 @@ function Conversations({ path, onDone, onError }: { path: string; onDone: (m: st
               title={working ? 'Close the conversation first' : c.keep?.whole ? 'The whole conversation is kept' : undefined}
               onClick={() => void act('delete', c.id, `Delete "${title}" permanently? Its log, artifacts, checkpoints and search entry are removed. Kept items stay. This cannot be undone.`,
                 (r) => `Deleted "${title}" (${formatBytes(Number(r.removedBytes) || 0)}).`)}>DELETE</button>
-            {(c.scratchBytes ?? 0) > 0 && <button className="display-font" data-help="storage.empty-scratch" aria-label={`EMPTY SCRATCH of ${title}`} style={btn} disabled={!!busy || !!c.busy}
-              onClick={() => void act('empty-scratch', c.id, `Empty the scratch folder of "${title}" (${formatBytes(c.scratchBytes ?? 0)})? Kept items stay.`,
-                (r) => `Emptied scratch of "${title}" (${formatBytes(Number(r.removedBytes) || 0)}).`)}>EMPTY SCRATCH</button>}
+            {scratch > 0 && <button className="display-font" data-help="storage.empty-scratch" aria-label={`EMPTY SCRATCH of ${title}`} style={btn} disabled={!!busy || !!c.busy}
+              title={c.busy ? 'The conversation is working; empty its scratch when it is idle' : undefined}
+              onClick={() => void act('empty-scratch', c.id, emptyScratchQuestion(title, scratch, c.scratchHasGit), (r) => emptiedScratchText(title, r))}>EMPTY SCRATCH</button>}
+          </div>
+          {scratch > 0 && c.scratchHasGit && <div role="note" data-help="storage.inspect-scratch" style={{ ...muted, color: 'var(--color-warning, var(--color-accent-primary))', marginLeft: '12px' }}>{SCRATCH_GIT_WARNING}</div>}
+          {scratch > 0 && entries.length > 0 && (
+            <details data-help="storage.inspect-scratch" style={{ ...muted, marginLeft: '12px' }}>
+              <summary aria-label={`Inspect scratch of ${title}`} style={{ cursor: 'pointer', padding: '3px 0' }}>Inspect scratch ({c.scratchEntryCount ?? entries.length} {(c.scratchEntryCount ?? entries.length) === 1 ? 'item' : 'items'})</summary>
+              <ul style={{ margin: '2px 0 4px 18px', padding: 0, overflowWrap: 'anywhere' }}>
+                {entries.map((e) => <li key={e.name}>{e.name}{e.dir ? '/' : ''}: {formatBytes(e.bytes)}</li>)}
+                {more > 0 && <li>and {more} smaller {more === 1 ? 'item' : 'items'}</li>}
+              </ul>
+            </details>
+          )}
           </div>
         );
       })}

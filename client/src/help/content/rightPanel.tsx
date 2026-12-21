@@ -848,7 +848,19 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
   'storage.warning-dismiss': { title: 'Dismiss warning', manualSection: 'archive-explorer', body: <p>Dismiss this warning without protecting the item.</p> },
   'rightpanel.storage.scan': {
     title: 'MEASURE STORAGE', manualSection: 'right-panel',
-    body: <p>Under MEMORY &gt; USAGE in a single-worker, chat or cluster tab, measure the current project's saved state without changing it. Every byte is listed under one heading: conversation logs, artifacts, handoffs, checkpoints, scratch files, plans, task boards, worktrees and isolated copies, archived conversations, or other. MEASURE AGAIN refreshes the cached result. Large files and incomplete scans are marked; shared checkpoint data is listed separately. From anywhere, ARTIFACTS &gt; STORAGE also measures with MEASURE AGAIN.</p>,
+    body: <p>Under MEMORY &gt; USAGE in a single-worker, chat or cluster tab, measure the current project's saved state without changing it. Every byte is listed under one heading: conversation logs, artifacts, handoffs, checkpoints, scratch files, plans, task boards, worktrees and isolated copies, archived conversations, or other. MEASURE AGAIN refreshes the cached result. The scratch total is split between open and closed conversations, and each conversation with scratch files has EMPTY SCRATCH. Large files and incomplete scans are marked; shared checkpoint data is listed separately. From anywhere, ARTIFACTS &gt; STORAGE also measures with MEASURE AGAIN.</p>,
+  },
+  'rightpanel.storage.open': {
+    title: 'OPEN STORAGE', manualSection: 'storage-view',
+    body: <p>Opens ARTIFACTS &gt; STORAGE with this project's row open. There each conversation shows its scratch size and contents, with EMPTY SCRATCH, ARCHIVE and DELETE.</p>,
+  },
+  'rightpanel.storage.scratch-total': {
+    title: 'Scratch in this project', manualSection: 'right-panel',
+    body: <p>The scratch files of every conversation in this project, split between open conversations and closed or orphaned ones. Open a conversation below for its EMPTY SCRATCH, or use OPEN STORAGE to see what each scratch folder holds.</p>,
+  },
+  'rightpanel.scratch': {
+    title: 'SCRATCH', manualSection: 'right-panel',
+    body: <p>MEASURE SCRATCH measures the scratch folder of this tab or cluster member; REFRESH measures again. If some entries cannot be read, the size that was read is shown with the number of read errors. Once scratch is measured and not empty, EMPTY SCRATCH removes its unkept files after a confirmation; it is refused while the conversation is working.</p>,
   },
   'rightpanel.storage.home': {
     title: 'MEASURE ARCO FOLDER', manualSection: 'right-panel',

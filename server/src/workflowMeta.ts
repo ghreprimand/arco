@@ -65,7 +65,8 @@ export const CURRENT_SCHEMA_VERSION = 2;
 export interface WorkflowMeta {
   workflowId: string;
   // An explicit close emptied scratch; the next agent turn must be told.
-  scratchEmptiedPending?: { keptItems: number; at: number };
+  // `whileOpen`: emptied by the operator from USAGE or STORAGE, not on close.
+  scratchEmptiedPending?: { keptItems: number; at: number; whileOpen?: true };
   name: string;
   cwd: string;
   kind?: 'workflow' | 'chat';

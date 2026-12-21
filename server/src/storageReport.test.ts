@@ -117,3 +117,33 @@ test('home scope sorts models, caches, provider data and copies into named bucke
     assert.equal(r.workflows.length, 0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('a conversation with scratch lists its largest items and reports a Git repository inside', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'arco-storage-'));
+  try {
+    const state = path.join(root, '.state');
+    const scratch = path.join(state, 'workflows', 'w-1', 'scratch');
+    await mkdir(path.join(scratch, 'clone', '.git'), { recursive: true });
+    await mkdir(path.join(scratch, 'build', 'deep'), { recursive: true });
+    await writeFile(path.join(scratch, 'clone', '.git', 'HEAD'), 'ref');
+    await writeFile(path.join(scratch, 'clone', 'file'), 'x'.repeat(20));
+    await writeFile(path.join(scratch, 'build', 'deep', 'out.bin'), 'x'.repeat(100));
+    for (let i = 0; i < 9; i++) await writeFile(path.join(scratch, `note-${i}`), 'x'.repeat(i + 1));
+    const plain = path.join(state, 'workflows', 'w-2', 'scratch');
+    await mkdir(plain, { recursive: true });
+    await writeFile(path.join(plain, 'only'), 'abc');
+    await mkdir(path.join(state, 'workflows', 'w-3', 'artifacts'), { recursive: true });
+    await writeFile(path.join(state, 'workflows', 'w-3', 'artifacts', 'a'), 'a');
+    const r = await scanStorage(state, null, { stateName: '.state' });
+    const [git, noGit, none] = ['w-1', 'w-2', 'w-3'].map((id) => r.workflows.find((w) => w.id === id)!);
+    assert.deepEqual(git.scratchEntries!.slice(0, 2), [{ name: 'build', bytes: 100, dir: true }, { name: 'clone', bytes: 23, dir: true }]);
+    assert.deepEqual(git.scratchEntries![2], { name: 'note-8', bytes: 9, dir: false });
+    assert.equal(git.scratchEntries!.length, 8);
+    assert.equal(git.scratchEntryCount, 11);
+    assert.equal(git.scratchHasGit, true);
+    assert.equal(git.scratchEntries!.reduce((n, e) => n + e.bytes, 0) + 1 + 2 + 3, git.scratchBytes);
+    assert.deepEqual(noGit.scratchEntries, [{ name: 'only', bytes: 3, dir: false }]);
+    assert.equal(noGit.scratchHasGit, false);
+    assert.equal(none.scratchEntries, undefined);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

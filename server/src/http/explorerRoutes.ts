@@ -94,7 +94,7 @@ export async function tryHandleExplorerRoutes(
     try {
       const params = new URL(url, 'http://localhost').searchParams;
       const targetKind = params.get('targetKind');
-      const result = await launchExplorerWindow(deriveOrigin(req), { lens: params.get('lens') === 'plans' ? 'plans' : undefined, cwd: params.get('cwd') || undefined, targetKind: targetKind === 'workflow' || targetKind === 'cluster' ? targetKind : undefined, targetId: params.get('targetId') || undefined, targetName: params.get('targetName') || undefined, targetCwd: params.get('targetCwd') || undefined });
+      const result = await launchExplorerWindow(deriveOrigin(req), { lens: params.get('lens') === 'plans' ? 'plans' : params.get('lens') === 'storage' ? 'storage' : undefined, cwd: params.get('cwd') || undefined, targetKind: targetKind === 'workflow' || targetKind === 'cluster' ? targetKind : undefined, targetId: params.get('targetId') || undefined, targetName: params.get('targetName') || undefined, targetCwd: params.get('targetCwd') || undefined });
       return sendJson(res, 200, result);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);

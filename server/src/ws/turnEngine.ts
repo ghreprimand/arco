@@ -2415,7 +2415,7 @@ export async function handleUserMessage(
       const turnNoticeParts: string[] = [];
       const scratchNotice = firstIteration && !incognito ? (await readMeta(cwd, workflowId))?.scratchEmptiedPending : undefined;
       if (scratchNotice) {
-        const notice = `Scratch was emptied when this tab closed. Intermediate files may need to be recreated; ${scratchNotice.keptItems ? 'kept files remain' : 'no files were kept'}.`;
+        const notice = `Scratch was emptied ${scratchNotice.whileOpen ? 'by the operator' : 'when this tab closed'}. Intermediate files may need to be recreated; ${scratchNotice.keptItems ? 'kept files remain' : 'no files were kept'}.`;
         if (nativeClaudeTurn) turnNoticeParts.push(notice);
         else promptWithPlan = `${notice}\n\n${promptWithPlan}`;
       }

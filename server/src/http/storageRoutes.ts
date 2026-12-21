@@ -4,7 +4,8 @@ import path from 'node:path';
 import { arcoHome } from '../arcoHome.js';
 import { snapshot } from '../workspace.js';
 import { realpathWithinProjects } from '../projects.js';
-import { confinedPath } from '../fileAccessPolicy.js';
+import { confinedPath, safeDirectory } from '../fileAccessPolicy.js';
+import { resolveBoundCwd } from './writeConfinement.js';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { projectCheckpointRoot, scanStorage, type StorageReport } from '../storageReport.js';
 import { checkedConversationDir, checkedEntry, compressOldLogs, deleteConversation, emptyScratch, scratchIsWorking, StorageActionError } from '../storageActions.js';
@@ -40,28 +41,49 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown> |
   catch { return null; }
 }
 
-// A registered project whose state folder is not a link; null otherwise.
-async function projectFor(cwd: unknown): Promise<string | null> {
-  if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
-  const key = await realpathWithinProjects(path.resolve(cwd));
-  if (!key) return null;
+// The folder is usable only when its state folder is a real folder or missing.
+async function unlinkedState(key: string): Promise<string | null> {
   try { if ((await lstat(path.join(key, '.arco'))).isSymbolicLink()) return null; }
   catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return null; }
   return key;
 }
 
-// A close request can name only the workflow's live, server-bound folder.
-// Chat storage is intentionally not a project, but its own workflow binding
-// still gives it the same storage actions as a project conversation.
+// The folder an open tab or cluster member is bound to, when `cwd` names that
+// same folder. A folder opened outside the saved project list has no other
+// record, so its open conversations are what make it measurable. Protected
+// roots are refused by safeDirectory.
+function liveBoundFolder(cwd: string): string | null {
+  let canonical: string;
+  try { canonical = safeDirectory(cwd); } catch { return null; }
+  for (const [id, wf] of workflows.entries()) {
+    const bound = workflowCwds.get(id) || wf.config.workingDirectory;
+    if (!bound || isChatStorage(bound)) continue;
+    try { if (safeDirectory(bound) === canonical) return canonical; } catch { /* protected or missing folder */ }
+  }
+  return null;
+}
+
+// A registered project, or the folder of an open conversation, whose state
+// folder is not a link; null otherwise.
+async function projectFor(cwd: unknown): Promise<string | null> {
+  if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
+  const key = await realpathWithinProjects(path.resolve(cwd)) ?? liveBoundFolder(path.resolve(cwd));
+  return key ? unlinkedState(key) : null;
+}
+
+// A request that names only a workflow reaches that workflow's live,
+// server-bound folder and nothing else. Chat storage is intentionally not a
+// project, but its own workflow binding still gives it the same storage
+// actions as a project conversation.
 async function boundStorageProject(workflowId: string): Promise<string | null> {
-  const cwd = workflowCwds.get(workflowId);
-  if (!cwd || !workflows.has(workflowId)) return null;
-  if (!isChatStorage(cwd)) return projectFor(cwd);
+  if (!workflows.has(workflowId)) return null;
+  const bound = await resolveBoundCwd(undefined, workflowId);
+  if (!bound.ok) return null;
+  if (!isChatStorage(bound.cwd)) return projectFor(bound.cwd);
   try {
-    const canonical = await realpath(cwd);
+    const canonical = await realpath(bound.cwd);
     if (!isChatStorage(canonical)) return null;
-    if ((await lstat(path.join(canonical, '.arco'))).isSymbolicLink()) return null;
-    return canonical;
+    return unlinkedState(canonical);
   } catch { return null; }
 }
 
@@ -85,9 +107,16 @@ async function scratchMeasurement(workflowId: string): Promise<unknown> {
   if (!await checkedEntry(dir, 'scratch')) return { exists: false, bytes: 0, measuredAt: Date.now(), keptItems: 0, busy: scratchWorking(workflowId) };
   const scratch = path.join(dir, 'scratch');
   const entries = await readdir(scratch);
+  // A Git repository or worktree directly in scratch or one folder down, so
+  // the confirmation can warn before it is removed. Bounded: the first 200 items.
+  let hasGit = entries.includes('.git');
+  for (const name of hasGit ? [] : entries.slice(0, 200)) {
+    try { await lstat(path.join(scratch, name, '.git')); hasGit = true; break; } catch { /* no repository here */ }
+  }
   const report = await scanStorage(scratch, null, { stateName: '\0' });
-  if (report.errors) throw new Error('The scratch size could not be measured completely.');
-  return { exists: entries.length > 0, bytes: report.stateBytes, measuredAt: report.measuredAt, keptItems: keep.items.filter((item) => item.path === '.' || item.path === 'scratch' || item.path.startsWith('scratch/')).length, busy: scratchWorking(workflowId) };
+  // Unreadable entries leave the total incomplete. The size that was read is
+  // still returned, with the count, so the caller can say so.
+  return { exists: entries.length > 0, bytes: report.stateBytes, measuredAt: report.measuredAt, keptItems: keep.items.filter((item) => item.path === '.' || item.path === 'scratch' || item.path.startsWith('scratch/')).length, busy: scratchWorking(workflowId), errors: report.errors, hasGit };
 }
 
 const ACTION_STATUS: Record<StorageActionError['code'], number> = { changed: 409, keep_unreadable: 409, busy: 409, open: 409, kept: 409, exists: 409, unsafe: 409, not_found: 404, invalid: 400 };
@@ -97,7 +126,10 @@ async function handleStorageAction(req: IncomingMessage, res: ServerResponse, ac
   const body = await readJson(req);
   if (!body) return json(res, 400, { error: 'invalid_body' });
   const closeWorkflowId = action === 'empty-scratch' && body.onClose === true && typeof body.workflowId === 'string' ? body.workflowId : '';
-  const project = closeWorkflowId ? await boundStorageProject(closeWorkflowId) : await projectFor(body.path);
+  // EMPTY SCRATCH for an open tab or member names only the workflow; the
+  // server supplies the folder it is bound to.
+  const boundWorkflowId = closeWorkflowId || (action === 'empty-scratch' && body.path === undefined && typeof body.workflowId === 'string' ? body.workflowId : '');
+  const project = boundWorkflowId ? await boundStorageProject(boundWorkflowId) : await projectFor(body.path);
   if (!project) return json(res, 403, { error: 'Project is unavailable' });
   if (body.confirm !== true) return json(res, 400, { error: 'confirmation_required' });
   const workflowId = typeof body.workflowId === 'string' ? body.workflowId : '';
@@ -141,7 +173,13 @@ async function handleStorageAction(req: IncomingMessage, res: ServerResponse, ac
     const open = openWorkflowIds().has(workflowId);
     if (action === 'empty-scratch') {
       if (!closeWorkflowId) {
-        const result = await emptyScratch(project, workflowId, { busy });
+        const result = await emptyScratch(project, workflowId, { busy: busy || scratchWorking(workflowId) });
+        // An open conversation is told on its next turn, as it is when scratch
+        // is emptied on close.
+        if (result.removedFiles > 0 && workflows.has(workflowId)) {
+          await updateMeta(project, workflowId, (meta) => { meta.scratchEmptiedPending = { keptItems: result.keptItems, at: Date.now(), whileOpen: true }; }).catch(() => null);
+          broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content: 'Scratch was emptied. Intermediate files may need to be recreated; kept files remain.' });
+        }
         return json(res, 200, { ok: true, ...result });
       }
       const wf = workflows.get(workflowId);
@@ -177,7 +215,11 @@ async function handleStorageAction(req: IncomingMessage, res: ServerResponse, ac
     if (err instanceof StorageActionError) return json(res, ACTION_STATUS[err.code], { error: err.code, message: err.message });
     if (action === 'keep' || action === 'unkeep' || action.startsWith('copy-')) return json(res, 400, { error: err instanceof Error ? err.message : 'The request could not be completed.' });
     console.error('[arco] storage action failed:', err);
-    return json(res, 500, { error: 'storage_action_failed' });
+    // A file the server may not remove (another owner, a read-only folder)
+    // stops EMPTY SCRATCH part way. Say so; the size shows what is left.
+    const code = (err as NodeJS.ErrnoException)?.code;
+    const denied = action === 'empty-scratch' && (code === 'EACCES' || code === 'EPERM' || code === 'EBUSY' || code === 'ENOTEMPTY');
+    return json(res, 500, { error: 'storage_action_failed', ...(denied ? { message: `Scratch could not be emptied completely (${code}). Some files could not be removed; check their owner and permissions, then measure again.` } : {}) });
   }
 }
 
@@ -235,9 +277,8 @@ export async function tryHandleStorageRoutes(req: IncomingMessage, res: ServerRe
   if (!cwd || !path.isAbsolute(cwd)) {
     res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Absolute path required' })); return true;
   }
-  const key = await realpathWithinProjects(path.resolve(cwd));
+  const key = await projectFor(cwd);
   if (!key) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Project is unavailable' })); return true; }
-  try { if ((await lstat(path.join(key, '.arco'))).isSymbolicLink()) { res.writeHead(403); res.end(); return true; } } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') { res.writeHead(403); res.end(); return true; } }
   if (url.searchParams.get('refresh') === '1') cache.delete(key);
   let pending = cache.get(key);
   if (!pending) {
@@ -261,7 +302,7 @@ async function withConversationState(cwd: string, report: StorageReport): Promis
     catch { /* no meta: archived or partial folder */ }
     const keep = await readKeep(dir);
     return {
-      ...w, ...(name ? { name } : {}), busy: !!workflows.get(w.id)?.busy,
+      ...w, ...(name ? { name } : {}), busy: scratchWorking(w.id),
       keep: keep.ok ? { readable: true, whole: isKept(keep.items, '.'), items: keep.items.length } : { readable: false, whole: false, items: 0 },
     };
   }));

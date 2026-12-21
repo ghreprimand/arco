@@ -18,9 +18,10 @@ const EXPLORER_URL = '/?app=explorer';
 
 export type PlanAttachTarget = { kind: 'workflow' | 'cluster'; id: string; cwd: string; name: string };
 
-// `lens` picks the landing lens (`&lens=plans` → the PLANS library). An
-// already-open explorer window is re-navigated to it, not duplicated.
-export async function openArchive(lens?: 'plans', cwd?: string, target?: PlanAttachTarget): Promise<void> {
+// `lens` picks the landing lens (`&lens=plans` → the PLANS library,
+// `&lens=storage` → STORAGE with the `cwd` project opened). An already-open
+// explorer window is re-navigated to it, not duplicated.
+export async function openArchive(lens?: 'plans' | 'storage', cwd?: string, target?: PlanAttachTarget): Promise<void> {
   const params = new URLSearchParams({ ...(lens ? { lens } : {}), ...(cwd ? { cwd } : {}), ...(target ? { targetKind: target.kind, targetId: target.id, targetName: target.name, targetCwd: target.cwd } : {}) });
   const url = `${EXPLORER_URL}${params.size ? `&${params}` : ''}`;
   // Same-browser popup — inherits correct per-monitor DPI. Named so a second

@@ -75,4 +75,7 @@ export interface UsageStatsResponse {
   // Surfaced so the view can show "12 turns across 3 conversations".
   workflowsScanned: number;
   turnsAggregated: number;
+  // Conversations under this folder that ran a Cursor turn. Cursor reports no
+  // per-turn tokens, so this count is the only sign of Cursor use here.
+  cursorConversations?: number;
 }

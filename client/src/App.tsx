@@ -22,6 +22,7 @@ import { ThemedBackgroundShader } from './components/ThemedBackgroundShader';
 import { SystemHeader } from './components/SystemHeader';
 import { StaleBuildBanner } from './components/StaleBuildBanner';
 import { BrowserNotice } from './components/BrowserNotice';
+import { StorageBudgetNotice } from './components/StorageBudgetNotice';
 import { TabBar } from './components/TabBar';
 import { NotificationToasts } from './components/NotificationToasts';
 import { StorageWarnings } from './components/StorageWarnings';
@@ -663,6 +664,7 @@ ${scopeBody}
         <StaleBuildBanner />
         {/* The notice is about the desktop app window; a phone has nothing to choose. */}
         {!phone && <BrowserNotice />}
+        <StorageBudgetNotice />
         {authStatus && !providerConnected && !showHome && <ProviderOutageBanner />}
         {phone ? <MobileHeader viewport={phoneViewport} /> : <>
         {phoneSized && <OpenMobileViewLink />}

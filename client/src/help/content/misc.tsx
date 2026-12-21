@@ -1594,12 +1594,12 @@ export const miscHelp: Record<string, HelpEntry> = {
   },
   'storage.budget-notice': {
     title: 'Disk budget notice',
-    body: <p>Shown when Arco's storage passes the disk budget in STORAGE SETTINGS. Archive or delete closed conversations, or raise the budget. The notice only reports; it removes nothing.</p>,
+    body: <p>Shown in the workbench and in STORAGE when Arco's storage passes the disk budget in STORAGE SETTINGS. OPEN STORAGE opens the STORAGE view, where you can empty scratch folders, archive or delete closed conversations, or raise the budget. DISMISS hides the workbench notice in this browser for 24 hours. The notice only reports; it removes nothing.</p>,
     manualSection: 'storage-view',
   },
   'storage.project': {
     title: 'Project row',
-    body: <p>A project's saved state and its size. Open it to list its conversations and archives with ARCHIVE, RESTORE, DELETE and EMPTY SCRATCH. Worktrees and caches are shown but have no clean-up action here. Local-model file snapshots count as conversation files. Repeated reads reuse identical saved content; older snapshots remain readable.</p>,
+    body: <p>A project's saved state and its size. Open it to list its conversations and archives with ARCHIVE, RESTORE, DELETE and EMPTY SCRATCH. Each conversation shows its total size, its scratch size and whether it is working, open or closed. OPEN STORAGE in MEMORY &gt; USAGE opens this view on that tab's project. Worktrees and caches are shown but have no clean-up action here. Local-model file snapshots count as conversation files. Repeated reads reuse identical saved content; older snapshots remain readable.</p>,
     manualSection: 'storage-view',
   },
   'storage.home': {
@@ -1639,7 +1639,12 @@ export const miscHelp: Record<string, HelpEntry> = {
   },
   'storage.empty-scratch': {
     title: 'EMPTY SCRATCH',
-    body: <p>Removes unkept files from the conversation's scratch folder, where agents put large temporary files. Closing a tab, detaching or replacing a member, and deleting a cluster offer the same choice. KEEP SCRATCH is the default. A resumed conversation and its next agent turn are told if scratch was emptied. The size warning limit is in STORAGE SETTINGS.</p>,
+    body: <p>Removes unkept files from the conversation's scratch folder, where agents put large temporary files, after a confirmation. Project files, artifacts, plans, conversation history and KEEP items are not touched. It is offered here, and in MEMORY &gt; USAGE for the tab, each cluster member and each conversation in the project report. It is off while the conversation is working. Closing a tab, detaching or replacing a member, and deleting a cluster offer the same choice. KEEP SCRATCH is the default. A resumed conversation and its next agent turn are told if scratch was emptied. The size warning limit is in STORAGE SETTINGS.</p>,
+    manualSection: 'storage-view',
+  },
+  'storage.inspect-scratch': {
+    title: 'Inspect scratch',
+    body: <p>Lists the largest items directly inside the conversation's scratch folder with their sizes, so you can see what EMPTY SCRATCH would remove. A warning appears when scratch holds a Git repository or worktree: check that its work is merged or pushed before emptying.</p>,
     manualSection: 'storage-view',
   },
   'storage.auto-archive': {

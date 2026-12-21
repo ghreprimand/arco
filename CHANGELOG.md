@@ -5,6 +5,14 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- See and clear scratch files without leaving Arco. MEMORY > USAGE gains EMPTY SCRATCH for the tab, each cluster member and each conversation, the project's scratch total, and OPEN STORAGE. ARTIFACTS > STORAGE shows each conversation's scratch size and largest scratch items, and warns before emptying scratch that holds a Git repository or worktree.
+
+- Show a dismissible notice in the workbench when Arco's storage passes the disk budget, with OPEN STORAGE. The measurement now includes folders of open tabs that are not saved projects.
+
+- Fix MEASURE SCRATCH failing for a tab opened outside the saved projects and for scratch with unreadable entries; a partial read now shows its size and error count, and a failed request shows the server's message.
+
+- Show the Cursor account card in MEMORY > USAGE only in a project where Cursor ran a turn.
+
 - Preview and download workflow artifacts and scratch files from absolute conversation links in Agent tabs and standard clusters, including output from former members and earlier clusters in the same project.
 
 ## v0.2.11 - 2026-12-10

@@ -218,6 +218,7 @@ export async function aggregateUsageForCwd(
 ): Promise<UsageStatsResponse> {
   const events: unknown[] = [];
   let workflowsScanned = 0;
+  let cursorConversations = 0;
   if (cwd) {
     const workflowsDir = path.join(cwd, '.arco', 'workflows');
     let names: string[] = [];
@@ -235,9 +236,19 @@ export async function aggregateUsageForCwd(
       // count, not just contributors. (We still skip non-wfid entries above.)
       void before;
       workflowsScanned++;
+      if (await ranCursor(path.join(workflowsDir, name))) cursorConversations++;
     }
   }
-  return aggregateUsage(events, { ...opts, workflowsScanned });
+  return { ...aggregateUsage(events, { ...opts, workflowsScanned }), cursorConversations };
+}
+
+// A conversation ran a Cursor turn when its saved provider sessions include
+// one. Cursor writes no token-usage events to count instead.
+async function ranCursor(dir: string): Promise<boolean> {
+  try {
+    const meta = JSON.parse(await fs.readFile(path.join(dir, 'meta.json'), 'utf8')) as { cliSessions?: Array<{ provider?: unknown }> };
+    return Array.isArray(meta.cliSessions) && meta.cliSessions.some((s) => s?.provider === 'cursor');
+  } catch { return false; }
 }
 
 function parseEpoch(raw: string | null): number | undefined {

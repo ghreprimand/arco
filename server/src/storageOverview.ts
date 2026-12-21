@@ -4,7 +4,8 @@ import { arcoHome } from './arcoHome.js';
 import { projectPaths, isChatStorage } from './projects.js';
 import { readKnownCwds } from './explorerArtifacts.js';
 import { snapshot } from './workspace.js';
-import { workflows } from './server/state.js';
+import { workflowCwds, workflows } from './server/state.js';
+import { safeDirectory } from './fileAccessPolicy.js';
 import { scanStorage, type StorageBucketName, type StorageFile } from './storageReport.js';
 import { archiveConversation, listArchives } from './storageArchive.js';
 import { atomicWriteFile, withFileLock } from './atomicFile.js';
@@ -82,7 +83,28 @@ async function stateFolders(): Promise<Array<{ path: string; kind: 'project' | '
   const add = (p: string, kind: 'project' | 'chat') => { const r = path.resolve(p); if (!seen.has(r)) { seen.add(r); out.push({ path: r, kind }); } };
   for (const p of await projectPaths().catch(() => [])) add(p, 'project');
   for (const p of await readKnownCwds().catch(() => [])) if (isChatStorage(p)) add(p, 'chat');
+  // Folders of open tabs and cluster members. A folder opened outside the
+  // saved project list would otherwise be missing from the total and from the
+  // budget check, however much it holds.
+  const known = new Set<string>();
+  for (const folder of out) { try { known.add(await fs.realpath(folder.path)); } catch { /* missing folder */ } }
+  for (const p of openFolders()) {
+    if (known.has(p)) continue;
+    known.add(p); add(p, isChatStorage(p) ? 'chat' : 'project');
+  }
   return out;
+}
+
+// Canonical folders that open conversations are bound to. Protected roots
+// are left out by safeDirectory.
+function openFolders(): string[] {
+  const out = new Set<string>();
+  for (const id of openWorkflowIds()) {
+    const bound = workflowCwds.get(id) || workflows.get(id)?.config.workingDirectory;
+    if (!bound) continue;
+    try { out.add(safeDirectory(bound)); } catch { /* protected or missing folder */ }
+  }
+  return [...out];
 }
 
 async function stateDir(cwd: string): Promise<string | null> {

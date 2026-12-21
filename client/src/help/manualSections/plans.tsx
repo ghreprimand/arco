@@ -413,20 +413,25 @@ export const plans: Section[] = [
         </p>
   <p>ARCHIVE checks activity and file contents again before removal. A reopened conversation, queued event, metadata write or changed captured file cancels removal and leaves the live conversation intact.</p>
         <p>
-          Open a project to list its conversations and archives. Every action asks for
+          Open a project to list its conversations and archives. Each conversation shows
+          its total size, its scratch size and whether it is working, open or closed.
+          <strong> Inspect scratch</strong> lists the largest items in its scratch folder. Every action asks for
           a confirmation first, and kept items always stay:
         </p>
         <ul>
           <li><strong>KEEP</strong> protects the whole conversation from archive and deletion. <strong>UNKEEP</strong> removes every KEEP mark of the conversation again; no file is changed.</li>
           <li><strong>ARCHIVE</strong> packs a closed conversation into one compressed file; <strong>RESTORE</strong> brings it back without overwriting anything.</li>
           <li><strong>DELETE</strong> removes a closed conversation or an archive for good.</li>
-          <li><strong>EMPTY SCRATCH</strong> removes unkept files from the scratch folder where agents put large temporary files. Closing a tab, detaching or replacing a member, or deleting a cluster offers the same choice; keeping scratch is the default. A resumed conversation and its next agent turn are told when scratch was emptied.</li>
+          <li><strong>EMPTY SCRATCH</strong> removes unkept files from the scratch folder where agents put large temporary files. Project files, artifacts, plans and conversation history are not touched. A warning marks scratch that holds a Git repository or worktree; check that its work is merged or pushed first. Closing a tab, detaching or replacing a member, or deleting a cluster offers the same choice; keeping scratch is the default. A resumed conversation and its next agent turn are told when scratch was emptied.</li>
           <li><strong>COMPRESS OLD LOGS</strong> seals the logs of a project's closed conversations; nothing is deleted.</li>
         </ul>
         <p>
           Worktrees, caches and Arco's own folder are shown for information only.
-          Plans are never touched. The tab's USAGE panel can measure its scratch; STORAGE SETTINGS sets the scratch warning limit (1 GiB by default). STORAGE SETTINGS also holds the disk budget notice
+          Plans are never touched. The tab's USAGE panel can measure and empty its scratch; STORAGE SETTINGS sets the scratch warning limit (1 GiB by default). STORAGE SETTINGS also holds the disk budget notice
           (100 GiB by default) and auto-archive, which is off by default and never deletes.
+        </p>
+        <p>
+          When storage passes the budget, a notice appears at the top of the workbench: OPEN STORAGE opens this view and DISMISS hides the notice for 24 hours.
         </p>
       </>
     ),

@@ -75,7 +75,7 @@ export const clusters: Section[] = [
   MAILBOX.
   </li>
   <li>
-  <strong>MEMORY</strong> - HISTORY of the member in view, and USAGE for the whole project folder (token usage of all members, MEASURE STORAGE and MEASURE ARCO FOLDER).
+  <strong>MEMORY</strong> - HISTORY of the member in view, and USAGE for the whole project folder (token usage of all members, MEASURE SCRATCH and EMPTY SCRATCH for each member, MEASURE STORAGE, MEASURE ARCO FOLDER and OPEN STORAGE).
   </li>
   <li>
   <strong>RUNTIME</strong> - PREVIEW / CONFIG / GITHUB.

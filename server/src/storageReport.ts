@@ -15,11 +15,20 @@ export const STORAGE_BUCKETS = [
   'providerData', 'logs', 'archives', 'other',
 ] as const;
 export type StorageBucketName = typeof STORAGE_BUCKETS[number];
+// One item directly inside a conversation's scratch folder, with the bytes of
+// every file below it.
+export interface StorageScratchEntry { name: string; bytes: number; dir: boolean }
+export const SCRATCH_ENTRY_LIMIT = 8;
 export interface StorageWorkflow {
   id: string; open: boolean; lastActive: number; eventBytes: number;
   eventTypes: Record<string, number>; artifactBytes: number; handoffBytes: number;
   checkpointBytes: number; scratchBytes: number; otherBytes: number;
   largestFiles: StorageFile[]; largeFiles: StorageFile[]; errors: number;
+  // Present when scratchBytes > 0: the largest items directly inside scratch/
+  // (at most SCRATCH_ENTRY_LIMIT, largest first), how many items scratch/
+  // holds, and whether scratch/ or one of those items holds a Git repository
+  // or worktree (a `.git` file or folder).
+  scratchEntries?: StorageScratchEntry[]; scratchEntryCount?: number; scratchHasGit?: boolean;
 }
 export interface StorageReport {
   measuredAt: number; scope: 'project' | 'home'; stateBytes: number; allocatedBytes: number;
@@ -38,7 +47,7 @@ const fs = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
 const { createBrotliDecompress } = require('node:zlib');
 const path = require('node:path');
-const LIMIT = 10, LARGE = workerData.large, NAMES = workerData.names;
+const LIMIT = 10, LARGE = workerData.large, NAMES = workerData.names, SCRATCH_LIMIT = workerData.scratchLimit;
 function emptyBuckets() { const b = {}; for (const n of NAMES) b[n] = { bytes: 0, allocatedBytes: 0, files: 0 }; return b; }
 function pushLargest(list, item) { list.push(item); list.sort((a, b) => b.bytes - a.bytes); if (list.length > LIMIT) list.pop(); }
 function isEventLog(name) { return name === 'events.jsonl' || /^events\.[0-9]+-[0-9]+\.jsonl\.br$/.test(name); }
@@ -99,6 +108,10 @@ async function eventTypes(file, counts) {
 }
 async function walk(root, scope, stateName, open) {
   const buckets = emptyBuckets(); const seen = new Set(); const workflows = new Map();
+  // Per conversation: how many items scratch/ holds and whether a Git
+  // repository or worktree sits in scratch/ or in one of those items. Both come
+  // from directory listings the walk reads anyway.
+  const scratchCounts = new Map(); const scratchGit = new Set();
   let total = 0, allocated = 0, hardLinkBytes = 0, nestedFolders = 0, errors = 0;
   const largest = [], largeFiles = [];
   const classify = scope === 'home' ? classifyHome : classifyProject;
@@ -107,8 +120,11 @@ async function walk(root, scope, stateName, open) {
     const [dir, rel] = stack.pop(); let entries;
     try { if (!(await fs.lstat(dir)).isDirectory()) continue; entries = await fs.readdir(dir, { withFileTypes: true }); }
     catch (e) { if (e.code !== 'ENOENT') errors++; continue; }
+    const inScratch = scope === 'project' && rel[0] === 'workflows' && rel[2] === 'scratch' && (rel.length === 3 || rel.length === 4);
+    if (inScratch && rel.length === 3) scratchCounts.set(rel[1], entries.length);
     for (const entry of entries) {
       const p = path.join(dir, entry.name), r = rel.concat(entry.name);
+      if (inScratch && entry.name === '.git') scratchGit.add(rel[1]);
       if (entry.isDirectory()) {
         if (entry.name === stateName) { nestedFolders++; continue; }
         stack.push([p, r]); continue;
@@ -131,7 +147,7 @@ async function walk(root, scope, stateName, open) {
         if (!w) {
           w = { id: r[1], open: open.includes(r[1]), lastActive: 0, eventBytes: 0, eventTypes: Object.create(null),
             artifactBytes: 0, handoffBytes: 0, checkpointBytes: 0, scratchBytes: 0, otherBytes: 0,
-            largestFiles: [], largeFiles: [], errors: 0, logs: [] };
+            largestFiles: [], largeFiles: [], errors: 0, logs: [], scratchTop: new Map() };
           workflows.set(r[1], w);
         }
         w.lastActive = Math.max(w.lastActive, st.mtimeMs);
@@ -139,7 +155,13 @@ async function walk(root, scope, stateName, open) {
         else if (bucket === 'artifacts') w.artifactBytes += st.size;
         else if (bucket === 'handoffs') w.handoffBytes += st.size;
         else if (bucket === 'checkpoints') w.checkpointBytes += st.size;
-        else if (bucket === 'scratch') w.scratchBytes += st.size;
+        else if (bucket === 'scratch') {
+          w.scratchBytes += st.size;
+          if (r.length >= 4) {
+            const top = w.scratchTop.get(r[3]) || { name: r[3], bytes: 0, dir: r.length > 4 };
+            top.bytes += st.size; w.scratchTop.set(r[3], top);
+          }
+        }
         else w.otherBytes += st.size;
         if (st.size >= LARGE) w.largeFiles.push({ path: p, bytes: st.size });
         pushLargest(w.largestFiles, { path: p, bytes: st.size });
@@ -149,7 +171,12 @@ async function walk(root, scope, stateName, open) {
   const list = [];
   for (const w of workflows.values()) {
     for (const log of w.logs.sort()) w.errors += await eventTypes(log, w.eventTypes);
-    delete w.logs; list.push(w);
+    if (w.scratchBytes > 0) {
+      w.scratchEntries = [...w.scratchTop.values()].sort((a, b) => b.bytes - a.bytes).slice(0, SCRATCH_LIMIT);
+      w.scratchEntryCount = Math.max(scratchCounts.get(w.id) || 0, w.scratchTop.size);
+      w.scratchHasGit = scratchGit.has(w.id);
+    }
+    delete w.logs; delete w.scratchTop; list.push(w);
   }
   const size = (w) => w.eventBytes + w.artifactBytes + w.handoffBytes + w.checkpointBytes + w.scratchBytes + w.otherBytes;
   list.sort((a, b) => size(b) - size(a));
@@ -196,7 +223,7 @@ export function scanStorage(stateRoot: string, checkpointRoot: string | null, op
       eval: true,
       workerData: {
         root: stateRoot, checkpointRoot, scope: o.scope ?? 'project', names: [...STORAGE_BUCKETS],
-        stateName: o.stateName ?? '.arco', open: o.open ?? [], large: LARGE_FILE_BYTES,
+        stateName: o.stateName ?? '.arco', open: o.open ?? [], large: LARGE_FILE_BYTES, scratchLimit: SCRATCH_ENTRY_LIMIT,
       },
     });
     worker.once('message', resolve);
