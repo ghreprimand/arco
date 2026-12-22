@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Fix a false Strata engine update notice on Linux and Windows. The update check now compares only engine packages for the machine's own system, and for the installed backend and variant when known. Release notes no longer show HTML banner markup as source text.
+
 - Fix overlapping and repeated message rows, jumping scrollback and a blank conversation pane in cluster conversations whose saved history records the same peer message more than once. The message now appears once.
 
 - Fix the conversation jumping on the first scroll away from the newest message in a cluster conversation.

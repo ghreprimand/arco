@@ -42,7 +42,11 @@ simultaneous residency or automatic model routing.
 Strata may publish separately versioned app, terminal, and engine components.
 Arco displays engine metadata from the installed component and can link to
 upstream release information. A new app release does not necessarily mean that
-an engine update is available. Updating the runtime, model assets, profiles,
+an engine update is available. Engine packages also differ by system: the
+comparison counts only feed packages for this machine's platform
+(`linux-x86_64`, `windows-x86_64`, `macos-arm64`), narrowed to the installed
+package's backend and variant from its `engine-component.json` when the feed
+lists them. A platform with no package in the feed shows no update. Updating the runtime, model assets, profiles,
 and Arco are separate operations. Use the runtime's own signed update and
 rollback procedures; Arco does not install engine updates.
 

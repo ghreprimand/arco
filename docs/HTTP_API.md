@@ -937,7 +937,9 @@ Responses: **200** `{ results: [{ provider, state, model?, detail? }] }`, with
 The capabilities payload additionally includes optional `strataVersion` (live
 or prepared build metadata), `xolotlRevision` (checkout HEAD),
 `latestVersions.xolotl` (upstream HEAD), and `latestVersions.strata` (upstream
-engine package version, distinct from the 0.2 app tag) for the engine comparison (boot + four-hour poll).
+engine package version for this host's platform, and the installed backend and
+variant when known, distinct from the 0.2 app tag) for the engine comparison
+(boot + four-hour poll). It is absent when the feed has no package for the platform.
 
 ### `GET /api/deepseek` / `POST /api/deepseek`
 

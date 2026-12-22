@@ -6,7 +6,31 @@ import { readStrataProfiles } from './strataProfiles.js';
 import { readDeepSeekProfiles } from './deepseekProfiles.js';
 
 const exec = promisify(execFile);
+import { strataPlatform, type StrataEngineTarget } from '@arco/shared';
 export { strataEngineReleaseVersion } from '@arco/shared';
+// The package the prepared engine came from, so an update check compares it
+// only with packages for the same system and build. Read from the package's
+// engine-component.json (platform, backend, variant), or the backend in
+// BUILD.json for a build without one. Metadata only, like the version.
+export async function installedStrataTarget(base: string, host = strataPlatform(process.platform, process.arch)): Promise<StrataEngineTarget> {
+  const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
+  let dir: string;
+  try {
+    const registry = await readStrataProfiles(base);
+    if (!registry?.profiles.length) return { platform: host };
+    dir = dirname(JSON.parse(await readFile(registry.profiles[0].config, 'utf8')).exe);
+  } catch { return { platform: host }; }
+  try {
+    const manifest = JSON.parse(await readFile(join(dir, 'engine-component.json'), 'utf8'));
+    const backend = text(manifest.backend);
+    // The feed writes "" for a backend without variants; a package omits it.
+    return { platform: text(manifest.platform) ?? host, backend, ...(backend ? { variant: text(manifest.variant) ?? '' } : {}) };
+  } catch { /* no package manifest: a local build */ }
+  try {
+    const backend = text(JSON.parse(await readFile(join(dir, 'BUILD.json'), 'utf8')).backend);
+    return { platform: host, ...(backend ? { backend } : {}) };
+  } catch { return { platform: host }; }
+}
 // Read metadata only. Version discovery must work with all engines stopped
 // and must never load weights or run an engine's --version entry point.
 export async function installedStrataVersion(base: string): Promise<string | undefined> {

@@ -2422,7 +2422,8 @@ providers; stubs a throttle on leg 0 and asserts leg 1 runs + one
 - "Don't regress X" invariants: [`GOTCHAS.md`](GOTCHAS.md)
 
 Strata 0.2 separates app/Terminal and engine versions. `latestVersions.strata`
-tracks engine packages from the component feed (release-note/legacy fallbacks),
+tracks engine packages for the host platform (and installed backend and variant)
+from the component feed (release-note/legacy fallbacks),
 not the app tag; current details are in [STRATA.md](STRATA.md#engine-and-component-updates).
 
 ## Retired provider history

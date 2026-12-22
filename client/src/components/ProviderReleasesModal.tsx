@@ -7,6 +7,16 @@ import { strataEngineReleaseVersion } from '@arco/shared';
 import { DialogPortal, containDialogTab } from './DialogShell';
 import { contentSurfaceSize, WorkSurfaceControls } from './workSurface/WorkSurfaceControls';
 
+// Release notes are Markdown. HTML in them (a project's logo banner, for
+// example) is left out rather than shown as source text; it is never rendered.
+export function ReleaseNotes({ body }: { body: string | null }) {
+  return (
+    <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ a: ({ children, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer">{children}</a> }}>
+      {body || '_(no release notes)_'}
+    </ReactMarkdown>
+  );
+}
+
 // Shared in-app release/source history for operator-managed runtimes.
 // GitHub is an explicit link; opening a version row never opens a browser.
 interface Release {
@@ -230,9 +240,7 @@ export function ProviderReleasesModal({ onClose, installedVersion, runtime }: Pr
                   </a>
                 </div>
                 <div className="markdown-body" style={{ fontSize: '12px', color: 'var(--color-fg-default)', lineHeight: 1.5 }}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ a: ({ children, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer">{children}</a> }}>
-                    {r.body || '_(no release notes)_'}
-                  </ReactMarkdown>
+                  <ReleaseNotes body={r.body} />
                 </div>
               </div>
             );

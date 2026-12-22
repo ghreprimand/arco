@@ -8,7 +8,7 @@ import { CLAUDE_MODELS, compareCursorVersions } from '@arco/shared';
 import type { Capabilities, CliUpdateOutcome, EffortLevel, ModelName } from '@arco/shared';
 import { getStrataBase } from './providers/strata.js';
 import { getDeepSeekBase } from './providers/deepseek.js';
-import { probeStrataVersion, installedXolotlRevision, strataEngineReleaseVersion } from './providers/runtimeVersions.js';
+import { probeStrataVersion, installedStrataTarget, installedXolotlRevision, strataEngineReleaseVersion } from './providers/runtimeVersions.js';
 import { atomicWriteFile } from './atomicFile.js';
 import { probeCodexUpdate, describeCliUpdate, type CliUpdateDecision, type UpdateCommandResult } from './cliUpdateDecision.js';
 import { compareVersions } from './updateCheck.js';
@@ -188,11 +188,13 @@ export async function refreshRuntimeVersions(previous: Capabilities): Promise<Ca
 }
 
 async function strataLatestRelease(): Promise<string | undefined> {
-  const [feed, release] = await Promise.all([
+  const [feed, release, target] = await Promise.all([
     fetchJson('https://github.com/Niko1221/Strata/releases/latest/download/strata-feed.json'),
     fetchJson('https://api.github.com/repos/Niko1221/Strata/releases/latest'),
+    getStrataBase().then(installedStrataTarget),
   ]);
-  return strataEngineReleaseVersion(feed, release);
+  // Engine versions differ per system; only this system's packages count.
+  return strataEngineReleaseVersion(feed, release, target);
 }
 
 export async function probeLatestVersions(codexDecision = npmLatest('@openai/codex').then(probeCodexUpdate)): Promise<Capabilities['latestVersions']> {
