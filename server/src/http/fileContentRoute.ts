@@ -3,11 +3,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { FileHandle } from 'node:fs/promises';
 import { openCheckedFile } from '../checkedFile.js';
 import { createReadAccessContext, FileAccessError } from '../fileAccessPolicy.js';
-import { geminiSessionKey, openGeminiArtifact, recordedGeminiSession, refreshGeminiArtifacts } from '../providers/antigravity/artifacts.js';
+import { geminiScratchKey, geminiSessionKey, openGeminiArtifact, openGeminiScratch, recordedGeminiSession, refreshGeminiArtifacts } from '../providers/antigravity/artifacts.js';
 import { getClusterIdForWorkflow } from '../clusterStore.js';
 import { workflows } from '../server/state.js';
 import { outputContext } from '../outputs.js';
-import { conversationSearchPass, conversationOutputContext, conversationPeerIds, conversationScope, externalConversationAsset, externalConversationFile, resolveConversationFile, workflowFileLocation, workflowProjectError, workflowScopeError, type ConversationScope, type FileMatch } from './conversationFiles.js';
+import { conversationSearchPass, conversationOutputContext, conversationPeerIds, conversationScope, externalConversationAsset, externalConversationFile, geminiScratchScopeError, resolveConversationFile, workflowFileLocation, workflowProjectError, workflowScopeError, type ConversationScope, type FileMatch } from './conversationFiles.js';
 import { sendFileBytes } from './fileBytes.js';
 import { IMAGE_MIME, readExplorerHandle } from './fileRead.js';
 import { resolveBrowserRead } from './readConfinement.js';
@@ -47,7 +47,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     if (cwd) query.set('cwd', cwd);
     if (viewer) query.set('workflowId', viewer);
     if (match.workflowId) query.set('sourceWorkflowId', match.workflowId);
-    if (match.workflowTree) query.set('destination', '1');
+    if (match.workflowTree || match.geminiScratch) query.set('destination', '1');
     if (!mode && previewHtml) query.set('previewHtml', '1');
     if (mode) query.set(mode, '1');
     return ROUTE + '?' + query;
@@ -56,7 +56,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     const extension = path.extname(match.path).toLowerCase();
     const mime = PREVIEW_MIME[extension];
     if (bytes) {
-      const byteMime = mime ?? (match.external || match.workflowTree ? IMAGE_MIME[extension] : undefined);
+      const byteMime = mime ?? (match.external || match.workflowTree || match.geminiScratch ? IMAGE_MIME[extension] : undefined);
       if (!download && !byteMime) throw new FileAccessError();
       await sendFileBytes(req, res, handle, size, path.basename(match.path), download ? undefined : byteMime);
       return true;
@@ -69,6 +69,12 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     const html = previewHtml && 'content' in payload && payload.type === 'text' && (extension === '.html' || extension === '.htm');
     const htmlPreview = html ? await buildHtmlFilePreview(payload.content, match.path, async (file) => {
       if (match.external) return openCheckedFile(await externalConversationAsset(file, path.dirname(match.path)));
+      if (match.geminiScratch) {
+        const asset = await openGeminiScratch(file);
+        if (asset.tree === match.geminiScratch) return asset.handle;
+        await asset.handle.close();
+        throw new FileAccessError();
+      }
       if (gemini) {
         const key = geminiSessionKey(file);
         if (!key || !match.workflowId) throw new FileAccessError();
@@ -88,7 +94,7 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     return json(res, 200, { ...payload, resolvedPath: match.path,
       ...(html ? { htmlPreview } : {}),
       ...(match.artifact ? { artifactOwner: match.name } : {}),
-      ...(match.external || match.workflowTree || mime || html || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
+      ...(match.external || match.workflowTree || match.geminiScratch || mime || html || payload.type === 'binary' || payload.type === 'too-large' ? { downloadUrl: selectedUrl(match, 'download') } : {}),
     });
   };
 
@@ -96,13 +102,18 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     if ((source && !viewer) || (legacyOwner && (exact || destination)) || (exact && !path.isAbsolute(asked))) throw new FileAccessError();
     const key = geminiSessionKey(asked);
     if (refreshing && (!key || !source || !exact || bytes)) throw new FileAccessError();
-    if (key !== undefined && (!key || !viewer || legacyOwner || !path.isAbsolute(asked))) throw new FileAccessError();
+    // Session scratch is unregistered. Only an explicit link reaches it, and
+    // without one the path stays refused like the rest of the provider home.
+    const scratch = key === null && explicit && !refreshing && Boolean(viewer) && !legacyOwner && path.isAbsolute(asked)
+      && geminiScratchKey(asked) !== undefined;
+    if (!scratch && key !== undefined && (!key || !viewer || legacyOwner || !path.isAbsolute(asked))) throw new FileAccessError();
 
     let match: FileMatch;
     const config = workflows.get(viewer)?.config;
     const projectlessConversation = !!config && (config.kind === 'chat' || (config.kind !== 'cluster' && !config.workingDirectory))
       && !getClusterIdForWorkflow(viewer) && (!source || source === viewer) && (destination || exact);
-    const staleSourcePath = !exact && key === undefined && explicit && path.isAbsolute(asked) ? asked : undefined;
+    // The client marks every Gemini path exact, including a first click.
+    const staleSourcePath = scratch || (!exact && key === undefined && explicit && path.isAbsolute(asked)) ? asked : undefined;
     const scope = viewer ? await conversationScope(viewer, source, staleSourcePath).catch(err => {
       // Older call sites can read a tracked output of a saved workflow even
       // when it has no live tab. Keep the narrow tracked-output lookup below.
@@ -111,6 +122,15 @@ export async function tryHandleFileContent(req: IncomingMessage, res: ServerResp
     }) : undefined;
 
     if (refreshing && !scope && source !== viewer) throw new FileAccessError();
+
+    if (scratch) {
+      if (!scope || !scope.canReadWorkflowFiles(viewer)) throw geminiScratchScopeError();
+      const opened = await openGeminiScratch(asked);
+      try {
+        return await respond({ path: opened.file, workflowId: scope.viewerOnly ? viewer : scope.source.workflowId, geminiScratch: opened.tree },
+          opened.handle, opened.info.size, scope);
+      } finally { await opened.handle.close(); }
+    }
 
     if (key) {
       // A quoted link can name another current member's output. A selected

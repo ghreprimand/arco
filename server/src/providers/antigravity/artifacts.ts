@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { opendir, realpath } from 'node:fs/promises';
+import { lstat, opendir, realpath } from 'node:fs/promises';
 import { arcoHome } from '../../arcoHome.js';
 import { atomicWriteFile, withFileLock } from '../../atomicFile.js';
 import { openCheckedFile } from '../../checkedFile.js';
@@ -22,11 +22,29 @@ function validName(key: string): boolean {
   // Apply ordinary browser filename rules below the one authorized provider
   // directory. Its parent is deliberately outside the general browser roots.
   try { assertSpellingSafe('/' + key, path.posix); } catch { return false; }
-  return UUID.test(session) && parts.length >= 1 && parts.length <= 4 && parts.every(part =>
-    part.length > 0 && !part.startsWith('.') && !/[\\:\x00-\x1f]/.test(part)
-    && !/[. ]$/.test(part) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
-    && !/\.metadata\.json$|\.resolved(?:\.\d+)?$/i.test(part))
+  return UUID.test(session) && parts.length >= 1 && parts.length <= 4 && parts.every(validPart)
     && parts.slice(0, -1).every(part => !skipped.has(part.toLowerCase()));
+}
+
+function validPart(part: string): boolean {
+  return part.length > 0 && !part.startsWith('.') && !/[\\:\x00-\x1f]/.test(part)
+    && !/[. ]$/.test(part) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
+    && !/\.metadata\.json$|\.resolved(?:\.\d+)?$/i.test(part);
+}
+
+// The CLI directs agents to keep intermediate files in the scratch folder of
+// a session. That folder never reaches Outputs. An explicit conversation link
+// can name one ordinary file in it; the key is `<session>/scratch/<subpath>`.
+const MAX_SCRATCH_DEPTH = 16;
+export function geminiScratchKey(file: string): string | undefined {
+  const match = /[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]([^\\/]+)[\\/]scratch[\\/](.+)$/.exec(file);
+  if (!match) return undefined;
+  const session = match[1].toLowerCase();
+  const parts = match[2].split(/[\\/]/);
+  const key = [session, 'scratch', ...parts].join('/');
+  try { assertSpellingSafe('/' + key, path.posix); } catch { return undefined; }
+  return UUID.test(session) && parts.length <= MAX_SCRATCH_DEPTH && parts.every(part =>
+    validPart(part) && !['logs', 'worktrees', 'raw-tools'].includes(part.toLowerCase())) ? key : undefined;
 }
 
 export function geminiSessionKey(file: string): string | null | undefined {
@@ -70,6 +88,32 @@ async function openArtifact(root: string, key: string) {
     const info = await handle.stat();
     if (info.nlink !== 1 || info.size > MAX_BYTES) throw new FileAccessError();
     return { handle, info, file };
+  } catch (error) { await handle.close(); throw error; }
+}
+
+// Scratch files are not registered, so every read proves the whole chain
+// again: the three provider folders are real directories, no component below
+// them is a link, and the opened file has a single name. There is no size cap
+// here because media is streamed from the checked handle.
+export async function openGeminiScratch(file: string) {
+  const key = geminiScratchKey(file);
+  if (!key || !path.isAbsolute(file)) throw new FileAccessError();
+  const root = await brainRoot();
+  const parts = key.split('/');
+  const target = path.join(root, ...parts);
+  const written = path.join(homedir(), '.gemini', 'antigravity-cli', 'brain', ...parts);
+  if (path.relative(target, file) !== '' && path.relative(written, file) !== '') throw new FileAccessError();
+  const scratch = path.join(root, parts[0], 'scratch');
+  for (const dir of [root, path.dirname(scratch), scratch]) {
+    const info = await lstat(dir);
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(dir) !== dir) throw new FileAccessError();
+  }
+  if (await realpath(target) !== target) throw new FileAccessError();
+  const handle = await openCheckedFile(target);
+  try {
+    const info = await handle.stat();
+    if (info.nlink !== 1) throw new FileAccessError();
+    return { handle, info, file: target, tree: scratch };
   } catch (error) { await handle.close(); throw error; }
 }
 

@@ -6,7 +6,7 @@ import { createReadAccessContext, FileAccessError, isPathWithin, safeDirectory, 
 import { runGit } from '../git.js';
 import { outputContext } from '../outputs.js';
 import { readOutputIndex } from '../outputStore.js';
-import { geminiSessionKey, listGeminiArtifacts } from '../providers/antigravity/artifacts.js';
+import { geminiScratchKey, geminiSessionKey, listGeminiArtifacts } from '../providers/antigravity/artifacts.js';
 import { workflows } from '../server/state.js';
 import { artifactsDir } from '../workers/limits.js';
 import { resolveBoundCwd } from './writeConfinement.js';
@@ -48,6 +48,7 @@ export interface FileMatch {
   gemini?: boolean;
   external?: boolean;
   workflowTree?: string;
+  geminiScratch?: string;
 }
 
 const missing = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '');
@@ -63,6 +64,7 @@ const artifactOwner = (file: string) => {
 };
 export const workflowProjectError = () => new FileAccessError('Workflow file links must stay in a project bound to this conversation.');
 export const workflowScopeError = () => new FileAccessError('Workflow file links require a non-isolated Agent tab or standard cluster conversation.');
+export const geminiScratchScopeError = () => new FileAccessError('Gemini scratch links require a non-isolated Agent tab or standard cluster conversation.');
 
 function assertOrdinaryConversationPath(file: string) {
   if (workflowFileLocation(file)) throw workflowProjectError();
@@ -127,7 +129,8 @@ export async function conversationScope(viewerId: string, sourceId: string, stal
     throw new FileAccessError();
   }
   if (viewerOnly && (!cluster || viewerIsolated || !permitsWorkflowFiles(viewerId) || !staleSourcePath
-    || !(isPathWithin(viewer.cwd, staleSourcePath) || isPathWithin(viewer.canonicalCwd, staleSourcePath)))) {
+    || !(isPathWithin(viewer.cwd, staleSourcePath) || isPathWithin(viewer.canonicalCwd, staleSourcePath)
+      || geminiScratchKey(staleSourcePath) !== undefined))) {
     if (staleSourcePath && workflowFileLocation(staleSourcePath)) {
       throw viewerIsolated || !permitsWorkflowFiles(viewerId) ? workflowScopeError() : workflowProjectError();
     }

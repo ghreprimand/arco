@@ -189,6 +189,17 @@ current binding for the file's project. The server checks that binding
 again and refuses isolated sources or viewers, Research, Chat, Incognito,
 protected files, linked roots and paths that escape the tree. Directory
 browsing and write routes do not use this authorization.
+An absolute link to a regular file under
+`<home>/.gemini/antigravity-cli/brain/<session id>/scratch/` follows the same
+conversation rule and also needs `destination=1` or `previewHtml=1`. The
+session ID is not bound to a workflow, so sub-agent sessions and links from
+replaced or removed senders work. The server requires the `brain`, session
+and `scratch` folders to be real directories, refuses any linked component,
+hidden names, `logs`, `worktrees`, `raw-tools`, metadata sidecars, resolved
+snapshots, credentials and keys, and opens a file with one name only. Media
+ranges and downloads have no size limit; HTML preview assets stay in the same
+`scratch` folder. Without the explicit flag, and for every other path under
+`.gemini` that is not a registered output, the request is refused.
 Explicit project-relative paths beginning with `./` stay
 project-relative. For other relative paths, an unresolved path can match the
 same relative path under member artifact folders. Bare filenames can also

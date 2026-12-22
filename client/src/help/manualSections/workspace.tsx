@@ -905,6 +905,7 @@ export const workspace: Section[] = [
   <p>Use an absolute conversation link to preview or download an ordinary file outside the project in an Agent tab, standard cluster member or Chat.
   The viewer opens it read-only. Protected files and unrelated artifacts stay blocked. Isolated members and Research clusters keep their existing file boundaries.</p>
   <p>In an Agent tab or standard cluster conversation, open an absolute link to an artifact or scratch file in a project bound to the tab or a current standard cluster member. This includes files from former members and earlier clusters in that project. The viewer offers a read-only preview and DOWNLOAD FILE. FILES and filename search still use their usual folders.</p>
+  <p>The same conversations can open an absolute link to a file a Gemini agent saved in the scratch folder of its Antigravity session (<Code>.gemini/antigravity-cli/brain/&lt;session id&gt;/scratch/</Code>). The preview is read-only and the file is not added to Outputs. Hidden files, logs, credentials, linked files and the rest of the Gemini folder stay closed, as do isolated members, Research clusters, Chat and Incognito.</p>
   <p>Conversation links can open recorded Gemini outputs from the same cluster. If a filename search is incomplete,
   select a listed path to open it or choose SEARCH MORE to look for other matches. Expand Search details to see where Arco looked.
   Use the exact path if the search reaches its limit. Choose DOWNLOAD FILE for formats the viewer cannot display.</p>

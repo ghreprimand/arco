@@ -948,3 +948,100 @@ test('absolute workflow links from replaced and removed senders open project fil
     await deleteCluster(cluster.clusterId);
   }
 });
+
+test('explicit links open Gemini session scratch files read-only and nothing else in the provider home', async () => {
+  const [viewer, former, replacement, removed, isolated, director, researcher, agent] = [
+    'brain-viewer', 'brain-former', 'brain-replacement', 'brain-removed', 'brain-isolated', 'brain-director', 'brain-researcher', 'brain-agent',
+  ];
+  const cluster = await createCluster({ cwd: project, memberWorkflowIds: [viewer, former, isolated], memberAccessModes: { [isolated]: 'isolated' } });
+  const research = await createCluster({ cwd: project, memberWorkflowIds: [director, researcher], research: { projectId: 'brain-fixture' } });
+  for (const id of [viewer, replacement, agent]) workflowCwds.set(id, project);
+  const chat = 'brain-chat', incognito = 'brain-incognito';
+  workflows.set(chat, { config: { kind: 'chat' } } as never);
+  workflows.set(incognito, { config: { kind: 'agent', incognito: true } } as never);
+  for (const id of [chat, incognito]) workflowCwds.set(id, project);
+  const gemini = path.join(home, '.gemini');
+  const session = path.join(gemini, 'antigravity-cli', 'brain', 'abcdef00-0000-4000-8000-000000000054');
+  const linkedSession = path.join(gemini, 'antigravity-cli', 'brain', 'abcdef00-0000-4000-8000-000000000055');
+  const fixture = (file: string, contents: string | Buffer = 'Fixture') => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, contents);
+    return file;
+  };
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const image = fixture(path.join(session, 'scratch', 'sample.png'), Buffer.from(png, 'base64'));
+  const audio = fixture(path.join(session, 'scratch', 'a', 'b', 'clip.ogg'), 'Synthetic Ogg bytes');
+  const report = fixture(path.join(session, 'scratch', 'report.html'), '<img src="sample.png"><img src="../plan.png"><img src="linked.png">');
+  const notes = fixture(path.join(session, 'scratch', 'notes.txt'), 'Scratch notes');
+  const unrecorded = fixture(path.join(session, 'plan.png'), 'Unrecorded image');
+  const outside = fixture(path.join(sandbox, 'brain-outside.png'), 'Outside image');
+  const rejected = [
+    unrecorded, fixture(path.join(gemini, 'settings.json')), fixture(path.join(gemini, 'antigravity-cli', 'installation_id')),
+    fixture(path.join(session, '.system_generated', 'logs', 'transcript.jsonl')),
+    ...['logs/run.txt', 'raw-tools/call.txt', 'worktrees/tree.txt', '.env', '.git/config', '.system_generated/steps.txt',
+      'scratch/logs/run.txt', 'scratch/raw-tools/call.txt', 'scratch/worktrees/tree.txt', 'scratch/.env', 'scratch/.git/config',
+      'scratch/.hidden/file.txt', 'scratch/test.key', 'scratch/credentials.json', 'scratch/plan.md.metadata.json',
+      'scratch/plan.md.resolved.0'].map(name => fixture(path.join(session, ...name.split('/')))),
+    path.join(session, 'scratch', 'a'), path.join(session, 'scratch', '..', 'plan.png'),
+  ];
+  fixture(path.join(sandbox, 'brain-linked-scratch', 'moved.txt'));
+  mkdirSync(linkedSession, { recursive: true });
+  for (const [alias, target] of [[path.join(session, 'scratch', 'linked.png'), outside],
+    [path.join(session, 'scratch', 'linked-dir'), path.join(sandbox, 'brain-linked-scratch')],
+    [path.join(linkedSession, 'scratch'), path.join(sandbox, 'brain-linked-scratch')]]) {
+    try { symlinkSync(target, alias); }
+    catch (err) { if (process.platform !== 'win32' || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err; continue; }
+    rejected.push(alias === path.join(session, 'scratch', 'linked.png') ? alias : path.join(alias, 'moved.txt'));
+  }
+  const open = (file: string, workflowId = viewer, sourceWorkflowId = '', options: Record<string, string> = { destination: '1' }) => fetch(
+    base + '/api/file-content?' + new URLSearchParams({ path: file, workflowId, ...(sourceWorkflowId ? { sourceWorkflowId } : {}), ...options }));
+  try {
+    assert.ok(await replaceMember(cluster.clusterId, former, replacement));
+    for (const [workflowId, source] of [[viewer, ''], [viewer, replacement], [viewer, former], [viewer, removed], [agent, '']]) {
+      const response = await open(image, workflowId, source);
+      assert.equal(response.status, 200, `${workflowId} from ${source}`);
+      const preview = await response.json() as { type: string; resolvedPath: string; downloadUrl: string };
+      assert.equal(preview.type, 'image');
+      assert.equal(preview.resolvedPath, image);
+      const download = await fetch(base + preview.downloadUrl);
+      assert.match(download.headers.get('content-disposition') ?? '', /^attachment/);
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()), Buffer.from(png, 'base64'));
+      const inline = await open(image, workflowId, new URL(preview.downloadUrl, base).searchParams.get('sourceWorkflowId') ?? '', { destination: '1', exact: '1', bytes: '1' });
+      assert.equal(inline.headers.get('content-type'), 'image/png');
+      await inline.arrayBuffer();
+    }
+    // The chat link handler sends this shape for every Gemini path.
+    const clip = await (await open(audio, viewer, removed, { previewHtml: '1', exact: '1' })).json() as { type: string; url: string };
+    assert.equal(clip.type, 'audio');
+    const range = await fetch(base + clip.url, { headers: { Range: 'bytes=10-12' } });
+    assert.equal(range.status, 206);
+    assert.equal(await range.text(), 'Ogg');
+    assert.equal((await (await open(notes)).json() as { content: string }).content, 'Scratch notes');
+    const html = await (await open(report, viewer, '', { previewHtml: '1' })).json() as { htmlPreview: string };
+    assert.ok(html.htmlPreview.includes('data:image/png;base64,' + png));
+    for (const hidden of ['Unrecorded image', 'Outside image']) assert.ok(!html.htmlPreview.includes(Buffer.from(hidden).toString('base64')));
+
+    for (const file of rejected) assert.equal((await open(file)).status, 403, file.slice(gemini.length));
+    assert.equal((await open(path.join(session, 'scratch', 'absent.png'))).status, 404);
+    // Without an explicit link the path is still provider state: the file
+    // browser, a bare-name search and a refresh request cannot reach it.
+    for (const options of [{}, { exact: '1' }, { exact: '1', bytes: '1' }] as Array<Record<string, string>>) assert.equal((await open(image, viewer, '', options)).status, 403);
+    assert.equal((await open('sample.png', viewer, '', {})).status, 404);
+    assert.equal((await fetch(base + '/api/file-content?' + new URLSearchParams({ path: image, workflowId: viewer, sourceWorkflowId: viewer, exact: '1', destination: '1' }), { method: 'POST' })).status, 403);
+    for (const [workflowId, source] of [[isolated, ''], [viewer, isolated], [director, ''], [researcher, director], [chat, ''], [incognito, ''], ['brain-unknown', '']]) {
+      const response = await open(image, workflowId, source);
+      assert.equal(response.status, 403, `${workflowId} from ${source}`);
+    }
+    const post = (route: string, body: object) => fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await post('/api/files/write', { wfid: viewer, path: notes, content: 'Changed' })).status, 400);
+    const imageWrite = await post('/api/image/write', { workflowId: viewer, path: image, dataUrl: 'data:image/png;base64,AA==' });
+    assert.equal((await imageWrite.json() as { ok: boolean }).ok, false);
+    assert.equal(readFileSync(notes, 'utf8'), 'Scratch notes');
+    assert.deepEqual(readFileSync(image), Buffer.from(png, 'base64'));
+  } finally {
+    for (const id of [viewer, replacement, agent, chat, incognito]) workflowCwds.delete(id);
+    for (const id of [chat, incognito]) workflows.delete(id);
+    await deleteCluster(cluster.clusterId);
+    await deleteCluster(research.clusterId);
+  }
+});

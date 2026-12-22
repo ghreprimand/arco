@@ -38,6 +38,18 @@ Arco refuses protected files, links that escape the artifact or scratch
 folder, and workflow files in unrelated projects. Filename search, FILES and
 writes still use their existing access rules.
 
+Antigravity CLI tells Gemini agents and their sub-agents to keep intermediate
+files in `.gemini/antigravity-cli/brain/<session id>/scratch/`. In an Agent
+tab or standard cluster conversation, open an absolute link to an ordinary
+file in that folder, or in a subfolder, to preview or download it. The link
+can come from a current, replaced or removed member. These previews are
+read-only and the files are not listed in Outputs or ARTIFACTS. Arco refuses
+hidden names, logs, worktrees, metadata sidecars, resolved snapshots,
+credentials, keys, and hard or symbolic links. The rest of `.gemini`,
+including settings, sign-in state and transcripts, stays closed. Isolated
+members, Research clusters, Chat, Incognito, FILES, filename search and writes
+cannot use these links.
+
 Conversation links to `.html` and `.htm` open in **PREVIEW**. Select **SOURCE**
 to read the original markup. The static preview can display inline CSS,
 relative stylesheets and images, and native audio and video controls. Put
