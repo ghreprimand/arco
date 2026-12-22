@@ -160,6 +160,18 @@ test('a complete saved answer supersedes a cached prefix or suffix and keeps a n
   assert.deepEqual(mergeWorkerHistory([live], [saved]), [{ ...saved, content: 'one two three four', eventEndSeq: 13, isStreaming: true }]);
 });
 
+test('a message recorded more than once in saved history is one row at its first place', () => {
+  const sent = msg('peer-sent-m1', 100, { role: 'peer-sent', content: 'note', eventSeq: 14 });
+  const repeat = { ...sent, eventSeq: 31 };
+  const again = { ...sent, eventSeq: 58 };
+  const reply = msg('reply', 101, { content: 'answer', eventSeq: 20, eventEndSeq: 21 });
+  // Pages arrive newest first, and the live copy can predate sequence stamps.
+  const pages = mergeWorkerHistory([sent, reply], mergeWorkerHistory([repeat], [again]));
+  const merged = mergeWorkerHistory([{ ...sent, eventSeq: undefined }], pages);
+  assert.deepEqual(merged.filter(row => row.id === sent.id), [sent]);
+  assert.equal(new Set(merged.map(row => row.id)).size, merged.length);
+});
+
 test('history pages keep one turn duration and the existing row identity', () => {
   const stamp = msg('legacy-turn', 100, { role: 'system', content: '[TURN · 1.2s]' });
   const saved = { ...stamp, id: 'history-10', eventSeq: 10 };

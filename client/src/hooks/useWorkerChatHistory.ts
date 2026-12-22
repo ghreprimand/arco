@@ -121,7 +121,17 @@ export function mergeWorkerHistory(live: ChatMessage[], earlier: ChatMessage[]):
       other.set(key, row);
     }
   }
-  const merged: ChatMessage[] = [...other.values()];
+  // The log can record one message more than once under a later sequence,
+  // for example mail announced again after a restart. An id is one row in the
+  // pane, so keep the first record. Two rows sharing an id leave stale copies
+  // of the row painted over the conversation.
+  const merged: ChatMessage[] = [];
+  const placed = new Map<string, number>();
+  for (const row of other.values()) {
+    const at = placed.get(row.id);
+    if (at === undefined) placed.set(row.id, merged.push(row) - 1);
+    else if ((row.eventSeq ?? Infinity) < (merged[at].eventSeq ?? Infinity)) merged[at] = row;
+  }
   for (const group of replies.values()) {
     group.sort((a, b) => a.eventSeq! - b.eventSeq! || extent(b) - extent(a) || Number(b.isStreaming) - Number(a.isStreaming) || b.content.length - a.content.length);
     let current: ChatMessage | undefined;

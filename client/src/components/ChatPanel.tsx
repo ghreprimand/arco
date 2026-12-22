@@ -648,8 +648,11 @@ export function ChatPanel({ job, onCancelQueued, onLoadEarlier, clusterContext, 
               ref={row.kind === 'history-placeholder' ? undefined : virtualizer.measureElement}
               data-index={vi.index}
               style={{
+                // In flow, a message's margins would collapse through this
+                // wrapper and leave its measured height short of the height
+                // it has once positioned, so the first scroll away jumped.
                 ...(pinnedClusterTail
-                  ? { minHeight: row.kind === 'history-placeholder' ? row.height : undefined }
+                  ? { display: 'flow-root', minHeight: row.kind === 'history-placeholder' ? row.height : undefined }
                   : { position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }),
                 // Phase 8 — flash highlight when HistoryTab selected the
                 // matching event. Border-only so layout doesn't shift.

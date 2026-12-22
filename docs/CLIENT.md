@@ -14,6 +14,8 @@ A standard cluster conversation, including the Director's, opens the latest 20 w
 
 Select **Show earlier turns** to open the preceding page without moving the text in view. Select it again for the next older page. A very large turn can continue over several pages. **Read full saved message** opens a message that exceeds the row budget. Use **Previous part** and **Next part** to read it in order. Outside standard cluster conversations, **PRIOR SESSIONS** shows earlier sessions. The separate **LOAD EARLIER MESSAGES** control loads older Claude session records.
 
+A message that the saved events record more than once, such as peer mail announced again after a restart, appears once, at its first place in the conversation. The first scroll away from the newest message moves the conversation by the distance scrolled.
+
 Scrollback reads the saved workflow events, including sealed segments. It does not start a model turn, change the provider session, or rewrite the conversation.
 
 ## Connections, activity and terminal recovery

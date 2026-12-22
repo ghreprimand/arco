@@ -5,6 +5,10 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Fix overlapping and repeated message rows, jumping scrollback and a blank conversation pane in cluster conversations whose saved history records the same peer message more than once. The message now appears once.
+
+- Fix the conversation jumping on the first scroll away from the newest message in a cluster conversation.
+
 - Empty the scratch of every closed conversation in a project at once with EMPTY CLOSED SCRATCH in ARTIFACTS > STORAGE and MEMORY > USAGE. Open or working conversations, conversations marked KEEP and scratch holding a Git repository or worktree are skipped and counted, and the result reports what was freed and anything that could not be removed.
 
 - See and clear scratch files without leaving Arco. MEMORY > USAGE gains EMPTY SCRATCH for the tab, each cluster member and each conversation, the project's scratch total, and OPEN STORAGE. ARTIFACTS > STORAGE shows each conversation's scratch size and largest scratch items, and warns before emptying scratch that holds a Git repository or worktree.

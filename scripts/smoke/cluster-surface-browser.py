@@ -387,6 +387,15 @@ async def main():
             ancestry = await quick.evaluate('''e => {let rows=[];for(let n=e;n&&rows.length<9;n=n.parentElement){const r=n.getBoundingClientRect(),s=getComputedStyle(n);rows.push({tag:n.tagName,y:r.y,height:r.height,scroll:n.scrollTop,client:n.clientHeight,scrollHeight:n.scrollHeight,minHeight:s.minHeight,overflow:s.overflow,flex:s.flex});}return rows;}''')
             raise AssertionError((box, ancestry))
         await expect(quick.get_by_role('button', name='KEEP AS PROJECT')).to_be_in_viewport()
+        # The first scroll away from the newest message moves the conversation by the scrolled distance.
+        pane = page.locator('[data-help="chat.panel"]:visible').last
+        newest = pane.locator('[data-index]').last
+        await pane.hover()
+        tail = await newest.bounding_box()
+        await page.mouse.wheel(0, -120)
+        await page.wait_for_timeout(300)
+        moved = await newest.bounding_box()
+        assert tail and moved and abs(moved['y'] - tail['y'] - 120) < 2, (tail, moved)
         # Long briefs scroll independently of the two actions.
         await page.evaluate("s.setState(st=>({clusters:{...st.clusters,'cluster-quick':{...st.clusters['cluster-quick'],research:{...st.clusters['cluster-quick'].research,brief:'A long brief '.repeat(2000)}}}}))")
         button = quick.get_by_role('button', name='KEEP AS PROJECT')
