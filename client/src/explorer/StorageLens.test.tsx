@@ -43,3 +43,37 @@ test('STORAGE opens the project it was launched from, shows what scratch holds a
     assert.deepEqual(posts, [{ url: '/api/storage/empty-scratch', body: { path: '/projects/alpha', workflowId: 'aaaaaaaa-1111', confirm: true } }]);
   } finally { await act(async () => root.unmount()); page.restore(); }
 });
+
+test('EMPTY CLOSED SCRATCH sits on a project with closed scratch to empty and refreshes its conversations', async () => {
+  const page = storagePage('http://localhost/?app=explorer&lens=storage&cwd=%2Fprojects%2Falpha');
+  const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const reports: string[] = [];
+  const summary = (eligible: number) => ({ eligible, eligibleBytes: eligible * 1024 ** 2, skippedOpen: 1, skippedKept: 0, skippedGit: 2, skippedGitBytes: 5 * 1024 ** 2 });
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(String(init.body)) }); return Response.json({ ok: true, emptiedWorkflows: 3, removed: 12, kept: 1, freedBytes: 3 * 1024 ** 2, skippedOpen: 1, skippedKept: 0, skippedGit: 2, skippedGitBytes: 5 * 1024 ** 2, failed: 0, failures: [] }); }
+    if (url.includes('/api/storage/policy')) return Response.json({ autoArchiveClosedDays: null, budgetGiB: 100, budgetNotice: true, scratchWarningGiB: 1 });
+    if (url.includes('scope=all')) return Response.json({
+      measuredAt: Date.now(), totalBytes: 10, home: { stateBytes: 1, buckets: {}, biggest: null }, budget: { enabled: true, limitBytes: 100, over: false },
+      projects: [['/projects/alpha', 3], ['/projects/beta', 0]].map(([p, n]) => ({ path: p, kind: 'project', stateBytes: 5, buckets: { scratch: 4 }, biggest: null, conversations: 1, openConversations: 0, archives: [], errors: 0, closedScratch: summary(n as number) })),
+    });
+    reports.push(url);
+    return Response.json({ measuredAt: Date.now(), workflows: [], archives: [] });
+  };
+  const { createRoot } = await import('react-dom/client');
+  const { StorageLens } = await import('./StorageLens');
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => root.render(<StorageLens focusTick={0} initialProject="/projects/alpha" />));
+    await act(async () => {});
+    assert.equal(document.querySelector('[aria-label="EMPTY CLOSED SCRATCH in beta"]'), null);
+    await act(async () => buttonNamed('EMPTY CLOSED SCRATCH in alpha').click());
+    await act(async () => {});
+    assert.match(page.confirms[0], /3 closed conversations in alpha \(3\.0 MiB\)/);
+    assert.match(page.confirms[0], /2 conversations with a Git repository or worktree in scratch \(5\.0 MiB\) are skipped; inspect them and use EMPTY SCRATCH on each/);
+    assert.deepEqual(posts, [{ url: '/api/storage/empty-closed-scratch', body: { path: '/projects/alpha', confirm: true } }]);
+    assert.match(document.body.textContent!, /Emptied scratch of 3 closed conversations in alpha: 3\.0 MiB freed, 1 kept item stays\. Skipped: 1 open or working, 2 holding Git \(5\.0 MiB\)\./);
+    assert.equal(document.querySelector('[aria-label="EMPTY CLOSED SCRATCH in alpha"]'), null);
+    assert.match(reports.at(-1)!, /path=%2Fprojects%2Falpha&refresh=1/);
+  } finally { await act(async () => root.unmount()); page.restore(); }
+});

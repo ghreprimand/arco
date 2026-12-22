@@ -8,7 +8,7 @@ import { confinedPath, safeDirectory } from '../fileAccessPolicy.js';
 import { resolveBoundCwd } from './writeConfinement.js';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { projectCheckpointRoot, scanStorage, type StorageReport } from '../storageReport.js';
-import { checkedConversationDir, checkedEntry, compressOldLogs, deleteConversation, emptyScratch, scratchIsWorking, StorageActionError } from '../storageActions.js';
+import { checkedConversationDir, checkedEntry, keptScratchBytes, compressOldLogs, deleteConversation, emptyClosedScratch, emptyScratch, scratchHoldsGit, scratchIsWorking, StorageActionError } from '../storageActions.js';
 import { sealWorkflowLogNow } from '../workflowStore.js';
 import { archiveConversation, archivePath, listArchives, restoreConversation } from '../storageArchive.js';
 import { isKept, readKeep } from '../keepStore.js';
@@ -107,12 +107,8 @@ async function scratchMeasurement(workflowId: string): Promise<unknown> {
   if (!await checkedEntry(dir, 'scratch')) return { exists: false, bytes: 0, measuredAt: Date.now(), keptItems: 0, busy: scratchWorking(workflowId) };
   const scratch = path.join(dir, 'scratch');
   const entries = await readdir(scratch);
-  // A Git repository or worktree directly in scratch or one folder down, so
-  // the confirmation can warn before it is removed. Bounded: the first 200 items.
-  let hasGit = entries.includes('.git');
-  for (const name of hasGit ? [] : entries.slice(0, 200)) {
-    try { await lstat(path.join(scratch, name, '.git')); hasGit = true; break; } catch { /* no repository here */ }
-  }
+  // The confirmation warns before a Git repository or worktree is removed.
+  const hasGit = await scratchHoldsGit(scratch, entries);
   const report = await scanStorage(scratch, null, { stateName: '\0' });
   // Unreadable entries leave the total incomplete. The size that was read is
   // still returned, with the count, so the caller can say so.
@@ -137,6 +133,15 @@ async function handleStorageAction(req: IncomingMessage, res: ServerResponse, ac
     if (action === 'compress-logs') {
       const open = openWorkflowIds();
       const result = await compressOldLogs(project, { isOpen: (id) => open.has(id), isBusy: (id) => !!workflows.get(id)?.busy, seal: sealWorkflowLogNow });
+      return json(res, 200, { ok: true, ...result });
+    }
+    if (action === 'empty-closed-scratch') {
+      // Open means shown in a tab or cluster, or still loaded on the server.
+      const open = openWorkflowIds();
+      const result = await emptyClosedScratch(project, { isOpen: (id) => open.has(id) || workflows.has(id), isWorking: scratchWorking });
+      // The next project report and the disk-budget notice read new sizes.
+      cache.delete(project);
+      if (cachedOverviewAge() !== null) void storageOverview(true).catch(() => null);
       return json(res, 200, { ok: true, ...result });
     }
     if (action === 'copy-review' || action === 'copy-confirm' || action === 'copy-ignore') {
@@ -301,8 +306,10 @@ async function withConversationState(cwd: string, report: StorageReport): Promis
     try { const meta = JSON.parse(await readFile(path.join(dir, 'meta.json'), 'utf8')) as { name?: unknown }; if (typeof meta.name === 'string') name = meta.name; }
     catch { /* no meta: archived or partial folder */ }
     const keep = await readKeep(dir);
+    // EMPTY CLOSED SCRATCH counts only scratch that is not kept.
+    const scratchKeptBytes = keep.ok && w.scratchBytes > 0 ? Math.min(w.scratchBytes, await keptScratchBytes(dir, keep.items)) : 0;
     return {
-      ...w, ...(name ? { name } : {}), busy: scratchWorking(w.id),
+      ...w, ...(name ? { name } : {}), busy: scratchWorking(w.id), ...(scratchKeptBytes ? { scratchKeptBytes } : {}),
       keep: keep.ok ? { readable: true, whole: isKept(keep.items, '.'), items: keep.items.length } : { readable: false, whole: false, items: 0 },
     };
   }));

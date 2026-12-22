@@ -39,3 +39,55 @@ export function emptiedScratchText(title: string, result: Record<string, unknown
   const kept = Number(result.keptItems) || 0;
   return `Emptied scratch of "${title}" (${formatBytes(Number(result.removedBytes) || 0)})${kept ? `; ${kept} kept ${kept === 1 ? 'item stays' : 'items stay'}` : ''}.`;
 }
+
+// EMPTY CLOSED SCRATCH: one confirmed pass over a project. The server applies
+// the same rules again and reports what it actually did.
+export interface ClosedScratchSummary { eligible: number; eligibleBytes: number; skippedOpen: number; skippedKept: number; skippedGit: number; skippedGitBytes: number }
+interface ScratchRow { id: string; open: boolean; busy?: boolean; scratchBytes?: number; scratchKeptBytes?: number; scratchHasGit?: boolean; keep?: { readable: boolean; whole: boolean } }
+
+// From a project report's conversation rows (MEMORY > USAGE).
+export function closedScratchSummary(rows: ScratchRow[]): ClosedScratchSummary {
+  const out: ClosedScratchSummary = { eligible: 0, eligibleBytes: 0, skippedOpen: 0, skippedKept: 0, skippedGit: 0, skippedGitBytes: 0 };
+  for (const w of rows) {
+    const bytes = w.scratchBytes ?? 0;
+    if (bytes <= 0) continue;
+    if (w.open || w.busy) { out.skippedOpen++; continue; }
+    if (w.keep && !w.keep.readable) continue;
+    if (w.keep?.whole) { out.skippedKept++; continue; }
+    if (w.scratchHasGit) { out.skippedGit++; out.skippedGitBytes += bytes; continue; }
+    // Scratch that holds only kept files has nothing to empty.
+    const unkept = bytes - (w.scratchKeptBytes ?? 0);
+    if (unkept <= 0) continue;
+    out.eligible++; out.eligibleBytes += unkept;
+  }
+  return out;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function emptyClosedScratchQuestion(project: string, s: ClosedScratchSummary): string {
+  const skipped = [
+    s.skippedKept ? `${plural(s.skippedKept, 'conversation is', 'conversations are')} skipped because ${s.skippedKept === 1 ? 'it is' : 'they are'} marked KEEP.` : '',
+    s.skippedGit ? `${plural(s.skippedGit, 'conversation', 'conversations')} with a Git repository or worktree in scratch (${formatBytes(s.skippedGitBytes)}) ${s.skippedGit === 1 ? 'is' : 'are'} skipped; inspect ${s.skippedGit === 1 ? 'it' : 'them'} and use EMPTY SCRATCH on each.` : '',
+  ].filter(Boolean);
+  return [
+    `Empty the scratch folders of ${plural(s.eligible, 'closed conversation', 'closed conversations')} in ${project} (${formatBytes(s.eligibleBytes)})?`,
+    'Untouched: open and working conversations, artifacts, plans, task boards, conversation history, KEEP items and project files. This cannot be undone.',
+    ...skipped,
+  ].join('\n\n');
+}
+
+export function emptiedClosedScratchText(project: string, r: Record<string, unknown>): string {
+  const n = (k: string) => Number(r[k]) || 0;
+  const skipped = [
+    n('skippedOpen') ? `${n('skippedOpen')} open or working` : '',
+    n('skippedKept') ? `${n('skippedKept')} kept` : '',
+    n('skippedGit') ? `${n('skippedGit')} holding Git (${formatBytes(n('skippedGitBytes'))})` : '',
+  ].filter(Boolean);
+  const failures = Array.isArray(r.failures) ? r.failures as Array<{ workflowId?: string; message?: string }> : [];
+  return [
+    `Emptied scratch of ${plural(n('emptiedWorkflows'), 'closed conversation', 'closed conversations')} in ${project}: ${formatBytes(n('freedBytes'))} freed${n('kept') ? `, ${plural(n('kept'), 'kept item stays', 'kept items stay')}` : ''}.`,
+    skipped.length ? `Skipped: ${skipped.join(', ')}.` : '',
+    n('failed') ? `${plural(n('failed'), 'conversation', 'conversations')} could not be emptied completely: ${failures.map((f) => `${String(f.workflowId ?? '').slice(0, 8)} ${f.message ?? ''}`.trim()).join('; ')}.` : '',
+  ].filter(Boolean).join(' ');
+}

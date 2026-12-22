@@ -7,7 +7,7 @@ import { EmptyState } from './FilesTab';
 import { formatTokens, cacheUnreported } from './format';
 import { CursorIncludedGauge } from '../CursorIncludedGauge';
 import { openArchive } from '../../explorer/launch';
-import { emptiedScratchText, emptyScratchQuestion, responseError, storageAction } from '../../explorer/storageShared';
+import { closedScratchSummary, emptiedClosedScratchText, emptiedScratchText, emptyClosedScratchQuestion, emptyScratchQuestion, responseError, storageAction } from '../../explorer/storageShared';
 
 // Workbench Expansion §D3 — Usage analytics over time.
 //
@@ -400,7 +400,7 @@ function RatioBar({ ratio, color }: { ratio: number; color: string }) {
 }
 
 interface StorageFileRow { path: string; bytes: number }
-interface StorageItem { id: string; name?: string; busy?: boolean; scratchHasGit?: boolean; open: boolean; lastActive: number; eventBytes: number; eventTypes: Record<string, number>; artifactBytes: number; handoffBytes: number; checkpointBytes: number; scratchBytes?: number; otherBytes?: number; largestFiles: StorageFileRow[]; largeFiles: StorageFileRow[]; errors: number }
+interface StorageItem { id: string; name?: string; busy?: boolean; scratchHasGit?: boolean; scratchKeptBytes?: number; keep?: { readable: boolean; whole: boolean; items: number }; open: boolean; lastActive: number; eventBytes: number; eventTypes: Record<string, number>; artifactBytes: number; handoffBytes: number; checkpointBytes: number; scratchBytes?: number; otherBytes?: number; largestFiles: StorageFileRow[]; largeFiles: StorageFileRow[]; errors: number }
 interface StorageResult { measuredAt: number; stateBytes: number; allocatedBytes?: number; hardLinkBytes?: number; nestedFolders?: number; checkpointBytes: number; buckets?: Record<string, { bytes: number; files: number }>; workflows: StorageItem[]; largestFiles: StorageFileRow[]; largeFiles: StorageFileRow[]; errors: number }
 const LARGE_BYTES = 500 * 1024 * 1024;
 // One label per server bucket; every measured byte is in exactly one.
@@ -447,17 +447,26 @@ function StorageSummary({ report, label }: { report: StorageResult; label: strin
 function StorageReportPanel({ cwd }: { cwd: string }) {
   const project = useStorageReport({ path: cwd });
   const home = useStorageReport({ scope: 'home' });
-  if (!cwd) return null;
-  const { report, loading, error, scan } = project;
   const [emptying, setEmptying] = useState('');
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
+  if (!cwd) return null;
+  const { report, loading, error, scan } = project;
   async function empty(w: StorageItem) {
     const title = w.name || w.id.slice(0, 8);
     if (!window.confirm(emptyScratchQuestion(title, w.scratchBytes ?? 0, w.scratchHasGit))) return;
     setEmptying(w.id); setActionError(''); setNotice('');
     try { setNotice(emptiedScratchText(title, await storageAction('empty-scratch', { path: cwd, workflowId: w.id }))); await scan(true); }
     catch (err) { setActionError(err instanceof Error ? err.message : 'Scratch could not be emptied.'); }
+    finally { setEmptying(''); }
+  }
+  const projectName = cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd;
+  const closed = report ? closedScratchSummary(report.workflows) : null;
+  async function emptyClosed() {
+    if (!closed || !window.confirm(emptyClosedScratchQuestion(projectName, closed))) return;
+    setEmptying('\0closed'); setActionError(''); setNotice('');
+    try { setNotice(emptiedClosedScratchText(projectName, await storageAction('empty-closed-scratch', { path: cwd }))); await scan(true); }
+    catch (err) { setActionError(err instanceof Error ? err.message : 'Closed scratch could not be emptied.'); }
     finally { setEmptying(''); }
   }
   const scratchOpen = report ? report.workflows.reduce((n, w) => n + (w.open ? w.scratchBytes ?? 0 : 0), 0) : 0;
@@ -467,6 +476,7 @@ function StorageReportPanel({ cwd }: { cwd: string }) {
     <button type="button" data-help="rightpanel.storage.scan" disabled={loading} onClick={() => void scan(!!report)}>{loading ? 'MEASURING...' : report ? 'MEASURE AGAIN' : 'MEASURE STORAGE'}</button>{' '}
     <button type="button" data-help="rightpanel.storage.home" disabled={home.loading} onClick={() => void home.scan(!!home.report)}>{home.loading ? 'MEASURING...' : 'MEASURE ARCO FOLDER'}</button>{' '}
     <button type="button" data-help="rightpanel.storage.open" onClick={() => { void openArchive('storage', cwd); }}>OPEN STORAGE</button>
+    {closed && closed.eligible > 0 && <>{' '}<button type="button" data-help="storage.empty-closed-scratch" disabled={!!emptying || loading} onClick={() => void emptyClosed()}>{emptying === '\0closed' ? 'EMPTYING...' : 'EMPTY CLOSED SCRATCH'}</button></>}
     <p>Measuring is read-only. EMPTY SCRATCH asks first and removes only unkept scratch files. OPEN STORAGE shows this project in ARTIFACTS &gt; STORAGE, with archive and delete.</p>
     {error && <p role="alert">{error}</p>}
     {actionError && <p role="alert">{actionError}</p>}

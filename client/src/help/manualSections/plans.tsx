@@ -423,6 +423,7 @@ export const plans: Section[] = [
           <li><strong>ARCHIVE</strong> packs a closed conversation into one compressed file; <strong>RESTORE</strong> brings it back without overwriting anything.</li>
           <li><strong>DELETE</strong> removes a closed conversation or an archive for good.</li>
           <li><strong>EMPTY SCRATCH</strong> removes unkept files from the scratch folder where agents put large temporary files. Project files, artifacts, plans and conversation history are not touched. A warning marks scratch that holds a Git repository or worktree; check that its work is merged or pushed first. Closing a tab, detaching or replacing a member, or deleting a cluster offers the same choice; keeping scratch is the default. A resumed conversation and its next agent turn are told when scratch was emptied.</li>
+          <li><strong>EMPTY CLOSED SCRATCH</strong> on a project empties the scratch folders of all its closed, idle conversations at once. Open or working conversations, conversations marked KEEP and scratch holding a Git repository or worktree are skipped and counted in the confirmation and the result. MEMORY &gt; USAGE offers it beside OPEN STORAGE once storage is measured.</li>
           <li><strong>COMPRESS OLD LOGS</strong> seals the logs of a project's closed conversations; nothing is deleted.</li>
         </ul>
         <p>

@@ -6,10 +6,11 @@ import { readKnownCwds } from './explorerArtifacts.js';
 import { snapshot } from './workspace.js';
 import { workflowCwds, workflows } from './server/state.js';
 import { safeDirectory } from './fileAccessPolicy.js';
-import { scanStorage, type StorageBucketName, type StorageFile } from './storageReport.js';
+import { scanStorage, type StorageBucketName, type StorageFile, type StorageWorkflow } from './storageReport.js';
 import { archiveConversation, listArchives } from './storageArchive.js';
 import { atomicWriteFile, withFileLock } from './atomicFile.js';
 import { readKeep, isKept } from './keepStore.js';
+import { keptScratchBytes } from './storageActions.js';
 
 // The all-projects STORAGE view, the disk-budget notice and the optional
 // auto-archive rule (P7.5, docs/STORAGE_PLAN.md). Reads use the bounded,
@@ -63,7 +64,11 @@ export interface ProjectOverview {
   buckets: Partial<Record<StorageBucketName, number>>;
   biggest: StorageFile | null; conversations: number; openConversations: number;
   archives: Array<{ workflowId: string; bytes: number; archivedAt: number }>; errors: number;
+  closedScratch: ClosedScratchSummary;
 }
+// What EMPTY CLOSED SCRATCH would do, as of the measurement: closed, idle
+// conversations whose scratch it would empty, and those it would skip.
+export interface ClosedScratchSummary { eligible: number; eligibleBytes: number; skippedOpen: number; skippedKept: number; skippedGit: number; skippedGitBytes: number }
 export interface StorageOverview {
   measuredAt: number; totalBytes: number;
   home: { stateBytes: number; buckets: Partial<Record<StorageBucketName, number>>; biggest: StorageFile | null };
@@ -139,6 +144,7 @@ async function measureAll(): Promise<StorageOverview> {
       biggest: report.largestFiles[0] ?? null, conversations: report.workflows.length,
       openConversations: report.workflows.filter((w) => w.open).length,
       archives: await listArchives(folder.path), errors: report.errors,
+      closedScratch: await closedScratchSummary(folder.path, report.workflows),
     });
   }
   projects.sort((a, b) => b.stateBytes - a.stateBytes);
@@ -152,6 +158,26 @@ async function measureAll(): Promise<StorageOverview> {
     projects,
     budget: { enabled: policy.budgetNotice, limitBytes, over: policy.budgetNotice && totalBytes > limitBytes },
   };
+}
+
+// The same rules as emptyClosedScratch, read-only. A conversation whose KEEP
+// list cannot be read is not counted as eligible; the action would refuse it.
+export async function closedScratchSummary(cwd: string, list: StorageWorkflow[]): Promise<ClosedScratchSummary> {
+  const out: ClosedScratchSummary = { eligible: 0, eligibleBytes: 0, skippedOpen: 0, skippedKept: 0, skippedGit: 0, skippedGitBytes: 0 };
+  for (const w of list) {
+    if (!w.scratchBytes) continue;
+    if (w.open || workflows.has(w.id)) { out.skippedOpen++; continue; }
+    const dir = path.join(cwd, '.arco', 'workflows', w.id);
+    const keep = await readKeep(dir);
+    if (!keep.ok) continue;
+    if (isKept(keep.items, 'scratch')) { out.skippedKept++; continue; }
+    if (w.scratchHasGit) { out.skippedGit++; out.skippedGitBytes += w.scratchBytes; continue; }
+    // Scratch that holds only kept files has nothing to empty.
+    const unkept = w.scratchBytes - await keptScratchBytes(dir, keep.items);
+    if (unkept <= 0) continue;
+    out.eligible++; out.eligibleBytes += unkept;
+  }
+  return out;
 }
 
 // Conversations closed for at least `days` days: not open, not working, not

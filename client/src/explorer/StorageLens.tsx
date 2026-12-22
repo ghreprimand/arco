@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { KeepButton, UnkeepButton } from '../components/KeepButton';
 import { formatRelativeTime } from '../components/RightPanel/format';
-import { EMPTY_SCRATCH_EFFECT, SCRATCH_GIT_WARNING, emptiedScratchText, emptyScratchQuestion, formatBytes, storageAction as post } from './storageShared';
+import { EMPTY_SCRATCH_EFFECT, SCRATCH_GIT_WARNING, emptiedClosedScratchText, emptiedScratchText, emptyClosedScratchQuestion, emptyScratchQuestion, formatBytes, storageAction as post, type ClosedScratchSummary } from './storageShared';
 
 // STORAGE lens (docs/STORAGE_PLAN.md, P7.5) - where the disk space goes, for
 // every project Arco knows about plus Arco's own folder, largest first. Reads
 // the bounded, read-only storage report; every action (COMPRESS OLD LOGS,
-// ARCHIVE, RESTORE, DELETE, EMPTY SCRATCH) is an operator click with a
+// ARCHIVE, RESTORE, DELETE, EMPTY SCRATCH, EMPTY CLOSED SCRATCH) is an operator click with a
 // confirmation and goes through /api/storage/*. Worktrees and caches are
 // shown but have no clean-up action. Plans are never touched.
 
@@ -15,6 +15,7 @@ interface Biggest { path: string; bytes: number }
 interface ProjectRow {
   path: string; kind: 'project' | 'chat'; stateBytes: number; buckets: Buckets; biggest: Biggest | null;
   conversations: number; openConversations: number; archives: Archive[]; errors: number;
+  closedScratch?: ClosedScratchSummary;
 }
 interface Overview {
   measuredAt: number; totalBytes: number;
@@ -54,6 +55,9 @@ export function StorageLens({ focusTick, initialProject }: { focusTick: number; 
   const [notice, setNotice] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  // Projects emptied by EMPTY CLOSED SCRATCH since the last measurement: the
+  // button hides and the open conversation list reads its sizes again.
+  const [cleaned, setCleaned] = useState<Record<string, number>>({});
   const wanted = useRef(initialProject || null);
   const openedRow = useRef<HTMLElement | null>(null);
 
@@ -63,7 +67,7 @@ export function StorageLens({ focusTick, initialProject }: { focusTick: number; 
       const r = await fetch(`/api/storage-report?scope=all${refresh ? '&refresh=1' : ''}`);
       if (!r.ok) throw new Error('The storage report could not be read.');
       const next = await r.json() as Overview;
-      setOverview(next);
+      setOverview(next); setCleaned({});
       const match = wanted.current ? next.projects.find((p) => p.kind === 'project' && samePath(p.path, wanted.current!)) : undefined;
       if (match) { wanted.current = null; setExpanded(match.path); }
       setStale(false);
@@ -121,6 +125,10 @@ export function StorageLens({ focusTick, initialProject }: { focusTick: number; 
                 )}
                 {r.row && <span style={muted}>{r.row.conversations} conversations{r.row.openConversations ? `, ${r.row.openConversations} open` : ''}{r.row.archives.length ? `, ${r.row.archives.length} archived` : ''}</span>}
                 {r.kind === 'project' && r.path && <CompressButton path={r.path} onDone={done} onError={setError} />}
+                {r.kind === 'project' && r.path && !cleaned[r.key] && (r.row?.closedScratch?.eligible ?? 0) > 0 && (
+                  <EmptyClosedScratchButton path={r.path} summary={r.row!.closedScratch!} onError={setError}
+                    onDone={(m) => { done(m); setCleaned((c) => ({ ...c, [r.key]: Date.now() })); }} />
+                )}
               </div>
               <ul style={{ ...muted, margin: '4px 0 0 18px', padding: 0 }}>
                 {Object.entries(r.buckets).filter(([, b]) => (b ?? 0) > 0).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)).map(([name, b]) => (
@@ -128,7 +136,7 @@ export function StorageLens({ focusTick, initialProject }: { focusTick: number; 
                 ))}
                 {r.biggest && <li>Biggest item: {baseName(r.biggest.path)} ({formatBytes(r.biggest.bytes)})</li>}
               </ul>
-              {open && r.path && <Conversations path={r.path} onDone={done} onError={setError} />}
+              {open && r.path && <Conversations path={r.path} refreshKey={cleaned[r.key] ?? 0} onDone={done} onError={setError} />}
             </section>
           );
         })}
@@ -150,18 +158,29 @@ function CompressButton({ path, onDone, onError }: { path: string; onDone: (m: s
   }}>{busy ? 'COMPRESSING...' : 'COMPRESS OLD LOGS'}</button>;
 }
 
-function Conversations({ path, onDone, onError }: { path: string; onDone: (m: string) => void; onError: (m: string) => void }) {
+function EmptyClosedScratchButton({ path, summary, onDone, onError }: { path: string; summary: ClosedScratchSummary; onDone: (m: string) => void; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  return <button className="display-font" data-help="storage.empty-closed-scratch" aria-label={`EMPTY CLOSED SCRATCH in ${baseName(path)}`} disabled={busy} style={btn} onClick={async () => {
+    if (!window.confirm(emptyClosedScratchQuestion(baseName(path), summary))) return;
+    setBusy(true);
+    try { onDone(emptiedClosedScratchText(baseName(path), await post('empty-closed-scratch', { path }))); }
+    catch (e) { onError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }}>{busy ? 'EMPTYING...' : 'EMPTY CLOSED SCRATCH'}</button>;
+}
+
+function Conversations({ path, refreshKey, onDone, onError }: { path: string; refreshKey: number; onDone: (m: string) => void; onError: (m: string) => void }) {
   const [report, setReport] = useState<ProjectReport | null>(null);
   const [busy, setBusy] = useState('');
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/storage-report?path=${encodeURIComponent(path)}${tick ? '&refresh=1' : ''}`)
+    fetch(`/api/storage-report?path=${encodeURIComponent(path)}${tick || refreshKey ? '&refresh=1' : ''}`)
       .then((r) => { if (!r.ok) throw new Error('This project could not be measured.'); return r.json() as Promise<ProjectReport>; })
       .then((d) => { if (!cancelled) setReport(d); })
       .catch((e) => { if (!cancelled) onError(e instanceof Error ? e.message : String(e)); });
     return () => { cancelled = true; };
-  }, [path, tick]);
+  }, [path, tick, refreshKey]);
   async function act(action: string, id: string, question: string, done: (r: Record<string, unknown>) => string) {
     if (!window.confirm(question)) return;
     setBusy(`${action}:${id}`);

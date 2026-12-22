@@ -856,7 +856,7 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
   },
   'rightpanel.storage.scratch-total': {
     title: 'Scratch in this project', manualSection: 'right-panel',
-    body: <p>The scratch files of every conversation in this project, split between open conversations and closed or orphaned ones. Open a conversation below for its EMPTY SCRATCH, or use OPEN STORAGE to see what each scratch folder holds.</p>,
+    body: <p>The scratch files of every conversation in this project, split between open conversations and closed or orphaned ones. Open a conversation below for its EMPTY SCRATCH, use EMPTY CLOSED SCRATCH to empty every closed conversation's scratch at once, or use OPEN STORAGE to see what each scratch folder holds.</p>,
   },
   'rightpanel.scratch': {
     title: 'SCRATCH', manualSection: 'right-panel',
