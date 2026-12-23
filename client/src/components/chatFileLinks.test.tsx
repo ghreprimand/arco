@@ -152,3 +152,67 @@ test('Markdown links retain their formatted labels without creating extra file l
   assert.deepEqual(Array.from(doc.querySelectorAll('code')).map(code => code.textContent),
     ['heading.png', 'quoted.png', 'web.png', 'refused.png', 'empty.png', 'bare.png']);
 });
+
+test('an inline code span holding one whole link opens it; fenced blocks and other code stay plain', async () => {
+  const { ChatMessage } = await import('./ChatMessage');
+  const content = [
+    '`[my shot.jpg](file:///workspace/fixture/my%20shot.jpg)`',
+    '`[doc.md](file:///workspace/fixture/doc.md#L10-L20)`',
+    '`[rel.md](./rel.md)`',
+    '`[site](https://example.com/)`',
+    '`https://example.com/?v=2`',
+    '`[remote.md](file://other-host/remote.md)`',
+    '`[x](javascript:alert)`',
+    '`see [mixed.md](file:///workspace/fixture/mixed.md)`',
+    '`bare.png`',
+    '[`[inner.md](./inner.md)`](./outer.md)',
+    '```\n[plain.md](file:///workspace/fixture/plain.md)\nhttps://example.com/plain\n```',
+    '```md\n[tagged.md](./tagged.md)\n```',
+  ].join('\n\n');
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost', pretendToBeVisual: true });
+  const globals = Object.getOwnPropertyDescriptors(globalThis);
+  Object.defineProperties(globalThis, {
+    window: { configurable: true, value: dom.window }, document: { configurable: true, value: dom.window.document },
+    localStorage: { configurable: true, value: dom.window.localStorage }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+    React: { configurable: true, value: React },
+  });
+  const root = createRoot(dom.window.document.getElementById('root')!);
+  const opened: Array<{ path: string; destination?: boolean }> = [];
+  try {
+    await act(async () => root.render(createElement(ChatMessage, {
+      message: { id: 'inline-links', role: 'assistant', content, timestamp: 1, isStreaming: false },
+      jobId: 'fixture', jobCwd: '/workspace/fixture', onOpenFile: (target) => { opened.push(target); },
+    })));
+    const doc = dom.window.document;
+    const links = Array.from(doc.querySelectorAll('a, [role="link"]'));
+    assert.deepEqual(links.map(link => [link.textContent, link.getAttribute('title') ?? link.getAttribute('href')]), [
+      ['my shot.jpg', '/workspace/fixture/my shot.jpg'],
+      ['doc.md', '/workspace/fixture/doc.md'],
+      ['rel.md', './rel.md'],
+      ['site', 'https://example.com/'],
+      ['https://example.com/?v=2', 'https://example.com/?v=2'],
+      ['bare.png', 'bare.png'],
+      ['[inner.md](./inner.md)', './outer.md'],
+    ]);
+    for (const web of links.filter(link => link.tagName === 'A')) {
+      assert.equal(web.getAttribute('target'), '_blank');
+      assert.equal(web.getAttribute('rel'), 'noopener noreferrer');
+      assert.equal(web.parentElement?.tagName, 'CODE');
+    }
+    for (const file of links.slice(0, 3)) {
+      await act(async () => { file.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    }
+    assert.deepEqual(opened, [
+      { path: '/workspace/fixture/my shot.jpg', destination: true },
+      { path: '/workspace/fixture/doc.md', destination: true },
+      { path: './rel.md', destination: true },
+    ]);
+    assert.equal(doc.querySelectorAll('pre a, pre [role="link"]').length, 0, 'fenced blocks stay plain code');
+    assert.ok(Array.from(doc.querySelectorAll('code')).some(code => code.textContent === '[remote.md](file://other-host/remote.md)'));
+  } finally {
+    await act(async () => root.unmount());
+    for (const key of ['window', 'document', 'localStorage', 'IS_REACT_ACT_ENVIRONMENT', 'React']) {
+      if (globals[key]) Object.defineProperty(globalThis, key, globals[key]); else delete (globalThis as Record<string, unknown>)[key];
+    }
+  }
+});

@@ -41,9 +41,11 @@ export interface WrittenFilesIndex {
 //      then tries the workflow's artifacts dir before giving up).
 // Returns null for things we can't or shouldn't open (URLs, anchors, ~/…).
 // A local `file:` URL as a path: `file:///a/b` -> `/a/b`, `file:///C:/a` ->
-// `C:/a`. A URL naming another host, or one that does not decode, is null.
+// `C:/a`. A trailing `#fragment` such as `#L10-L20` names a place in the file
+// and is dropped; an escaped `%23` stays part of the name. A URL naming another
+// host, one with a query, or one that does not decode, is null.
 export function fileUrlToPath(url: string): string | null {
-  const match = /^file:\/\/(localhost)?(\/[^?#]*)$/i.exec(url.trim());
+  const match = /^file:\/\/(localhost)?(\/[^?#]*)(?:#[^?#]*)?$/i.exec(url.trim());
   if (!match) return null;
   let decoded: string;
   try { decoded = decodeURIComponent(match[2]); } catch { return null; }
@@ -56,6 +58,49 @@ export function fileUrlToPath(url: string): string | null {
 export function chatLinkTarget(href: string): string {
   if (/^file:/i.test(href)) return href;
   try { return decodeURIComponent(href); } catch { return href; }
+}
+
+export type InlineCodeLink =
+  | { kind: 'file'; label: string; target: string }
+  | { kind: 'web'; label: string; href: string };
+
+const INLINE_MARKDOWN_LINK_RE = /^\[([^\[\]\r\n]+)\]\(([^)\s\r\n]+)\)$/;
+const INLINE_WEB_URL_RE = /^https?:\/\/[^\s<>]+$/i;
+
+function webUrl(text: string): string | null {
+  try {
+    const url = new URL(text);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+// An inline code span that holds nothing but one Markdown link or one web
+// address. Agents often wrap a whole link in backticks; the span then reads as
+// code but should still open. A file target is returned unresolved, for the
+// caller to pass through chatLinkTarget and resolveChatFilePath. Anything
+// else, including surrounding text or another scheme, is null.
+export function parseInlineCodeLink(text: string): InlineCodeLink | null {
+  if (/[\r\n]/.test(text)) return null;
+  const trimmed = text.trim();
+  const link = INLINE_MARKDOWN_LINK_RE.exec(trimmed);
+  if (link) {
+    const [, label, target] = link;
+    if (/^https?:/i.test(target)) {
+      const href = webUrl(target);
+      return href ? { kind: 'web', label, href } : null;
+    }
+    // Another scheme (`javascript:`, `data:`, `mailto:`) is not a file; a
+    // one-letter prefix is a Windows drive.
+    if (/^[a-z][a-z0-9+.-]+:/i.test(target) && !/^file:/i.test(target)) return null;
+    return { kind: 'file', label, target };
+  }
+  if (INLINE_WEB_URL_RE.test(trimmed)) {
+    const href = webUrl(trimmed);
+    return href ? { kind: 'web', label: trimmed, href } : null;
+  }
+  return null;
 }
 
 const GEMINI_OUTPUT_PATH_RE = /[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i;

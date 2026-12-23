@@ -50,6 +50,15 @@ including settings, sign-in state and transcripts, stays closed. Isolated
 members, Research clusters, Chat, Incognito, FILES, filename search and writes
 cannot use these links.
 
+An inline code span that holds only one Markdown link, such as
+`` `[notes.md](file:///work/notes.md)` ``, or only one `http:` or `https:`
+address, opens like an ordinary link: a file opens in the viewer and a web
+address opens in a new browser tab. Code with surrounding text and fenced code
+blocks stay plain. A `#fragment` such as `#L10-L20` at the end of a local
+`file://` link is ignored and the whole file opens; an escaped `%23` stays part
+of the name. A `file://` link that names another host or carries a query is
+not opened.
+
 Conversation links to `.html` and `.htm` open in **PREVIEW**. Select **SOURCE**
 to read the original markup. The static preview can display inline CSS,
 relative stylesheets and images, and native audio and video controls. Put

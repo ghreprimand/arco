@@ -23,7 +23,7 @@ import { LongUserMessage } from './LongUserMessage';
 import { AttachmentPill } from './AttachmentPill';
 import { FileViewerModal } from './FileViewerModal';
 import { linkifyText } from '../utils/linkify';
-import { chatLinkTarget, hasMarkdownFileRef, linkTextFiles, looksLikeFilename, projectlessConversationFileUrl, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
+import { chatLinkTarget, hasMarkdownFileRef, linkTextFiles, looksLikeFilename, parseInlineCodeLink, projectlessConversationFileUrl, resolveChatFilePath, type WrittenFilesIndex } from '../utils/chatFileLinks';
 export type { WrittenFilesIndex };
 import { useOperatorLabel } from '../utils/operatorLabel';
 import { useTerminalStore } from '../stores/terminalStore';
@@ -246,6 +246,8 @@ interface ConversationFileTarget {
 }
 
 const InsideFileLink = createContext(false);
+// A fenced block, tagged or not, is shown as written and never linked.
+const InsidePre = createContext(false);
 
 interface Props {
   message: ChatMessageType;
@@ -531,7 +533,7 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
       };
     return {
       pre: ({ node: _node, children, ...props }) => (
-        <CopyablePre {...props} workflowId={jobId}>{children}</CopyablePre>
+        <InsidePre.Provider value><CopyablePre {...props} workflowId={jobId}>{children}</CopyablePre></InsidePre.Provider>
       ),
       a: ({ node: _node, href, children, ...props }) => {
         // Markdown encodes local URL characters, including spaces in a checkout name.
@@ -554,11 +556,22 @@ function ChatMessageInner({ message, jobId, jobCwd, sourceWorkflowId, onOpenFile
       h3: headingWithFilename('h3'),
       code: ({ node: _node, className, children, ...props }) => {
         const insideLink = useContext(InsideFileLink);
+        const insidePre = useContext(InsidePre);
         // Fenced/block code carries language-xxx — leave it for rehype-highlight.
-        if (insideLink || className?.includes('language-')) {
+        if (insideLink || insidePre || className?.includes('language-')) {
           return <code className={className} {...props}>{children}</code>;
         }
         const text = nodeToText(children);
+        // A span holding one whole Markdown link or web address opens it.
+        const inline = parseInlineCodeLink(text);
+        if (inline?.kind === 'web') {
+          return <code {...props}><a href={inline.href} target="_blank" rel="noopener noreferrer">{inline.label}</a></code>;
+        }
+        if (inline) {
+          const target = resolveChatFilePath(chatLinkTarget(inline.target), jobCwd);
+          if (!target) return <code {...props}>{children}</code>;
+          return <code {...props}><FileLink filePath={target} destination>{inline.label}</FileLink></code>;
+        }
         const resolved = looksLikeFilename(text) ? resolveMention(text) : null;
         if (resolved) {
           return <code {...props}><FileLink filePath={resolved}>{children}</FileLink></code>;
