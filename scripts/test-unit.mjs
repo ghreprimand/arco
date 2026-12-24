@@ -114,6 +114,7 @@ try {
     const windowsForceExit = new Set([
       'server/src/research/researchRounds.test.ts',
       'server/src/ws/inputDeliveryIntegration.test.ts',
+      'server/src/ws/handoffOwnership.test.ts',
     ]);
     for (const file of files) {
       const rel = relative(root, file).split(sep).join('/');

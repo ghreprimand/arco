@@ -124,7 +124,13 @@ test('saved global Ollama settings use durable Agent compaction without a worker
       unblock();
       await running;
     }
-    await t.waitFor(() => assert.equal(notices.filter(notice => notice.startsWith('ollama_compacted:')).length, 2));
+    // The compacted notice is sent before the queued compaction releases
+    // wf.busy in its finally block. A send while busy is queued for the idle
+    // drain instead of running here, so wait for both.
+    await t.waitFor(() => {
+      assert.equal(notices.filter(notice => notice.startsWith('ollama_compacted:')).length, 2);
+      assert.equal(wf.busy, false, 'the queued compaction must release the tab before the next send');
+    });
     assert.equal(requests.length, 6, 'manual compaction cannot send a synthetic primary request');
     const nextSeed = await send('Continue after COMPACT.');
     const nextBoundary = readBoundary();
