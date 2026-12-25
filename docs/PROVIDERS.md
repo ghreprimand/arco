@@ -2311,7 +2311,11 @@ forms):
 
 Values are clamped by `sanitizeOpenRouterParams` on every save and every
 request. With `disableTools` (Text-only) no `tools` field is sent, and a tool
-call the model makes anyway is refused and never run.
+call the model makes anyway is refused and never run. A model whose catalog
+entry does not list `tools` runs the same way without the switch, because
+OpenRouter answers HTTP 404 when a tool is offered to it; the turn shows one
+notice saying so and uses the text-only system prompt. A model the catalog
+does not know is offered tools.
 
 ### Prompt caching
 

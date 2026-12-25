@@ -13,6 +13,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 - Set Temperature, Min P, Repetition penalty and Frequency penalty for an OpenRouter tab or cluster member, and turn on Text-only (no tools) for writing models that cannot call tools.
 
+- Run OpenRouter models that cannot call tools without an error. Such a model now runs text-only by itself and the turn says so, and a worker added to a cluster with + ADD WORKER keeps its Text-only and sampling choices.
+
 ## v0.2.13 - 2026-12-25
 
 - Find every scratch control in one place. The in-app manual has a new Scratch folders section covering MEASURE SCRATCH, Inspect scratch, EMPTY SCRATCH, EMPTY CLOSED SCRATCH, KEEP and the Git warning, and the help for those controls opens it. The manual also explains links inside inline code, `#L10-L20` fragments and the Strata engine update filter. The storage document is now a Storage and scratch guide, and the README is shorter, with links to the detailed docs.

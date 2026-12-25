@@ -78,6 +78,7 @@ import { PrimaryBackgroundTracker } from '../primaryBackgroundTracker.js';
 import { renderTranscript,summarizePriorTurns } from '../primitives/exportContext.js';
 import { projectOpenRouterHistory, readOpenRouterBoundary } from '../providers/openrouterHistory.js';
 import { renderOpenRouterTranscript } from '../providers/openrouterCompaction.js';
+import { openRouterModelLacksTools } from '../providers/openrouter.js';
 import { runPrimaryTurn,type PrimaryConfig } from '../primitives/seedWorker.js';
 import { newSkillActivityEmitter, emitDeliveredSkills, type ActivitySkill, type KnownSkill } from '../skillActivity.js';
 import { ollamaContextUsage } from '../providers/ollamaTokens.js';
@@ -2305,7 +2306,7 @@ export async function handleUserMessage(
         // file records. After a compaction it is the saved summary followed by
         // the turns since, which is append-only again.
         primarySystemPrompt = chatMode ? chatSystemPrompt(chatWeb)
-          : openrouterParams?.disableTools ? OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT : OPENROUTER_PRIMARY_SYSTEM_PROMPT;
+          : openrouterParams?.disableTools || await openRouterModelLacksTools(String(wf.primary.model)) ? OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT : OPENROUTER_PRIMARY_SYSTEM_PROMPT;
         try {
           const events = priorIncognitoEvents ?? await replayWorkflowEvents(cwd, workflowId, 0);
           priorFiles = projectLocalFileReferences(events, cwd, chatMode);

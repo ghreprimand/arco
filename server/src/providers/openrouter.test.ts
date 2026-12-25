@@ -216,13 +216,32 @@ test('text-only mode offers no tools and refuses a tool call', async () => {
     sse(res, [{ choices: [{ delta: { content: 'Prose only.', tool_calls: [{ index: 0, id: 'c', type: 'function', function: { name: 'Bash', arguments: '{"command":"id"}' } }] }, finish_reason: 'tool_calls' }] }]);
   };
   seen.length = 0;
-  const { instance, events } = worker({ model: 'vendor/writer', openrouterParams: { disableTools: true } });
+  const { instance, events } = worker({ model: 'vendor/agent', workflowId: 'wf-member', clusterId: 'cluster-1', clusterTaskBoardAttached: true, openrouterParams: { disableTools: true } });
   await instance.run('write a line');
   const calls = seen.filter((s) => s.path.endsWith('/chat/completions'));
   assert.equal(calls.length, 1, 'the refused call starts no tool round');
   assert.equal('tools' in calls[0].body, false);
   assert.ok(events.some((e) => e.type === 'system_notice' && /refused Bash/.test(String(e.value))));
+  assert.equal(events.some((e) => /does not support tool use/.test(String(e.value))), false, 'the chosen switch adds no notice');
   assert.ok(events.some((e) => e.type === 'result'));
+});
+
+test('a model the catalog lists without tool support is sent no tools and says so once', async () => {
+  openrouter.clearOpenRouterCatalogCache();
+  reply = (request, res) => {
+    if (serveModels(request, res)) return;
+    sse(res, [{ choices: [{ delta: { content: 'Prose only.' }, finish_reason: 'stop' }] }]);
+  };
+  seen.length = 0;
+  const { instance, events } = worker({ model: 'vendor/writer', workflowId: 'wf-member', clusterId: 'cluster-1', clusterTaskBoardAttached: true });
+  await instance.run('write a line');
+  const calls = seen.filter((s) => s.path.endsWith('/chat/completions'));
+  assert.equal(calls.length, 1);
+  assert.equal('tools' in calls[0].body, false);
+  assert.equal(events.filter((e) => e.type === 'system_notice' && /does not support tool use/.test(String(e.value))).length, 1);
+  assert.ok(events.some((e) => e.type === 'result'));
+  assert.equal(await openrouter.openRouterModelLacksTools('vendor/writer'), true);
+  assert.equal(await openrouter.openRouterModelLacksTools('vendor/unknown'), false);
 });
 
 test('a rejected key gives an actionable error that never contains the key', async () => {

@@ -630,7 +630,8 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
 
   private async run(prompt: string): Promise<void> {
     const startedAt = Date.now();
-    const registryTools = await this.registry.open();
+    // Text-only by choice: no MCP server is started for tools that are never offered.
+    const registryTools = this.connection.toolsDisabled?.(this.config) === true ? [] : await this.registry.open();
     if (this.abortController?.signal.aborted) { this.registry.close(); return; }
 
     const baseUrl = await this.connection.base();
@@ -669,7 +670,11 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
       this.modelContextWindow = this.capabilities?.numCtx;
     }
     this.visionCapable = this.capabilities?.vision === true;
-    const toolsOff = this.connection.toolsDisabled?.(this.config) === true;
+    const toolsOffByChoice = this.connection.toolsDisabled?.(this.config) === true;
+    // A hosted model whose catalog entry says it cannot call tools is rejected
+    // by the API when any tool is offered, so it runs text-only as well.
+    const toolsOffByModel = !toolsOffByChoice && this.connection.hosted === true && this.capabilities?.tools === false;
+    const toolsOff = toolsOffByChoice || toolsOffByModel;
     await prepareProviderHistory(this.config, { toolsSupported: !toolsOff && (this.connection.name === 'lmstudio'
       ? this.capabilities?.trainedForToolUse === true
       : this.capabilities?.tools === true) });
@@ -690,6 +695,9 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     if (this.connection.chatWeb || this.config.voiceOperator) tools = ollamaToolCandidates(this.config, registryTools);
     // Text-only: nothing is offered, so every tool name is outside the
     // advertised set and a tool call cannot run.
+    if (toolsOffByModel && tools?.length) {
+      this.emit('system_notice', `${this.connection.label} reports that ${modelName} does not support tool use, so this turn runs text-only: no file, command, web or cluster tools. Pick a model that lists tools to use them.`);
+    }
     if (toolsOff) tools = undefined;
     this.advertisedTools = new Set(tools?.map((t) => t.function.name) ?? []);
     const autoMode = this.connection.chatWeb ? ollamaToolsAutoExecute(this.config) : this.config.skipPermissions === true;
@@ -738,9 +746,10 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
         const refused = turnResult.assistantMessage.tool_calls.map((call) => call.function.name || 'unnamed').join(', ');
         delete turnResult.assistantMessage.tool_calls;
         delete turnResult.assistantMessage.reasoning_details;
-        this.emit('system_notice', `${this.connection.label} text-only mode: refused ${refused}. This tab offers no tools; turn off Text-only in CONFIG to allow them.`);
+        const remedy = toolsOffByModel ? 'pick a model that supports tool use' : 'turn off Text-only in CONFIG';
+        this.emit('system_notice', `${this.connection.label} text-only mode: refused ${refused}. This tab offers no tools; ${remedy} to allow them.`);
         if (this._output.length === 0) {
-          this.fail(`${this.connection.label} text-only mode: the model answered with a tool call (${refused}) and no text. Pick a model that writes without tools, or turn off Text-only in CONFIG.`);
+          this.fail(`${this.connection.label} text-only mode: the model answered with a tool call (${refused}) and no text. Pick a model that writes without tools, or ${remedy}.`);
           return;
         }
       }

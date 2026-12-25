@@ -605,7 +605,8 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
   'rightpanel.config.openrouter-params': {
     title: 'OpenRouter request options', manualSection: 'openrouter',
     body: <p>Optional sampling values sent with each request from the next turn: Temperature (0 to 2), Min P (0 to 1), Repetition penalty (0 to 2)
-      and Frequency penalty (-2 to 2). A blank field is not sent. Text-only offers the model no tools and refuses any tool call.</p>,
+      and Frequency penalty (-2 to 2). A blank field is not sent. Text-only offers the model no tools and refuses any tool call.
+      A model that OpenRouter lists without tool support runs text-only without the switch, and the turn says so.</p>,
   },
   'rightpanel.config.ollama-params': {
     title: 'Advanced params (Ollama)',

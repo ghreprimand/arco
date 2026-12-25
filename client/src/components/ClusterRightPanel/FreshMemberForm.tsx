@@ -52,7 +52,7 @@ export function FreshMemberForm({ templateConfig, clusterDefault, testId, direct
   // Work size, focus and tuning: the template's tab settings, no tier, focus
   // or own auto-compaction. Sent in full with every request.
   const [memberSettings, setMemberSettings] = useState<MemberSettings>(() => memberSettingsFrom(templateConfig));
-  useEffect(() => { setMemberSettings(memberSettingsFrom(templateConfig)); }, [templateProvider, templateModel, templateEffort, templateAccountRef, templateConfig?.outputStyle, templateConfig?.efficiencyToolFilter, templateConfig?.fastMode]);
+  useEffect(() => { setMemberSettings(memberSettingsFrom(templateConfig)); }, [templateProvider, templateModel, templateEffort, templateAccountRef, templateConfig?.outputStyle, templateConfig?.efficiencyToolFilter, templateConfig?.fastMode, JSON.stringify(templateConfig?.openrouterParams ?? {})]); // eslint-disable-line react-hooks/exhaustive-deps
   const onPickProvider = (next: ClusterMemberProvider) => {
     if (accessMode !== 'isolated' || isolatedProvider(next)) pickProvider(next);
   };

@@ -33,7 +33,7 @@ test('disconnected broadcasts report failure and focus preserves an in-progress 
   };
   const source = await readFile(new URL('./useWebSocket.ts', import.meta.url), 'utf8');
   const result = await transform(source, { loader: 'ts', format: 'cjs', target: 'es2022' });
-  const module = { exports: {} as { useWebSocket: () => { broadcastToCluster: (...args: any[]) => unknown; createClusterFromScratch: (...args: any[]) => unknown } } };
+  const module = { exports: {} as { useWebSocket: () => { broadcastToCluster: (...args: any[]) => unknown; createClusterFromScratch: (...args: any[]) => unknown; addClusterFreshWorkers: (...args: any[]) => unknown } } };
   new Function('require', 'module', 'exports', result.code)(mockedRequire, module, module.exports);
   let api!: ReturnType<typeof module.exports.useWebSocket>;
   function Harness() { api = module.exports.useWebSocket(); return null; }
@@ -55,6 +55,10 @@ test('disconnected broadcasts report failure and focus preserves an in-progress 
     sockets[0].readyState = FakeSocket.OPEN;
     assert.equal(api.broadcastToCluster('cluster', 'draft', ['attachment'], 'message', ['member']), true);
     assert.deepEqual(JSON.parse(sockets[0].sent[0]), { type: 'cluster_broadcast', clusterId: 'cluster', content: 'draft', attachments: ['attachment'], clientMessageId: 'message', recipientWorkflowIds: ['member'] });
+    // ADD WORKER sends the member's OpenRouter options; a dropped Text-only
+    // switch offered tools to a model that has none.
+    api.addClusterFreshWorkers('cluster', 1, { provider: 'openrouter', model: 'vendor/writer', openrouterParams: { disableTools: true, temperature: 0.8 } });
+    assert.deepEqual(JSON.parse(sockets[0].sent[1]), { type: 'cluster_add_fresh_workers', clusterId: 'cluster', count: 1, openrouterParams: { disableTools: true, temperature: 0.8 }, provider: 'openrouter', model: 'vendor/writer' });
     sockets[0].send = () => { throw new Error('closed during send'); };
     assert.equal(api.createClusterFromScratch({ cwd: '/fixture', members: [] }), false);
   } finally {

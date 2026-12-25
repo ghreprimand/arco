@@ -138,6 +138,12 @@ export async function openRouterModelCapabilities(model: string): Promise<Lmstud
   return capabilitiesOf(catalog.models.find((m) => m.id === model));
 }
 
+// True when the catalog says the model cannot call tools. An unknown model or
+// an unreachable catalog counts as tool-capable.
+export async function openRouterModelLacksTools(model: string): Promise<boolean> {
+  try { return (await openRouterModelCapabilities(model)).tools === false; } catch { return false; }
+}
+
 // ── Request options ──
 
 // Arco's effort levels onto OpenRouter's. `none` sends nothing, so the model's

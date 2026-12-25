@@ -98,7 +98,7 @@ export function OpenRouterParamsFields({ value, onChange, compact }: {
       <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', minHeight: '24px' }}>
         <input type="checkbox" checked={value?.disableTools === true} onChange={(e) => commit(draft, e.target.checked)} style={{ marginTop: '2px' }} />
         <span style={noteStyle}>
-          <span style={{ color: 'var(--color-fg)' }}>Text-only (no tools).</span> For writing models that cannot call tools. Arco offers no tools and refuses any tool call, so the agent cannot read files, run commands or use the cluster tools.
+          <span style={{ color: 'var(--color-fg)' }}>Text-only (no tools).</span> For writing models that cannot call tools. A model that OpenRouter lists without tool support runs this way by itself. Arco offers no tools and refuses any tool call, so the agent cannot read files, run commands or use the cluster tools.
         </span>
       </label>
     </div>

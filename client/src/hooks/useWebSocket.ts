@@ -1102,6 +1102,7 @@ export function useWebSocket() {
       outputStyle?: import('@arco/shared').OutputStyle;
       webSearchMaxUses?: number;
       contextSize?: number;
+      openrouterParams?: import('@arco/shared').OpenRouterParams;
     }>;
     research?: import('@arco/shared').ResearchCreateSpec;
   }) => {
@@ -1148,6 +1149,7 @@ export function useWebSocket() {
       ...(opts?.efficiencyToolFilter !== undefined ? { efficiencyToolFilter: opts.efficiencyToolFilter } : {}),
       ...(opts?.fastMode !== undefined ? { fastMode: opts.fastMode } : {}),
       ...(opts?.autoCompaction !== undefined ? { autoCompaction: opts.autoCompaction } : {}),
+      ...(opts?.openrouterParams !== undefined ? { openrouterParams: opts.openrouterParams } : {}),
       ...(opts?.webAccess !== undefined ? { webAccess: opts.webAccess } : {}),
       ...(opts?.claudeTransport !== undefined ? { claudeTransport: opts.claudeTransport } : {}),
       ...(opts?.provider ? { provider: opts.provider } : {}),
