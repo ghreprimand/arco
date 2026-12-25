@@ -66,10 +66,21 @@ export const openrouterGuide: Section[] = [{
   read files, run commands or use the cluster tools.
   </p>
   <p>
+  <strong>Lean context</strong> leaves out the project knowledge base, the
+  skills list, the plan note, the shared cluster plan and the Director's
+  open-work list. The role, the cluster rules and the tools stay. Turning
+  Text-only on turns Lean context on; turn it off again to send the full
+  context to a text-only model.
+  </p>
+  <p>
   A Text-only cluster member still takes part in mail. When it has mail, Arco
   puts the messages in its prompt and sends its reply back to the members who
   wrote. It does not see the shared plan or the task board. A message typed in
   its own tab while no mail is waiting is answered there and sent to nobody.
+  </p>
+  <p>
+  A reply too long for one message is cut, and the full text is saved in the
+  member's artifacts at the path given in the message.
   </p>
   <p>
   EFFORT is sent to models that support reasoning. <strong>None</strong> sends

@@ -505,7 +505,7 @@ export const clusterHelp: Record<string, HelpEntry> = {
   },
   'cluster.member.openrouter-params': {
     title: 'OpenRouter request options', manualSection: 'openrouter',
-    body: <p>Sampling values and Text-only for this OpenRouter member. A Text-only member has no tools and does not see the plan or the board. Arco puts its waiting mail in its prompt and sends its reply back to the members who wrote.</p>,
+    body: <p>Sampling values and Text-only for this OpenRouter member. A Text-only member has no tools and does not see the plan or the board. Arco puts its waiting mail in its prompt and sends its reply back to the members who wrote; a reply too long for one message is also saved in the member's artifacts. Lean context leaves out the knowledge base, the skills list, the plan note, the shared plan and the open-work list, and is turned on with Text-only.</p>,
   },
   'cluster.member.fast-mode': {
     title: 'Fast mode',

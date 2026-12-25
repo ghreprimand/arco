@@ -21,6 +21,7 @@ const { initWorkflowStore } = await import('../workflowStore.js');
 const { settleProjectWrites } = await import('../testSupport/projectWrites.js');
 const { trackRecallFixture } = await import('../testSupport/recallFixture.test-support.js');
 const { fitPeerReply } = await import('./textOnlyPeerMail.js');
+const { readFileSync } = await import('node:fs');
 const closeRecall = trackRecallFixture();
 after(async () => {
   await settleProjectWrites(); await closeRecall(); await settleProjectWrites();
@@ -34,6 +35,8 @@ after(async () => {
 });
 engine.initTurnEngine({ previewAutoDetect: { noteAgentText() {}, notePotentialDevServerStart() {} } as any, handleCreateWorkflow: async () => {}, handleHandoffRequest: async () => {}, captureCheckpoint: async () => null });
 
+const LONG_REPLY = 'LONG_DRAFT '.repeat(2000);
+
 test('a text-only OpenRouter member gets its mail in the prompt and its reply goes back to the sender', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [] }));
   const id = randomUUID(), peer = randomUUID(), cwd = join(root, id);
@@ -44,8 +47,9 @@ test('a text-only OpenRouter member gets its mail in the prompt and its reply go
   const session = { id: 'fixture', workflowIds: new Set([id]), clusterIds: new Set(), clusterObserved: new Map() } as any;
   const manager = { spawn: async (spec: any, emit: any, options: any) => {
     turns.push({ system: spec.systemPrompt ?? '', prompt: spec.task ?? '', replay: options?.appendSystemPrompt ?? spec.appendSystemPrompt ?? '' });
-    emit({ type: 'worker_text', text: `REPLY_${turns.length}` }); emit({ type: 'worker_complete', costUsd: 0, durationMs: 1 });
-    return { id: spec.id, text: `REPLY_${turns.length}`, costUsd: 0, durationMs: 1 };
+    const reply = turns.length === 3 ? LONG_REPLY : `REPLY_${turns.length}`;
+    emit({ type: 'worker_text', text: reply }); emit({ type: 'worker_complete', costUsd: 0, durationMs: 1 });
+    return { id: spec.id, text: reply, costUsd: 0, durationMs: 1 };
   }, getWorkerPid: () => undefined };
   const wf = { config: { name: 'Writer', workingDirectory: cwd, primaryProvider: 'openrouter', primaryModel: 'vendor/writer', primaryEffort: 'low', openrouterParams: { disableTools: true }, autoCompaction: { enabled: false }, autoHandoff: { enabled: false, afterCompactions: 5 } },
     primary: { provider: 'openrouter', model: 'vendor/writer', effort: 'low', skipPermissions: false }, manager, busy: false, observers: new Set([ws]), queue: { steering: [], followUp: [] }, autoHandoff: { enabled: false, afterCompactions: 5, compactions: 0, fired: false }, lastContextPercent: 0 } as any;
@@ -62,6 +66,7 @@ test('a text-only OpenRouter member gets its mail in the prompt and its reply go
     assert.doesNotMatch(turns[0].system, /peer_read|peer_send|Cluster tool contract|PLAN_MARKER|Shared cluster plan/);
     assert.equal((turns[0].system.match(/ROLE_MARKER/g) ?? []).length, 1);
     assert.match(turns[0].system, /text-only member of an Arco cluster/);
+    assert.match(turns[0].system, /<arco-skills>/, 'without Lean context the skills list is sent');
     // (b) the mail is in the prompt, is marked read, and the reply went back.
     assert.equal(turns[0].prompt, '(nudge) fixture\n\n--- Incoming peer mail ---\nFrom Director:\nMAIL_BODY');
     assert.equal(await mailbox.depthFor(id), 0);
@@ -77,6 +82,21 @@ test('a text-only OpenRouter member gets its mail in the prompt and its reply go
     assert.ok(turns[1].replay.includes(`USER: ${JSON.stringify(turns[0].prompt)}\nAGENT: "REPLY_1"`), turns[1].replay);
     assert.equal(messages.filter((m) => m.type === 'peer_message_sent').length, 1);
     assert.equal(await mailbox.depthFor(peer), 1);
+
+    // Lean context leaves the skills list out; a reply over the mail limit is
+    // saved in full and the mail names the file.
+    wf.config.openrouterParams = { disableTools: true, leanContext: true };
+    await mailbox.enqueue(id, { msgId: mailbox.mintMsgId(), fromWorkflowId: peer, fromDisplayName: 'Director', toWorkflowId: id, content: 'WRITE_LONG', createdAt: new Date().toISOString(), delivered: false });
+    await engine.handleUserMessage(ws, session, id, '(nudge) fixture', 'input-3', undefined, false, undefined, undefined);
+    assert.equal(turns.length, 3);
+    assert.doesNotMatch(turns[2].system, /<arco-skills>|peer_read|PLAN_MARKER|No project plan/);
+    assert.equal((turns[2].system.match(/ROLE_MARKER/g) ?? []).length, 1);
+    assert.ok(turns[2].prompt.endsWith('--- Incoming peer mail ---\nFrom Director:\nWRITE_LONG'));
+    const long = messages.filter((m) => m.type === 'peer_message_sent').at(-1);
+    assert.ok(Buffer.byteLength(long.content, 'utf8') <= mailbox.MAX_CONTENT_BYTES);
+    const saved = /and in (\S+peer-reply-\S+\.md)\.\]$/.exec(long.content)?.[1];
+    assert.ok(saved?.startsWith(join(cwd, '.arco', 'workflows', id, 'artifacts')), long.content.slice(-300));
+    assert.equal(readFileSync(saved!, 'utf8'), `${LONG_REPLY.trim()}\n`);
   } finally {
     releaseClusterPlansWatcher(cluster.clusterId); await store.deleteCluster(cluster.clusterId);
     workflows.delete(id); workflowCwds.delete(id); await settleProjectWrites();

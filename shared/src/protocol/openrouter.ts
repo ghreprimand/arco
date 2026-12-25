@@ -85,6 +85,9 @@ export interface OpenRouterParams {
   frequency_penalty?: number;
   // Text-only: no tools are offered and any tool call is refused.
   disableTools?: boolean;
+  // Lean context: the project's knowledge base, the skills list, the plan
+  // note, the shared cluster plan and the open-work list are not sent.
+  leanContext?: boolean;
 }
 
 export const OPENROUTER_PARAM_RANGES = {
@@ -112,5 +115,6 @@ export function sanitizeOpenRouterParams(value: unknown): OpenRouterParams | und
     out[key] = Math.min(max, Math.max(min, number));
   }
   if (raw.disableTools === true) out.disableTools = true;
+  if (raw.leanContext === true) out.leanContext = true;
   return Object.keys(out).length > 0 ? out : undefined;
 }

@@ -15,6 +15,12 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 - Let a Text-only OpenRouter member take part in cluster mail. Arco puts its waiting mail in its prompt, marks it read and sends its reply back to the members who wrote. The member no longer gets the shared plan or instructions for tools it cannot call.
 
+- Send less to an OpenRouter model with Lean context, under Text-only in the creator, CONFIG and the cluster member forms. It leaves out the project knowledge base, the skills list, the plan note, the shared cluster plan and the Director's open-work list. Turning Text-only on turns it on, and it can be turned off again.
+
+- Reuse more of the prompt cache in OpenRouter conversations and clusters. Each tab keeps to one vendor from its first turn, and the plan note, the shared plan, the open-work list and the mail notice are added to the turn's message, so earlier turns are sent again unchanged. Ollama, llama.cpp, LM Studio, Strata, DeepSeek and Claude CLI Directors also get the open-work list with the message instead of the system text.
+
+- Keep a Text-only member's long reply. A reply too long for one peer message is saved in full in the member's artifacts, and the message gives the path.
+
 - Replace a cluster member with an OpenRouter worker. REPLACE lists OpenRouter, starts from the member's saved Temperature, Min P, Repetition penalty, Frequency penalty and Text-only, and a value typed in a member form is kept when the form is submitted without leaving the field.
 
 - Run OpenRouter models that cannot call tools without an error. Such a model now runs text-only by itself and the turn says so, and a worker added to a cluster with + ADD WORKER keeps its Text-only and sampling choices.

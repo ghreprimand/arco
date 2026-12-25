@@ -9,7 +9,12 @@
 
 import type { PeerMessageReceivedMessage, ServerMessage } from '@arco/shared';
 import * as clusterPeerOps from '../clusterPeerOps.js';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { MAX_CONTENT_BYTES } from '../clusterMailbox.js';
+import { atomicWriteFileSync } from '../atomicFile.js';
+import { ensureProjectStateIgnore } from '../projectStateIgnore.js';
+import { artifactsDir } from '../workers/limits.js';
 import { appendInlinedPeerMail } from '../primitives/exportContext.js';
 
 export interface InlinedPeerMail {
@@ -43,10 +48,11 @@ export async function drainTextOnlyPeerMail(args: { workflowId: string; clusterI
 
 // Mail content is capped in bytes. A longer reply is cut on a character
 // boundary and says where the rest is, so a long draft is still delivered.
-export function fitPeerReply(reply: string, memberName: string, maxBytes = MAX_CONTENT_BYTES): string {
+// savedTo: where the full reply was written, named in the note when set.
+export function fitPeerReply(reply: string, memberName: string, maxBytes = MAX_CONTENT_BYTES, savedTo?: string): string {
   const text = reply.trim();
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
-  const note = `\n\n[Arco: this reply was cut to fit one peer message. The full text is in ${memberName}'s tab.]`;
+  const note = `\n\n[Arco: this reply was cut to fit one peer message. The full text is in ${memberName}'s tab${savedTo ? ` and in ${savedTo}` : ''}.]`;
   const budget = maxBytes - Buffer.byteLength(note, 'utf8');
   let cut = '';
   let used = 0;
@@ -59,14 +65,34 @@ export function fitPeerReply(reply: string, memberName: string, maxBytes = MAX_C
   return cut.trimEnd() + note;
 }
 
+// Writes the full reply to the member's artifacts and returns the path, or
+// undefined when it could not be written (the note then names the tab only).
+export function saveLongPeerReply(cwd: string, workflowId: string, reply: string, now = new Date()): string | undefined {
+  try {
+    const dir = artifactsDir(cwd, workflowId);
+    ensureProjectStateIgnore(cwd);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `peer-reply-${now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-${String(now.getMilliseconds()).padStart(3, '0')}.md`);
+    atomicWriteFileSync(file, `${reply.trim()}\n`);
+    return file;
+  } catch (err) {
+    console.error(`[arco] [${workflowId.slice(0, 8)}] long peer reply could not be saved:`, err);
+    return undefined;
+  }
+}
+
 export async function routeTextOnlyReply(args: {
   workflowId: string; clusterId: string; senders: readonly string[]; reply: string; memberName: string;
   // Chain depth of the turn that produced the reply, so AUTO-PICKUP's
   // depth limit still counts a reply sent after the turn has ended.
   chainDepth: number;
+  // Project folder: a reply over the mail limit is also saved in full there.
+  cwd?: string;
   broadcast: Broadcast;
 }): Promise<void> {
-  const content = fitPeerReply(args.reply, args.memberName);
+  const long = Buffer.byteLength(args.reply.trim(), 'utf8') > MAX_CONTENT_BYTES;
+  const savedTo = long && args.cwd ? saveLongPeerReply(args.cwd, args.workflowId, args.reply) : undefined;
+  const content = fitPeerReply(args.reply, args.memberName, MAX_CONTENT_BYTES, savedTo);
   if (!content) return;
   for (const to of args.senders) {
     const result = await clusterPeerOps.peerSend({

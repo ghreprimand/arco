@@ -80,6 +80,7 @@ import type {
 import type {
   PeerMessageSentMessage,
   PeerMessageReceivedMessage,
+  TurnContextMessage,
   PeerSendRejectedMessage,
   ClusterStateMessage,
   ClusterNotFoundMessage,
@@ -1579,6 +1580,7 @@ export type ServerMessage =
   | ToolEvictedMessage
   | PeerMessageSentMessage
   | PeerMessageReceivedMessage
+  | TurnContextMessage
   | PeerSendRejectedMessage
   | PrimaryModelMessage
   | PrimaryThinkingMessage

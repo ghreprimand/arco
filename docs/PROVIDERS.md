@@ -2308,6 +2308,7 @@ forms):
 | `repetition_penalty` | 0 to 2 | not sent |
 | `frequency_penalty` | -2 to 2 | not sent |
 | `disableTools` | true | tools are offered |
+| `leanContext` | true | full context is sent |
 
 Values are clamped by `sanitizeOpenRouterParams` on every save and every
 request. With `disableTools` (Text-only) no `tools` field is sent, and a tool
@@ -2317,8 +2318,15 @@ OpenRouter answers HTTP 404 when a tool is offered to it; the turn shows one
 notice saying so and uses the text-only system prompt. A model the catalog
 does not know is offered tools.
 
-A text-only tab gets no plan note in front of its message, because the note
-names tools and commands.
+A text-only tab gets no plan note, because the note names tools and commands.
+
+With `leanContext` (Lean context) the turn leaves out the project knowledge
+base, the skills list, the plan note, the shared cluster plan and the
+Director's open-work list. The role, the cluster rules, the tool contract and
+the tools stay, and pinned or picked skills are still sent. The client turns
+Lean context on when Text-only is turned on; each can then be changed alone.
+Other providers and the STANDARD, BLIND and ISOLATED access modes are not
+changed by it.
 
 #### Text-only cluster members
 
@@ -2344,8 +2352,9 @@ A text-only member cannot call `peer_read` or `peer_send`, so Arco does both
   guard, the mail tally, `peer_message_sent` and AUTO-PICKUP apply as for any
   reply, and the message keeps the chain depth of the turn that wrote it. A
   reply over the 16 KB mail limit is cut on a character boundary and ends
-  with a note naming the member's tab. A turn with no mail in its prompt
-  sends nothing.
+  with a note naming the member's tab. The full reply is also written to
+  `peer-reply-<time>.md` in the member's workflow artifacts, and the note
+  gives that path. A turn with no mail in its prompt sends nothing.
 
 ### Prompt caching
 
@@ -2361,6 +2370,28 @@ one on the last message of the prior history (or, in a tool round, the last
 message the previous request sent), and in tool rounds one on the newest
 message. That is at most three, inside the limit of four that Anthropic models
 accept. Vendors that cache automatically ignore the markers.
+
+Every request carries `session_id: arco-<workflowId>`. OpenRouter uses it as
+the sticky routing key, so a tab stays on the vendor that holds its cache from
+the first turn. No vendor order is set, so OpenRouter can still fall back.
+
+Text that changes between turns is kept out of the system prompt and added to
+the end of the turn's message instead: the tab's plan note, the shared cluster
+plan, the Director's open-work list and the waiting-mail notice. The plan note
+and the shared plan are sent only when the replayed history holds no copy of
+the same text (first turn, after a change, after a compaction). What was added
+is recorded as a `turn_context` event, and `renderTranscript` puts it back on
+the same message, so a later request repeats earlier turns byte for byte. A
+changed plan therefore adds a new copy to the history; the older copy stays
+until the next compaction.
+
+Ollama, llama.cpp, LM Studio, Strata, DeepSeek and Claude CLI also get the
+Director's open-work list with the turn's message instead of the system text,
+for that turn only. Their shared plan stays in the system text: llama.cpp,
+LM Studio, Strata and DeepSeek recompute a summary in front of the history
+each turn, so a plan placed after it would be evaluated again every turn, and
+Ollama's own compaction shortens long messages. Claude Native, Codex, Cursor
+and Gemini are unchanged.
 
 Usage reads `usage.prompt_tokens_details.cached_tokens` and `usage.cost`.
 Cached tokens are a subset of input tokens, as for Codex, and the context

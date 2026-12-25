@@ -72,7 +72,9 @@ export function OpenRouterParamsFields({ value, onChange, compact, live }: {
   live?: boolean;
 }) {
   const text = (params: OpenRouterParams | undefined) => Object.fromEntries(OPENROUTER_SAMPLING_KEYS.map((key) => [key, params?.[key] === undefined ? '' : String(params[key])])) as Record<string, string>;
-  const parse = (fields: Record<string, string>, disableTools: boolean) => sanitizeOpenRouterParams({ ...fields, disableTools }) ?? {};
+  type Switches = { disableTools: boolean; leanContext: boolean };
+  const switches = (params: OpenRouterParams | undefined): Switches => ({ disableTools: params?.disableTools === true, leanContext: params?.leanContext === true });
+  const parse = (fields: Record<string, string>, on: Switches) => sanitizeOpenRouterParams({ ...fields, ...on }) ?? {};
   const [draft, setDraft] = useState(() => text(value));
   const saved = JSON.stringify(value ?? {});
   const latest = useRef({ draft, value, onChange, saved });
@@ -80,18 +82,18 @@ export function OpenRouterParamsFields({ value, onChange, compact, live }: {
   // A saved value replaces the typed text only when it says something else,
   // so "0." or "-" is not rewritten while it is being typed.
   useEffect(() => {
-    const typed = JSON.stringify(text(parse(latest.current.draft, false)));
+    const typed = JSON.stringify(text(parse(latest.current.draft, switches(undefined))));
     if (typed !== JSON.stringify(text(value))) setDraft(text(value));
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [saved]);
   useEffect(() => () => {
     const now = latest.current;
-    const next = parse(now.draft, now.value?.disableTools === true);
+    const next = parse(now.draft, switches(now.value));
     if (JSON.stringify(next) !== now.saved) now.onChange(next);
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, []);
-  const commit = (fields: Record<string, string>, disableTools: boolean, tidy = true) => {
-    const next = parse(fields, disableTools);
+  const commit = (fields: Record<string, string>, on: Switches, tidy = true) => {
+    const next = parse(fields, on);
     if (tidy) setDraft(text(next));
     if (JSON.stringify(next) !== saved) onChange(next);
   };
@@ -109,9 +111,9 @@ export function OpenRouterParamsFields({ value, onChange, compact, live }: {
                 onChange={(e) => {
                   const next = { ...draft, [key]: e.target.value };
                   setDraft(next);
-                  if (live) commit(next, value?.disableTools === true, false);
+                  if (live) commit(next, switches(value), false);
                 }}
-                onBlur={() => commit(draft, value?.disableTools === true)}
+                onBlur={() => commit(draft, switches(value))}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }}
                 style={fieldStyle}
               />
@@ -120,9 +122,18 @@ export function OpenRouterParamsFields({ value, onChange, compact, live }: {
         })}
       </div>
       <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', minHeight: '24px' }}>
-        <input type="checkbox" checked={value?.disableTools === true} onChange={(e) => commit(draft, e.target.checked)} style={{ marginTop: '2px' }} />
+        <input type="checkbox" aria-label="OpenRouter Text-only" checked={value?.disableTools === true}
+          onChange={(e) => commit(draft, { disableTools: e.target.checked, leanContext: e.target.checked ? true : value?.leanContext === true })} style={{ marginTop: '2px' }} />
         <span style={noteStyle}>
           <span style={{ color: 'var(--color-fg)' }}>Text-only (no tools).</span> For writing models that cannot call tools. A model that OpenRouter lists without tool support runs this way by itself. Arco offers no tools and refuses any tool call, so the agent cannot read files, run commands or use the cluster tools. In a cluster, Arco puts its mail in the prompt and sends its reply back to the sender.
+        </span>
+      </label>
+      {/* Turning Text-only on turns this on too; after that each is changed alone. */}
+      <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', minHeight: '24px' }}>
+        <input type="checkbox" aria-label="OpenRouter Lean context" checked={value?.leanContext === true}
+          onChange={(e) => commit(draft, { disableTools: value?.disableTools === true, leanContext: e.target.checked })} style={{ marginTop: '2px' }} />
+        <span style={noteStyle}>
+          <span style={{ color: 'var(--color-fg)' }}>Lean context (skip repo instructions, shared plan, and board dump).</span> Arco leaves out the project knowledge base, the skills list, the plan note, the shared cluster plan and the Director's open-work list. The role, the cluster rules and the tools stay. Turning Text-only on turns this on; it can be turned off again.
         </span>
       </label>
     </div>

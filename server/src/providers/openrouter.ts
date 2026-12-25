@@ -154,12 +154,16 @@ export function openRouterReasoning(effort: EffortLevel | undefined, supportsRea
   return { effort };
 }
 
-export function openRouterRequestOptions(config: Pick<WorkerConfig, 'effort' | 'openrouterParams'>, capabilities: LmstudioModelCapabilities | undefined): Record<string, unknown> {
+export function openRouterRequestOptions(config: Pick<WorkerConfig, 'effort' | 'openrouterParams' | 'workflowId'>, capabilities: LmstudioModelCapabilities | undefined): Record<string, unknown> {
   // Asks for cost and cached-token counts in the final usage event.
   const out: Record<string, unknown> = { usage: { include: true } };
+  // One key per conversation keeps every request of a tab on the vendor that
+  // holds its prompt cache, from the first turn. OpenRouter still falls back
+  // to another vendor when that one fails; no vendor order is set.
+  if (config.workflowId) out.session_id = `arco-${config.workflowId}`.slice(0, 256);
   const reasoning = openRouterReasoning(config.effort, capabilities?.thinking === true);
   if (reasoning) out.reasoning = reasoning;
-  const { disableTools: _disableTools, ...sampling } = sanitizeOpenRouterParams(config.openrouterParams) ?? {};
+  const { disableTools: _disableTools, leanContext: _leanContext, ...sampling } = sanitizeOpenRouterParams(config.openrouterParams) ?? {};
   Object.assign(out, sampling);
   return out;
 }

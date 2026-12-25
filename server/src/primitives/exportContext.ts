@@ -680,8 +680,10 @@ export function renderTranscript(
   let replyBuf: string[] = [];
   // Inlined peer mail is recorded before the input it was sent with, so it
   // waits here for that input. Mail with no input after it stands alone.
-  let pendingMail: Array<{ fromName: string; content: string }> = [];
-  const addMail = (part: { content: string; mail?: boolean }, mail: { fromName: string; content: string }): void => {
+  // Turn context (stablePrefix only) follows the same rule, after the mail.
+  let pendingMail: Array<{ fromName?: string; content: string }> = [];
+  const addMail = (part: { content: string; mail?: boolean }, mail: { fromName?: string; content: string }): void => {
+    if (mail.fromName === undefined) { part.content = `${part.content}\n\n${mail.content}`; part.mail = false; return; }
     part.content = appendInlinedPeerMail(part.content, part.mail === true, mail.fromName, mail.content);
     part.mail = true;
   };
@@ -730,6 +732,8 @@ export function renderTranscript(
       }
     } else if (ev.type === 'peer_message_received' && ev.inlined) {
       pendingMail.push({ fromName: ev.fromName, content: ev.content });
+    } else if (ev.type === 'turn_context' && opts?.stablePrefix) {
+      pendingMail.push({ content: ev.content });
     } else if (ev.type === 'primary_text' && ev.phase === 'passthrough') {
       flushMail();
       replyBuf.push(ev.text);

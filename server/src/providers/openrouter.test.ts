@@ -112,6 +112,9 @@ test('request options are clamped, and unset or unsupported ones are left out', 
   assert.deepEqual(openrouter.openRouterRequestOptions({ effort: 'none' } as any, { tools: true, vision: false, thinking: true }), { usage: { include: true } });
   assert.deepEqual(openrouter.openRouterRequestOptions({ effort: 'high' } as any, { tools: true, vision: false, thinking: false }), { usage: { include: true } });
   assert.deepEqual(openrouter.openRouterReasoning('max', true), { effort: 'xhigh' });
+  // One routing key per tab; Lean context is Arco's own switch and is not sent.
+  assert.deepEqual(openrouter.openRouterRequestOptions({ effort: 'none', workflowId: 'tab-1', openrouterParams: { leanContext: true } } as any, undefined), { usage: { include: true }, session_id: 'arco-tab-1' });
+  assert.deepEqual(shared.sanitizeOpenRouterParams({ leanContext: true, disableTools: false }), { leanContext: true });
 });
 
 test('the catalog reads context, vision, tool and reasoning support', async () => {

@@ -2071,6 +2071,9 @@ export async function handleUserMessage(
   // system prompt, the peer mail and the reply routing below agree.
   const openrouterTextOnly = wf.primary.provider === 'openrouter' && !chatMode
     && (openrouterParams?.disableTools === true || await openRouterModelLacksTools(String(wf.primary.model)));
+  // Lean context (OpenRouter): the knowledge base, the skills list, the plan
+  // note, the shared cluster plan and the open-work list are not sent.
+  const leanContext = wf.primary.provider === 'openrouter' && !chatMode && openrouterParams?.leanContext === true;
   // In-turn compaction follows the tab's or cluster's auto-compaction policy
   // (the plan-review step, a Chat-style request, leaves it off below).
   const inTurnClusterId = clusterStore.getClusterIdForWorkflow(workflowId);
@@ -2213,7 +2216,7 @@ export async function handleUserMessage(
       const geminiPlan = wf.primary.provider === 'antigravity-cli' && !!wf.planId;
       // The plan note names tools and commands a text-only model cannot use,
       // and text in front of the message would differ from its replay.
-      const planPrefix = openrouterTextOnly ? '' : projectContextEnabled || geminiPlan ? await buildPlanPrefix(cwd, wf, workflowId, snapshot => { planSnapshot = snapshot; }) : '';
+      const planPrefix = openrouterTextOnly || leanContext ? '' : projectContextEnabled || geminiPlan ? await buildPlanPrefix(cwd, wf, workflowId, snapshot => { planSnapshot = snapshot; }) : '';
       const visibleGeminiPlan = geminiPlan && planSnapshot ? geminiPlanLine(planSnapshot, cwd, chatMode) : '';
       const promptWithRefs = promptExpandedContext ? prompt + promptExpandedContext : prompt;
       // DD8 — inline the picks owned by this prompt, after explicit refs.
@@ -2221,7 +2224,10 @@ export async function handleUserMessage(
       const promptWithSkills = pickedSkillsBlock
         ? `${promptWithRefs}\n\n${pickedSkillsBlock}`
         : promptWithRefs;
-      let promptWithPlan = planPrefix ? planPrefix + promptWithSkills : promptWithSkills;
+      // OpenRouter gets the plan note after the message, once (see the turn
+      // context below): in front of it, the next request's replay of this
+      // turn would not match what was sent.
+      let promptWithPlan = planPrefix && wf.primary.provider !== 'openrouter' ? planPrefix + promptWithSkills : promptWithSkills;
       if (inlinedPeerMail) promptWithPlan = `${promptWithPlan}\n\n${inlinedPeerMail}`;
       if (firstIteration && primitive === 'plan-review' && wf.primary.provider === 'cursor') {
         const prior = renderTranscript(await replayWorkflowEvents(cwd, workflowId, 0)).slice(-48_000);
@@ -2244,6 +2250,10 @@ export async function handleUserMessage(
       let ollamaReplay: import('@arco/shared').WorkerConfig['ollamaReplay'];
       const retainLocalFiles = ['ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'].includes(wf.primary.provider);
       let openrouterCompactSummary: string | undefined;
+      // The history this OpenRouter request replays, for finding the plan
+      // copy it already holds.
+      let openrouterReplayed: ServerMessage[] | undefined;
+      let openrouterMailNotice: string | undefined;
       let priorFiles: import('@arco/shared').WorkerConfig['priorFiles'] = retainLocalFiles || chatMode ? [] : undefined;
       let primaryAppendSystemPrompt: string | undefined;
       let primarySystemPrompt: string | undefined;
@@ -2268,7 +2278,7 @@ export async function handleUserMessage(
       let primarySkillsManifest = '';
       let knownSkills: KnownSkill[] = [];
       let geminiManifestDigest: string | undefined;
-      if (!geminiCommand && (projectContextEnabled || (antigravity && !wf.primarySessionId))) try {
+      if (!geminiCommand && !leanContext && (projectContextEnabled || (antigravity && !wf.primarySessionId))) try {
         const catalog = await listSkills(cwd, { includeProject });
         knownSkills = [...catalog.project, ...catalog.global, ...catalog.builtin.filter((skill): skill is typeof skill & {path: string} => !!skill.path)].map(({name, scope, path}) => ({name, scope, path}));
         // A pinned body is already present in full; omit its progressive-
@@ -2333,6 +2343,7 @@ export async function handleUserMessage(
           priorFiles = projectLocalFileReferences(events, cwd, chatMode);
           const history = projectOpenRouterHistory(events, incognito ? null : readOpenRouterBoundary(cwd, workflowId), chatMode);
           openrouterCompactSummary = history.boundary?.summary;
+          openrouterReplayed = history.events;
           const rendered = renderOpenRouterTranscript(history.events, chatMode);
           if (rendered) primaryAppendSystemPrompt = rendered;
         } catch (err) {
@@ -2416,7 +2427,7 @@ export async function handleUserMessage(
       // test's context visibility. FENCE: this READS operator-curated
       // articles; nothing here writes the KB.
       let knowledge: string | null = null;
-      if (projectContextEnabled && cwd) {
+      if (projectContextEnabled && cwd && !leanContext) {
         try {
           const kb = await buildKnowledgeBlock(cwd);
           if (kb.text) {
@@ -2499,8 +2510,9 @@ export async function handleUserMessage(
         if (nativeClaudeTurn) turnNoticeParts.push(peerMessagesPrologue);
         // OpenRouter's appended prompt is its replayed history; text in front
         // of it would be dropped by the parser. The notice rides the new
-        // message, which also keeps the cached prefix unchanged.
-        else if (wf.primary.provider === 'openrouter') promptWithPlan = `${peerMessagesPrologue}\n\n${promptWithPlan}`;
+        // message with the rest of the turn context (below), which keeps the
+        // cached prefix unchanged and is replayed as sent.
+        else if (wf.primary.provider === 'openrouter') openrouterMailNotice = peerMessagesPrologue;
         else finalAppend = finalAppend ? `${peerMessagesPrologue}\n\n${finalAppend}` : peerMessagesPrologue;
       }
 
@@ -2542,6 +2554,12 @@ export async function handleUserMessage(
       // when there is nothing to keep current (e.g. mode 'plan' but no plan).
       let turnClusterProgressDoctrine: string | undefined;
       let turnOpenWork: string | undefined;
+      // Where the system text is a cached prefix (OpenRouter, the local HTTP
+      // providers, Claude CLI's --append-system-prompt), the open-work list
+      // changes too often to sit in it: it rides the turn's message instead.
+      // Native, Codex, Cursor and Gemini keep it where it was.
+      const localHttpProvider = wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter';
+      const openWorkInUserTurn = localHttpProvider || (wf.primary.provider === 'claude' && claudeTransport === 'cli');
       if (turnClusterId && turnResearchDirector) {
         const plan = await clusterPlanBridge.readClusterPlan(turnClusterId).catch(() => null);
         turnClusterPlan = plan?.body;
@@ -2573,7 +2591,7 @@ export async function handleUserMessage(
         // member mail every turn, as ids, states and counts only (no
         // member-written text; see clusterOpenWork.ts). An unreadable board
         // leaves the block out.
-        const openWorkTasks = turnClusterTaskBoardAttached && isClusterDirectorRole(turnClusterRole)
+        const openWorkTasks = turnClusterTaskBoardAttached && isClusterDirectorRole(turnClusterRole) && !leanContext
           ? await loadClusterBoardTasks(turnClusterId).catch(() => null)
           : null;
         const openWorkMail = openWorkTasks
@@ -2595,7 +2613,7 @@ export async function handleUserMessage(
         turnOpenWork = openWorkTasks ? buildDirectorOpenWork(openWorkTasks, openWorkMail) : undefined;
         turnClusterProgressDoctrine = joinClusterDoctrines(
           buildClusterDirectorDoctrine(turnClusterRole),
-          turnOpenWork,
+          openWorkInUserTurn ? undefined : turnOpenWork,
           buildProgressDoctrine(
             clusterStore.getProgressTracking(turnClusterId),
             !!turnClusterPlan && turnClusterPlan.trim().length > 0,
@@ -2615,7 +2633,8 @@ export async function handleUserMessage(
         if (clusterAccessMode === 'standard') {
           finalSystemPrompt = buildLocalClusterSystemPrompt({
             base: finalSystemPrompt,
-            clusterPlan: turnClusterPlan,
+            // OpenRouter is sent the plan with the turn's message (below).
+            clusterPlan: wf.primary.provider === 'openrouter' ? undefined : turnClusterPlan,
             clusterRole: turnResearchDirector ? `${turnClusterRole ?? ''}\n\n${researchDirectorDoctrine()}`.trim() : turnClusterRole,
             clusterEfficiencyDoctrine: turnClusterEfficiencyDoctrine,
             clusterProgressDoctrine: turnClusterProgressDoctrine,
@@ -2625,6 +2644,38 @@ export async function handleUserMessage(
           finalSystemPrompt = finalSystemPrompt
             ? `${doctrine}\n\n${turnClusterEfficiencyDoctrine}\n\n${finalSystemPrompt}`
             : `${doctrine}\n\n${turnClusterEfficiencyDoctrine}`;
+        }
+      }
+
+      // Context that rides the turn's message. OpenRouter gets the plan note
+      // and the shared plan here when the history it replays holds no copy of
+      // this revision (first turn, a change, after a compaction), and records
+      // what it added so the next request replays this turn as it was sent.
+      {
+        const turnContext: string[] = [];
+        let planDigest: string | undefined;
+        let noteDigest: string | undefined;
+        const digestOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+        const planNote = wf.primary.provider === 'openrouter' ? planPrefix.trim() : '';
+        if (planNote) {
+          const digest = digestOf(planNote);
+          const held = openrouterReplayed?.findLast((event): event is import('@arco/shared').TurnContextMessage => event.type === 'turn_context' && typeof event.noteDigest === 'string');
+          if (held?.noteDigest !== digest) { turnContext.push(planNote); noteDigest = digest; }
+        }
+        if (wf.primary.provider === 'openrouter' && turnClusterId && !textOnlyMember && !leanContext && clusterAccessMode === 'standard' && turnClusterPlan && turnClusterPlan.trim().length > 0) {
+          const digest = digestOf(turnClusterPlan);
+          const held = openrouterReplayed?.findLast((event): event is import('@arco/shared').TurnContextMessage => event.type === 'turn_context' && typeof event.planDigest === 'string');
+          if (held?.planDigest !== digest) {
+            turnContext.push(`--- Shared cluster plan (current copy; it replaces any earlier copy in this conversation) ---\n${turnClusterPlan.trimEnd()}`);
+            planDigest = digest;
+          }
+        }
+        if (openWorkInUserTurn && turnOpenWork) turnContext.push(turnOpenWork);
+        if (openrouterMailNotice) turnContext.push(openrouterMailNotice);
+        if (turnContext.length > 0) {
+          const content = turnContext.join('\n\n');
+          promptWithPlan = `${promptWithPlan}\n\n${content}`;
+          if (wf.primary.provider === 'openrouter') broadcastWorkflow(workflowId, { type: 'turn_context', workflowId, content, ...(planDigest ? { planDigest } : {}), ...(noteDigest ? { noteDigest } : {}) });
         }
       }
 
@@ -3153,7 +3204,7 @@ export async function handleUserMessage(
       }
       if (replyToPeers.length > 0 && textOnlyClusterId && !outcome.error && ownsBusy(wf, busyToken) && replyText.trim()) {
         await routeTextOnlyReply({ workflowId, clusterId: textOnlyClusterId, senders: replyToPeers, reply: replyText,
-          memberName: clusterStore.displayNameFor(workflowId), chainDepth: replyChainDepth, broadcast: broadcastWorkflow })
+          memberName: clusterStore.displayNameFor(workflowId), chainDepth: replyChainDepth, cwd: incognito ? undefined : cwd, broadcast: broadcastWorkflow })
           .catch((err) => console.error(`[arco] [${workflowId.slice(0, 8)}] reply to peers failed:`, err));
       }
       lastTurnErrored = !!outcome.error;

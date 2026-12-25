@@ -240,6 +240,20 @@ export interface PeerMessageSentMessage {
   chainDepth?: number;
 }
 
+// Text Arco added to the end of a turn's message for the model: the shared
+// cluster plan when it is new or changed, and the Director's open-work list.
+// History replay puts it back in the same place, so a provider that caches an
+// unchanged prefix (OpenRouter) is sent the earlier turns as they were.
+export interface TurnContextMessage {
+  type: 'turn_context';
+  workflowId: string;
+  content: string;
+  // Digest of the shared plan copy in `content`, when it holds one.
+  planDigest?: string;
+  // Digest of the tab's plan note in `content`, when it holds one.
+  noteDigest?: string;
+}
+
 export interface PeerMessageReceivedMessage {
   type: 'peer_message_received';
   workflowId: string;       // recipient's workflow

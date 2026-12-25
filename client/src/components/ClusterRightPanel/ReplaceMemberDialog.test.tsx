@@ -33,13 +33,23 @@ test('REPLACE lists OpenRouter, starts from the saved request options and sends 
     const cluster = { clusterId: 'cluster', members: [member], autoCompaction: null };
     await act(async () => root.render(createElement(ReplaceMemberDialog, { cluster: cluster as never, member: member as never, onClose() {} })));
     await act(async () => useAppStore.setState({ jobs: { old: { id: 'old', messages: [], reviews: [], handoffs: [], config: { name: 'aion', primaryProvider: 'openrouter', primaryModel: 'vendor/writer', primaryEffort: 'medium',
-      openrouterParams: { temperature: 0.8, min_p: 0.1, repetition_penalty: 1.1, frequency_penalty: 0.2, disableTools: true } } } } } as never));
+      openrouterParams: { temperature: 0.8, min_p: 0.1, repetition_penalty: 1.1, frequency_penalty: 0.2 } } } } } as never));
 
     const provider = doc.querySelector('select[data-help="cluster.replace.provider"]') as HTMLSelectElement;
     assert.equal(provider.value, 'openrouter');
     assert.ok([...provider.options].some((option) => option.value === 'openrouter'));
     assert.deepEqual(['Temperature', 'Min P', 'Repetition penalty', 'Frequency penalty'].map((label) => field(label).value), ['0.8', '0.1', '1.1', '0.2']);
-    assert.equal((doc.querySelector('[data-testid="openrouter-params"] input[type="checkbox"]') as HTMLInputElement).checked, true);
+    // Turning Text-only on turns Lean context on; after that each changes alone.
+    const box = (label: string) => doc.querySelector(`input[aria-label="OpenRouter ${label}"]`) as HTMLInputElement;
+    assert.deepEqual([box('Text-only').checked, box('Lean context').checked], [false, false]);
+    await act(async () => box('Text-only').click());
+    assert.deepEqual([box('Text-only').checked, box('Lean context').checked], [true, true]);
+    await act(async () => box('Lean context').click());
+    assert.deepEqual([box('Text-only').checked, box('Lean context').checked], [true, false]);
+    await act(async () => box('Text-only').click());
+    await act(async () => box('Lean context').click());
+    assert.deepEqual([box('Text-only').checked, box('Lean context').checked], [false, true]);
+    await act(async () => box('Text-only').click());
 
     // Typed, not blurred, then submitted. A half-typed number stays as typed.
     const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
@@ -52,7 +62,7 @@ test('REPLACE lists OpenRouter, starts from the saved request options and sends 
     await act(async () => { submit.click(); await new Promise((resolve) => setTimeout(resolve, 50)); });
     assert.equal(sent.length, 1);
     assert.equal(sent[0].type, 'cluster_member_replace');
-    assert.deepEqual(sent[0].openrouterParams, { temperature: 1.2, min_p: 0.1, repetition_penalty: 1.1, frequency_penalty: 0.2, disableTools: true });
+    assert.deepEqual(sent[0].openrouterParams, { temperature: 1.2, min_p: 0.1, repetition_penalty: 1.1, frequency_penalty: 0.2, disableTools: true, leanContext: true });
   } finally {
     await act(async () => root.unmount());
   }
