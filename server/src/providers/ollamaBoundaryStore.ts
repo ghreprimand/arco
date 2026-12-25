@@ -15,6 +15,9 @@ export interface OllamaBoundary {
   digest: string;
   summary: string;
   foldedCount: number;
+  // Byte budget of the replay seed. Absent on boundaries saved before rolling
+  // recaps; those replay in the original unbounded-input format.
+  continuityBudget?: number;
 }
 
 function pathFor(cwd: string, workflowId: string): string {
@@ -30,7 +33,8 @@ function valid(x: unknown, workflowId: string, projectDigest: string): x is Olla
   return b.version === 2 && b.workflowId === workflowId && b.projectDigest === projectDigest && Number.isSafeInteger(b.sessionEpoch) && b.sessionEpoch >= 0
     && Number.isSafeInteger(b.throughSeq) && b.throughSeq > b.sessionEpoch && /^[a-f0-9]{64}$/.test(b.digest)
     && typeof b.summary === 'string' && b.summary.length > 0 && b.summary.length <= 1024 * 1024
-    && Number.isSafeInteger(b.foldedCount) && b.foldedCount > 0;
+    && Number.isSafeInteger(b.foldedCount) && b.foldedCount > 0
+    && (b.continuityBudget === undefined || (Number.isSafeInteger(b.continuityBudget) && b.continuityBudget > 0 && b.continuityBudget <= 64_000));
 }
 export function readOllamaBoundary(cwd: string, workflowId: string): OllamaBoundary | null {
   try {

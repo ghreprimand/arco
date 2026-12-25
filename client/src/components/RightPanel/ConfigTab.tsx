@@ -2581,7 +2581,7 @@ function OllamaCompactionSection() {
         </label>
       </div>
       <div style={{ fontSize: '10px', color: 'var(--color-fg-muted)', fontFamily: 'var(--font-body)', lineHeight: 1.5, marginTop: '8px' }}>
-        Summaries use the utility model{utilityModel ? <> (<code>{utilityModel}</code>)</> : ' (none set: falls back to a deterministic digest)'} for higher fidelity. Set one in Settings &gt; Providers and models &gt; Sign-in, accounts and local endpoints, field OLLAMA COMPACTION UTILITY MODEL. WARN only flags context near the threshold; THRESHOLD triggers the cut; KEEP LAST messages stay verbatim.
+        Summaries use the utility model{utilityModel ? <> (<code>{utilityModel}</code>)</> : ' (none set: falls back to a deterministic digest)'} for higher fidelity. Set one in Settings &gt; Providers and models &gt; Sign-in, accounts and local endpoints, field OLLAMA COMPACTION UTILITY MODEL. WARN only flags context near the threshold; THRESHOLD triggers the cut; KEEP LAST messages stay verbatim while they fit, and Agent tabs keep fewer when they fill the window.
       </div>
     </div>
   );

@@ -230,7 +230,7 @@ export const composerHelp: Record<string, HelpEntry> = {
         </p>
       <p>Ollama Agent compacts on click if idle and shows progress in the tab. After it saves the recap,
         the tab shows estimated history before and after. If the window is unknown, check the model&apos;s context setting or host, then click <C>COMPACT</C> again.
-        If the cut cannot keep its earlier recap and instructions or recent messages fill the window, use <C>HANDOFF</C> to continue with a shorter recap.
+        Repeated compactions roll earlier recaps into one bounded recap, and when recent messages fill the window Arco keeps fewer of them, so COMPACT still frees room. Use <C>HANDOFF</C> for a fresh session with a higher-fidelity summary.
         Ollama Chat compacts on the next message.</p>
       <p>For Cursor, STOP during compression finishes its cancellation wait when compression settles. A later turn is not affected by the old cancellation timer.</p>
       <p>For Gemini, any context in the COMPACT notice was measured during the command. Check the context meter after the next ordinary Gemini turn for retained usage.</p>

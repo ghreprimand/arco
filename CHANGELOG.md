@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Keep Ollama Agent compaction working in long conversations. Repeated COMPACT and auto-compaction now roll earlier recaps and older operator messages into one bounded recap instead of refusing at 16 KB, keep fewer recent messages when they fill the window, summarize a history that already exceeds the window in chunks, and retry automatic compaction after another completed turn.
+
 - Use OpenRouter models in Arco with an API key. Save, test or clear the key in Settings > Providers & models > OPENROUTER or in Connections; it is kept in Arco's protected sign-in file and is never shown again. Search the OpenRouter catalog, pin the models you use, or type any model slug. OpenRouter works in Agent tabs, Chat tabs with WEB, clusters, reviews, Compare, Research, Handoff and Spawn, and several tabs or members run at the same time. It is not available for the utility agent, the Smart AUTO-PICKUP evaluator, Voice Computer mode or ISOLATED members.
 
 - Pay less for long OpenRouter conversations. Arco sends the conversation in a fixed order with cache markers so vendors that cache prompts can reuse it, and USAGE shows cached input tokens and the reported cost. COMPACT and automatic compaction save a summary that later turns send in place of the older history; the conversation on screen is not changed.

@@ -3,7 +3,7 @@ import { prepareLocalFileContext, rememberLocalAttachments, rememberLocalToolMed
 import { LocalMcp } from './localMcp.js';
 import { prepareProviderAttachments, ollamaVisionMessages, type ProviderImage } from './providerFileContent.js';
 import { TRANSCRIPT_JSON_HEADER } from './renderedTranscript.js';
-import { compactDurableOllama } from './ollamaDurableCompaction.js';
+import { compactDurableOllama, fitRecap, rollingRecapFraming } from './ollamaDurableCompaction.js';
 import { projectOllamaHistory } from './ollamaExecutionHistory.js';
 import { renderTranscript } from '../primitives/exportContext.js';
 import { parseComputerHistory } from '../voice/history.js';
@@ -1683,12 +1683,15 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     const window = effectiveNumCtx(this.config.ollamaParams, showMeta);
     if (this.abortController?.signal.aborted || !ollamaReplay.stillOwner()) return;
     const vision = showMeta.capabilities?.includes('vision') === true;
+    const signal = this.abortController?.signal ?? new AbortController().signal;
+    const emit = (notice: string) => this.emit('system_notice', notice);
     await compactDurableOllama({
       messages: messages as CompactMessage[], context: ollamaReplay, cwd, workflowId, config, window,
       parse: (text) => parseRenderedTranscript(text) as CompactMessage[],
       estimate: (stack) => estimatePromptTokens({ messages: ollamaVisionMessages(stack as OllamaChatMessage[], vision), tools }),
-      summarize: (older, continuity) => this.produceCompactionSummary(older, config, continuity),
-      emit: (notice) => this.emit('system_notice', notice), signal: this.abortController?.signal,
+      summarize: (older, continuity, recapBudget) => this.summarizeHistory(older, config, continuity, recapBudget, signal, emit, 'Ollama auto-compaction'),
+      consolidate: (recap, budget) => this.consolidateRecap(recap, budget, config, signal, emit),
+      emit, signal: this.abortController?.signal,
     });
   }
 
@@ -1726,14 +1729,19 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
       messages, context: ollamaReplay, cwd, workflowId, config, window, projected,
       parse: parseRenderedTranscript,
       estimate: stack => stack.length ? estimatePromptTokens({ messages: ollamaVisionMessages(stack as OllamaChatMessage[], vision) }) : 0,
-      summarize: (older, continuity, recapBudget) => this.summarizeSettledHistory(older, config, continuity, recapBudget, signal, emit),
+      summarize: (older, continuity, recapBudget) => this.summarizeHistory(older, config, continuity, recapBudget, signal, emit, 'Ollama manual compaction'),
+      consolidate: (recap, budget) => this.consolidateRecap(recap, budget, config, signal, emit),
       forced: true, settled: true, emit, signal,
     });
   }
 
-  private async summarizeSettledHistory(
+  // Manual COMPACT and turn-start auto-compaction summarize folded history in
+  // bounded chunks, oldest first, so a prefix larger than the window still
+  // folds. When the pieces outgrow the recap budget they are rolled into one
+  // recap (utility model, else deterministic fitting) and summarizing goes on.
+  private async summarizeHistory(
     older: CompactMessage[], config: CompactionConfig, continuity: string, recapBudget: number,
-    signal: AbortSignal, emit: (notice: string) => void,
+    signal: AbortSignal, emit: (notice: string) => void, label: string,
   ): Promise<{ text: string; source: string } | null> {
     // Keep room for the pinned input records and prior recap in utility jobs.
     // Process oversized individual messages in order as well as long histories.
@@ -1743,19 +1751,24 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
     let count = 0;
     let source = '';
     let recap = '';
-    let recapBytes = 0;
+    let rolled = false;
     const flush = async (): Promise<boolean> => {
       if (signal.aborted) return false;
       if (!chunk.length) return true;
       count++;
-      if (count === 1 || count % 10 === 0) emit(`Ollama manual compaction: summarizing history chunk ${count}.`);
+      if (count === 1 || count % 10 === 0) emit(`${label}: summarizing history chunk ${count}.`);
       const next = await this.produceCompactionSummary(chunk, config, continuity, signal, emit);
+      if (signal.aborted) return false;
+      recap = recap ? recap + '\n\n' + next.text : next.text;
       // Count escaped bytes because the saved recap is a JSON string in the
-      // replay seed. Keep every piece in order or leave the boundary alone.
-      const piece = recap ? '\n\n' + next.text : next.text;
-      recapBytes += Buffer.byteLength(JSON.stringify(piece), 'utf8') - 2;
-      if (recapBytes > recapBudget) return false;
-      recap += piece;
+      // replay seed. Roll to half the budget so later pieces still fit.
+      if (Buffer.byteLength(JSON.stringify(recap), 'utf8') - 2 > recapBudget) {
+        const half = Math.floor(recapBudget / 2);
+        rolled = true;
+        const merged = await this.consolidateRecap(recap, half, config, signal, emit);
+        if (signal.aborted) return false;
+        recap = fitRecap(merged ?? recap, half);
+      }
       if (!source) source = next.source;
       else if (source !== next.source) source = 'utility model and deterministic digest';
       chunk = [];
@@ -1780,7 +1793,25 @@ export class OllamaWorkerProcess extends EventEmitter implements ProviderProcess
       chunk.push(message);
       bytes += cost;
     }
-    return await flush() ? { text: recap, source } : null;
+    return await flush() ? { text: recap, source: rolled ? `${source}, rolled into one bounded recap` : source } : null;
+  }
+
+  // Merge an over-budget recap into one with the utility model. Null when no
+  // utility model is configured or the call fails; the caller fits the text.
+  private async consolidateRecap(
+    recap: string, budget: number, config: CompactionConfig, signal: AbortSignal, emit: (notice: string) => void,
+  ): Promise<string | null> {
+    if (signal.aborted) return null;
+    try {
+      if (!resolveUtilityConfig((await readSettings()).ollama)) return null;
+      const text = await runUtilitySummaryJob({
+        messages: [{ role: 'user', content: fitRecap(recap, 20_000) }],
+        framing: rollingRecapFraming(budget),
+        maxTokens: Math.max(128, Math.min(config.summaryMaxTokens * 2, 4096, Math.floor(budget / 3))),
+        onNotice: emit, signal,
+      });
+      return text?.trim() || null;
+    } catch { return null; }
   }
 
   // Request-only compaction for Ollama Chat. Kept before the routing loop.
