@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+## v0.2.13 - 2026-12-25
+
 - Find every scratch control in one place. The in-app manual has a new Scratch folders section covering MEASURE SCRATCH, Inspect scratch, EMPTY SCRATCH, EMPTY CLOSED SCRATCH, KEEP and the Git warning, and the help for those controls opens it. The manual also explains links inside inline code, `#L10-L20` fragments and the Strata engine update filter. The storage document is now a Storage and scratch guide, and the README is shorter, with links to the detailed docs.
 
 ## v0.2.12 - 2026-12-25
