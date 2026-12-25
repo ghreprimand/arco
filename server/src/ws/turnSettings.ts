@@ -4,7 +4,7 @@
 // every other transport. Pinned by turnSettings.test.ts; handleUserMessage in
 // turnEngine.ts reads the settings files and passes them in.
 
-import { effectiveCodexTransport, resolveAutoCompactionPolicy, resolveOutputStyle, type AutoCompactionPolicy, type WorkflowConfig } from '@arco/shared';
+import { effectiveCodexTransport, resolveAutoCompactionPolicy, resolveOutputStyle, sanitizeOpenRouterParams, type AutoCompactionPolicy, type WorkflowConfig } from '@arco/shared';
 
 // Claude Native compacts inside a long turn at this share of the context
 // window when the tab and its cluster leave auto-compaction on Provider.
@@ -29,7 +29,7 @@ export interface TurnSettingsInput {
   config: Pick<WorkflowConfig,
     'kind' | 'voiceOperator' | 'codexTransport' | 'claudeTransport' | 'ultracode' | 'claudeNativeCompact' | 'claudeNativeForceInterleavedThinkingBeta'
     | 'nativeSubagents' | 'claudeNativeThinkingDisplay' | 'efficiencyToolFilter' | 'efficiencyFactForce' | 'efficiencyConfigProtection'
-    | 'efficiencySandbox' | 'reviewSafeMode' | 'outputStyle' | 'goal' | 'ollamaParams'>;
+    | 'efficiencySandbox' | 'reviewSafeMode' | 'outputStyle' | 'goal' | 'ollamaParams' | 'openrouterParams'>;
   // The merged settings files (null when they could not be read).
   cascade: { codex?: { transport?: string }; claude?: { transport?: string } } | null;
   isolatedMember: boolean;
@@ -52,6 +52,7 @@ export interface TurnSettings {
   outputStyle: import('@arco/shared').OutputStyle;
   goal: string | undefined;
   ollamaParams: Record<string, unknown> | undefined;
+  openrouterParams: import('@arco/shared').OpenRouterParams | undefined;
 }
 
 export function resolveTurnSettings({ provider, config, cascade, isolatedMember, primitive }: TurnSettingsInput): TurnSettings {
@@ -91,5 +92,7 @@ export function resolveTurnSettings({ provider, config, cascade, isolatedMember,
     goal: isolatedMember ? undefined : config.goal,
     // Only the Ollama request builder reads the param preset.
     ollamaParams: provider === 'ollama' ? config.ollamaParams : undefined,
+    // Sampling options and text-only mode, sanitized again at the request.
+    openrouterParams: provider === 'openrouter' ? sanitizeOpenRouterParams(config.openrouterParams) : undefined,
   };
 }

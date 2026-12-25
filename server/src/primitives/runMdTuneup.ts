@@ -143,7 +143,7 @@ export interface MdTuneupHandle {
 const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob'];
 
 function toolsFor(provider: ProviderName): string[] | undefined {
-  if (provider === 'claude' || provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek')) {
+  if (provider === 'claude' || provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || provider === 'openrouter') {
     return READ_ONLY_TOOLS;
   }
   return undefined;

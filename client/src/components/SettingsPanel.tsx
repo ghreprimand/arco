@@ -23,6 +23,7 @@ import { useRecallStore } from '../stores/recallStore';
 import { ClaudeNativeAccounts } from './ClaudeNativeAuthRow';
 import type { AuthStatus, AuthStatusByProvider, AuthLoginTarget, LoginSessionTarget, AuthLoginResult, ArcoSettings, ProviderName, ModelName, EffortLevel, ProviderAccountProfile, DiscoveredEndpoint, EndpointDiscoverResponse } from '@arco/shared';
 import { activeProjectCwd } from '../utils/activeProject';
+import { OpenRouterControls } from './OpenRouterControls';
 import { RunAsPicker, type RunAsSelection } from './RunAsPicker';
 import { LoginCommand } from './LoginCommand';
 import { LoginFlow } from './LoginFlow';
@@ -215,6 +216,7 @@ export function SettingsPanel({ onClose }: Props) {
         lmstudio: settings?.enabledProviders.lmstudio !== false,
         strata: settings?.enabledProviders.strata !== false,
         deepseek: settings?.enabledProviders.deepseek !== false,
+        openrouter: settings?.enabledProviders.openrouter !== false,
         cursor: settings?.enabledProviders.cursor !== false,
         'antigravity-cli': settings?.enabledProviders['antigravity-cli'] === true,
         [provider]: !current,
@@ -820,16 +822,16 @@ export function SettingsPanel({ onClose }: Props) {
             ENABLED PROVIDERS
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px' }}>
-            {(['claude',  'codex', 'cursor', 'antigravity-cli', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek'] as ProviderName[]).map((p) => {
+            {(['claude',  'codex', 'cursor', 'antigravity-cli', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'] as ProviderName[]).map((p) => {
               const enabled = on(p);
               const label = p === 'claude' ? 'CLAUDE'
                 : p === 'codex' ? 'CODEX'
                 : p === 'cursor' ? 'CURSOR'
                 : p === 'antigravity-cli' ? 'ANTIGRAVITY CLI'
                 : p === 'ollama' ? 'OLLAMA'
-                : p === 'deepseek' ? 'XOLOTL' : p === 'strata' ? 'STRATA' : p === 'lmstudio' ? 'LM STUDIO'
+                : p === 'deepseek' ? 'XOLOTL' : p === 'strata' ? 'STRATA' : p === 'lmstudio' ? 'LM STUDIO' : p === 'openrouter' ? 'OPENROUTER'
                 : 'LLAMA.CPP';
-              const sub = p === 'ollama'
+              const sub = p === 'openrouter' ? 'Hosted API for many vendors: Agent, Chat, clusters and reviewers (API key)' : p === 'ollama'
                 ? 'Local worker provider: reserved use per the catalog'
                 : p === 'llamacpp'
                   ? 'Local worker provider: manual model registry, vision-capable'
@@ -1211,6 +1213,7 @@ export function SettingsPanel({ onClose }: Props) {
             {on('deepseek') && (<>
             <DeepSeekControls />
             </>)}
+            {on('openrouter') && <div id="settings-openrouter"><OpenRouterControls /></div>}
             {on('strata') && (<>
             <div data-help="settings.strata-endpoint" style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '10px 14px', border: '1px solid var(--color-border-hairline)', borderRadius: '4px', background: 'var(--color-bg-sunken)' }}>
               <label htmlFor="strata-endpoint" className="display-font" style={{ fontSize: '10px', letterSpacing: '2px', color: 'var(--color-accent-primary-dim)' }}>

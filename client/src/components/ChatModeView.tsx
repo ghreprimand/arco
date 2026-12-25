@@ -36,7 +36,7 @@ const MAX_INPUT_HEIGHT_PX = 200;
 // Client mirror of the server's CHAT_WEB_PROVIDERS (server/src/chatMode.ts).
 // Only these transports have a web tool Arco can arm per turn — the rest
 // stay offline, and the header says so rather than showing a dead toggle.
-const WEB_CAPABLE: ReadonlySet<ProviderName> = new Set<ProviderName>(['claude', 'codex', 'cursor', 'ollama', 'strata', 'deepseek']);
+const WEB_CAPABLE: ReadonlySet<ProviderName> = new Set<ProviderName>(['claude', 'codex', 'cursor', 'ollama', 'strata', 'deepseek', 'openrouter']);
 
 // Stable empty reference — a fresh `[]` from the selector would re-render on
 // every store tick (Zustand compares with Object.is).
@@ -385,6 +385,7 @@ export function ChatModeView({ job, onRenameWorkflow, onSend, onCancel, onLoadEa
 
 function modelLabel(provider: ProviderName, id: string, catalogs: ReturnType<typeof useModelCatalogs>): string {
   if (provider === 'deepseek') return catalogs.deepseekLabels?.[id] ?? id;
+  if (provider === 'openrouter') return catalogs.openrouterLabels?.[id] ?? id;
   if (provider === 'strata') return catalogs.strataLabels?.[id] ?? id;
   if (provider === 'claude') return claudeModelLabel(id, catalogs.claude);
   if (provider === 'codex') return catalogs.codex?.models?.find((m) => m.id === id)?.displayName ?? id;

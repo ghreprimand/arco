@@ -113,7 +113,7 @@ Before finalizing your verdict, walk through this checklist:
 A PASS verdict means you used the tools and nothing came back wrong. If you only read the diff, the right verdict is MINOR with "did not verify against the tree" as the justification.`;
 
 export function buildFraming(provider: ProviderName): string {
-  if (provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek')) {
+  if (provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || provider === 'openrouter') {
     return BASE_FRAMING + LOCAL_REVIEWER_ADDENDUM;
   }
   return BASE_FRAMING;
@@ -247,7 +247,7 @@ export function runReviewer(
       tools: leg.provider === 'claude' ? READ_ONLY_CLAUDE_TOOLS
            : leg.provider === 'ollama' ? READ_ONLY_OLLAMA_TOOLS
            : leg.provider === 'llamacpp' ? READ_ONLY_LLAMACPP_TOOLS
-           : (leg.provider === 'lmstudio' || (leg.provider === 'strata' || leg.provider === 'deepseek')) ? READ_ONLY_LMSTUDIO_TOOLS
+           : (leg.provider === 'lmstudio' || (leg.provider === 'strata' || leg.provider === 'deepseek') || leg.provider === 'openrouter') ? READ_ONLY_LMSTUDIO_TOOLS
            : undefined,
     };
     return ctx.manager.spawn(

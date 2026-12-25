@@ -758,6 +758,11 @@ export interface AuthStatus {
   orgName?: string;
   apiProvider?: string;
   error?: string;
+  // OpenRouter: where the API key comes from. The key is never sent.
+  keySource?: 'stored' | 'env' | 'none';
+  // OpenRouter: installedModels is the pinned list (true) or the whole live
+  // catalog because nothing is pinned yet (false).
+  modelsPinned?: boolean;
   // Cursor: a token is stored but Cursor rejected it; the UI offers "Sign in again".
   signInRejected?: boolean;
   // Codex default sign-in, independent of any configured profiles.
@@ -818,6 +823,9 @@ export interface AuthStatusByProvider {
   // operator runs `cursor-agent login` once.
   cursor: AuthStatus;
   'antigravity-cli'?: AuthStatus;
+  // OpenRouter: loggedIn == an API key is stored or set in the environment.
+  // The key itself never leaves the server; `keySource` says where it is.
+  openrouter?: AuthStatus;
 }
 
 // Fired on WS connect when the server has detected one or more CLI help

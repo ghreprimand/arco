@@ -76,6 +76,8 @@ readPlan
 import { PreviewAutoDetect } from '../previewAutoDetect.js';
 import { PrimaryBackgroundTracker } from '../primaryBackgroundTracker.js';
 import { renderTranscript,summarizePriorTurns } from '../primitives/exportContext.js';
+import { projectOpenRouterHistory, readOpenRouterBoundary } from '../providers/openrouterHistory.js';
+import { renderOpenRouterTranscript } from '../providers/openrouterCompaction.js';
 import { runPrimaryTurn,type PrimaryConfig } from '../primitives/seedWorker.js';
 import { newSkillActivityEmitter, emitDeliveredSkills, type ActivitySkill, type KnownSkill } from '../skillActivity.js';
 import { ollamaContextUsage } from '../providers/ollamaTokens.js';
@@ -98,6 +100,8 @@ import {
 buildLocalClusterSystemPrompt,
 withLocalTurnWaitInstructions,
 LLAMACPP_PRIMARY_SYSTEM_PROMPT,
+OPENROUTER_PRIMARY_SYSTEM_PROMPT,
+OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT,
 OLLAMA_PRIMARY_SYSTEM_PROMPT,
 withPreviewNudge
 } from '../server/prompts.js';
@@ -707,7 +711,7 @@ export function revokeBusy(wf: WorkflowState): void {
   if (wasQueued || compact) {
     const workflowId = [...workflows].find(([, current]) => current === wf)?.[0];
     if (workflowId) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId,
-      content: 'Ollama manual compaction cancelled. Click COMPACT again to retry.' });
+      content: `${wf.primary.provider === 'openrouter' ? 'OpenRouter' : 'Ollama manual'} compaction cancelled. Click COMPACT again to retry.` });
   }
   lastBusyClaim.set(wf, ++busyClaimSeq);
   busyRevocations.set(wf, (busyRevocations.get(wf) ?? 0) + 1);
@@ -952,7 +956,7 @@ export async function autoHandoffAvailableFor(workflowId: string, wf: WorkflowSt
 }
 
 export function freshAutoCompactionPercent(provider: string, transport: string, outcome: { error?: string; lastPromptTokens?: number; modelContextWindow?: number; freshContextWindow?: number }): number | undefined {
-  if (outcome.error || !(provider === 'antigravity-cli' || (provider === 'claude' && transport === 'native') || (provider === 'codex' && transport === 'appserver'))) return undefined;
+  if (outcome.error || !(provider === 'antigravity-cli' || provider === 'openrouter' || (provider === 'claude' && transport === 'native') || (provider === 'codex' && transport === 'appserver'))) return undefined;
   const numerator = outcome.lastPromptTokens;
   const denominator = provider === 'codex' ? outcome.freshContextWindow : outcome.modelContextWindow;
   if (typeof numerator !== 'number' || !Number.isFinite(numerator) || numerator <= 0 || typeof denominator !== 'number' || !Number.isFinite(denominator) || denominator <= 0) return undefined;
@@ -972,7 +976,8 @@ export async function maybeAutoCompactPolicy(
   if (!policy.enabled || !reading || !Number.isFinite(reading.percent) || reading.percent < 0 || wf.busy || isChatWorkflow(wf.config)) return false;
   if (reading.provider !== wf.primary.provider || reading.sessionId !== wf.primarySessionId) return false;
   const gemini = reading.provider === 'antigravity-cli';
-  if (reading.provider !== 'claude' && reading.provider !== 'codex' && !gemini) return false;
+  // OpenRouter has no provider session: its conversation is the saved events.
+  if (reading.provider !== 'claude' && reading.provider !== 'codex' && reading.provider !== 'openrouter' && !gemini) return false;
   if ((reading.provider === 'codex' || gemini) && !reading.sessionId) return false;
   const isFencedGemini = () => {
     const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
@@ -2057,7 +2062,7 @@ export async function handleUserMessage(
   const {
     codexTransport, ultracode, claudeTransport, claudeNativeCompact, claudeNativeForceInterleavedThinkingBeta,
     claudeNativeThinkingDisplay, nativeSubagents, efficiencyToolFilter, efficiencyFactForce, efficiencyConfigProtection,
-    efficiencySandbox, reviewSafeMode, outputStyle, goal, ollamaParams,
+    efficiencySandbox, reviewSafeMode, outputStyle, goal, ollamaParams, openrouterParams,
   } = resolveTurnSettings({ provider: wf.primary.provider, config: wf.config, cascade, isolatedMember, primitive });
   // In-turn compaction follows the tab's or cluster's auto-compaction policy
   // (the plan-review step, a Chat-style request, leaves it off below).
@@ -2215,7 +2220,8 @@ export async function handleUserMessage(
       // pending). Static text — no timestamps or random ids — so the prefix
       // cache hits cleanly across turns.
       let ollamaReplay: import('@arco/shared').WorkerConfig['ollamaReplay'];
-      const retainLocalFiles = ['ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek'].includes(wf.primary.provider);
+      const retainLocalFiles = ['ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'].includes(wf.primary.provider);
+      let openrouterCompactSummary: string | undefined;
       let priorFiles: import('@arco/shared').WorkerConfig['priorFiles'] = retainLocalFiles || chatMode ? [] : undefined;
       let primaryAppendSystemPrompt: string | undefined;
       let primarySystemPrompt: string | undefined;
@@ -2290,6 +2296,25 @@ export async function handleUserMessage(
           if (rendered) primaryAppendSystemPrompt = rendered;
         } catch (err) {
           console.error(`[arco] [${workflowId.slice(0, 8)}] ollama transcript build failed:`, err);
+        }
+      } else if (wf.primary.provider === 'openrouter') {
+        // OpenRouter bills cached input at a fraction of fresh input, and a
+        // cache only matches an unchanged prefix. So the replay is the saved
+        // turns in order and nothing else: no recomputed prior-turn digest in
+        // front (it would change the first message every turn), no rotating
+        // file records. After a compaction it is the saved summary followed by
+        // the turns since, which is append-only again.
+        primarySystemPrompt = chatMode ? chatSystemPrompt(chatWeb)
+          : openrouterParams?.disableTools ? OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT : OPENROUTER_PRIMARY_SYSTEM_PROMPT;
+        try {
+          const events = priorIncognitoEvents ?? await replayWorkflowEvents(cwd, workflowId, 0);
+          priorFiles = projectLocalFileReferences(events, cwd, chatMode);
+          const history = projectOpenRouterHistory(events, incognito ? null : readOpenRouterBoundary(cwd, workflowId), chatMode);
+          openrouterCompactSummary = history.boundary?.summary;
+          const rendered = renderOpenRouterTranscript(history.events, chatMode);
+          if (rendered) primaryAppendSystemPrompt = rendered;
+        } catch (err) {
+          console.error(`[arco] [${workflowId.slice(0, 8)}] openrouter transcript build failed:`, err);
         }
       } else if (wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || (chatMode && wf.primary.provider === 'cursor')) {
         // M13 — LM Studio reuses llama.cpp's transcript-rebuild path verbatim:
@@ -2450,6 +2475,10 @@ export async function handleUserMessage(
       // turnNotice instead (see above).
       if (peerMessagesPrologue) {
         if (nativeClaudeTurn) turnNoticeParts.push(peerMessagesPrologue);
+        // OpenRouter's appended prompt is its replayed history; text in front
+        // of it would be dropped by the parser. The notice rides the new
+        // message, which also keeps the cached prefix unchanged.
+        else if (wf.primary.provider === 'openrouter') promptWithPlan = `${peerMessagesPrologue}\n\n${promptWithPlan}`;
         else finalAppend = finalAppend ? `${peerMessagesPrologue}\n\n${finalAppend}` : peerMessagesPrologue;
       }
 
@@ -2553,11 +2582,11 @@ export async function handleUserMessage(
         );
       }
 
-      if (!chatMode && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek')) {
+      if (!chatMode && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter')) {
         finalSystemPrompt = withLocalTurnWaitInstructions(finalSystemPrompt, turnClusterRole);
       }
 
-      if (turnClusterId && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek')) {
+      if (turnClusterId && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter')) {
         if (clusterAccessMode === 'standard') {
           finalSystemPrompt = buildLocalClusterSystemPrompt({
             base: finalSystemPrompt,
@@ -2689,7 +2718,7 @@ export async function handleUserMessage(
       // this case so the model stays anchored to what is really on disk.
       const inGenesisCreative = !!genesisSeed && genesisSeed.creative === true;
       if ((inGenesisScratch || inGenesisCreative || genesisSeed?.planOnly) && genesisSeed) {
-        if (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek')) {
+        if (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || wf.primary.provider === 'openrouter') {
           finalSystemPrompt = buildGenesisSystemBlock(genesisSeed, { base: finalSystemPrompt });
         } else {
           const genesisBlock = buildGenesisSystemBlock(genesisSeed);
@@ -2697,7 +2726,7 @@ export async function handleUserMessage(
         }
       }
       if (genesisSeed?.github?.create && genesisSeed.github.visibility === 'public') {
-        if (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek')) {
+        if (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || wf.primary.provider === 'openrouter') {
           finalSystemPrompt = finalSystemPrompt
             ? `${PUBLIC_REPO_SAFETY_SYSTEM_BLOCK}\n\n${finalSystemPrompt}`
             : PUBLIC_REPO_SAFETY_SYSTEM_BLOCK;
@@ -2985,6 +3014,8 @@ export async function handleUserMessage(
           mcpRegistryServers: turnRegistryServers,
           mcpDisallowedTools: turnMcpDisallowedTools,
           ollamaParams,
+          openrouterParams,
+          openrouterCompactSummary,
           ollamaReplay,
           priorFiles,
           fileContextCwd: retainLocalFiles ? cwd : undefined,
@@ -3192,7 +3223,7 @@ export async function handleUserMessage(
             ...est,
           });
         }
-      } else if ((wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') && typeof outcome.lastPromptTokens === 'number' && outcome.modelContextWindow) {
+      } else if ((wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter') && typeof outcome.lastPromptTokens === 'number' && outcome.modelContextWindow) {
         // Use Strata's discovered window and the final call's actual prompt;
         // never count summed tool-loop input as context occupancy.
         const est = promptContextEstimate(outcome.lastPromptTokens, outcome.modelContextWindow, Date.now());

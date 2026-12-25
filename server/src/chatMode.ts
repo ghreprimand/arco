@@ -6,7 +6,7 @@ import { readMeta, workflowConfigFromMeta } from './workflowMeta.js';
 import { arcoHome } from './arcoHome.js';
 
 export const CHAT_PROVIDERS = new Set<ProviderName>([
-  'claude', 'codex', 'cursor', 'antigravity-cli', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek',
+  'claude', 'codex', 'cursor', 'antigravity-cli', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter',
 ]);
 
 // Cursor's CLI has no ephemeral-session switch. llama.cpp is served by a
@@ -22,7 +22,7 @@ export const INCOGNITO_CHAT_PROVIDERS = new Set<ProviderName>([
 // Codex use their provider web surfaces; Ollama gets only Arco's local
 // SearXNG-backed WebSearch/WebFetch pair, also used by Strata. Other
 // transports stay offline and the UI says so.
-export const CHAT_WEB_PROVIDERS = new Set<ProviderName>(['claude', 'codex', 'cursor', 'ollama', 'strata', 'deepseek']);
+export const CHAT_WEB_PROVIDERS = new Set<ProviderName>(['claude', 'codex', 'cursor', 'ollama', 'strata', 'deepseek', 'openrouter']);
 
 // Is web access armed for this chat? Absent `chatWebAccess` means armed for a
 // saved Chat and disarmed for an Incognito one: a search query leaves the

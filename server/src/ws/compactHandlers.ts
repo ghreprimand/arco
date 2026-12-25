@@ -54,6 +54,8 @@ import { armOllamaForceCompact } from '../providers/ollamaForceCompact.js';
 import { resolveProviderAccount } from '../providerAccounts.js';
 import { readSettings } from '../settings.js';
 import * as clusterStore from '../clusterStore.js';
+import { compactOpenRouterHistory } from '../providers/openrouterCompaction.js';
+import { reportCompaction } from '../compactionReport.js';
 
 async function compactOllamaAgent(
   workflowId: string,
@@ -135,6 +137,71 @@ async function compactOllamaAgent(
   }
 }
 
+// OpenRouter: the worker is stateless, so compaction is a request Arco makes
+// by itself while the tab is idle. One tool-free call asks the tab's model for
+// a summary; the summary is saved beside the workflow's events and replaces
+// the history before it on every later turn. The visible transcript stays.
+async function compactOpenRouter(
+  ws: WebSocket, workflowId: string, wf: WorkflowState,
+  claimGuard?: (claim: () => number) => Promise<number | false>, autoDetail?: string, onSuccess?: () => void,
+): Promise<void> {
+  const emit = (content: string) => broadcastWorkflow(workflowId, { type: 'system_notice', workflowId, content });
+  if (wf.busy) {
+    send(ws, { type: 'error', message: 'Agent is busy — wait for the turn to finish, then compact.' });
+    return;
+  }
+  const cwd = workflowCwds.get(workflowId) ?? wf.config.workingDirectory;
+  if (!cwd || wf.config.incognito) {
+    send(ws, { type: 'error', message: 'OpenRouter compaction needs a saved conversation. An Incognito chat keeps none; start a new chat instead.' });
+    return;
+  }
+  const model = wf.primary.model;
+  const abort = new AbortController();
+  const claim = () => { const token = claimBusy(wf, false); trackOllamaCompaction(wf, abort); return token; };
+  const busyToken = claimGuard ? await claimGuard(claim) : claim();
+  if (busyToken === false) return;
+  const stillOwner = () => workflows.get(workflowId) === wf && ownsBusy(wf, busyToken)
+    && wf.primary.provider === 'openrouter' && wf.primary.model === model;
+  const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
+  publishActivity({ kind: 'worker_compaction_started', workflowId, clusterId });
+  broadcastTransient(workflowId, { type: 'primary_turn_started', workflowId, startedAt: Date.now() });
+  void notifyClusterStateForWorkflow(workflowId);
+  emit(`[openrouter] Compacting conversation: asking ${model || 'the model'} for a summary. The transcript above is kept.`);
+  let ok = false;
+  try {
+    const events = await replayEvents(cwd, workflowId, 0);
+    const result = await compactOpenRouterHistory({ cwd, workflowId, model: model ?? '', events, chat: isChatWorkflow(wf.config), stillOwner, signal: abort.signal });
+    if (result.ok) {
+      ok = true;
+      // Characters, not tokens: the next turn reports the real count.
+      const percent = Math.max(0, Math.round((1 - result.afterChars / result.beforeChars) * 100));
+      broadcastWorkflow(workflowId, {
+        type: 'ctx_action', workflowId, action: 'compact', trigger: autoDetail ? 'auto-threshold' : 'operator',
+        detail: `${autoDetail ? `${autoDetail} - ` : ''}Saved OpenRouter summary of ${result.foldedTurns} repl${result.foldedTurns === 1 ? 'y' : 'ies'}`,
+      });
+      emit(`[openrouter] Conversation compacted: ${result.foldedTurns} repl${result.foldedTurns === 1 ? 'y' : 'ies'} summarized, replayed history about ${percent}% shorter. The next turn sends the system prompt, this summary and what follows. The transcript above is unchanged.`);
+      reportCompaction({ workflowId, source: 'openrouter' });
+    } else if (ownsBusy(wf, busyToken)) {
+      emit(`[openrouter] Compact ${result.reason === 'cancelled' ? 'cancelled' : `did not run: ${result.reason}`}. The full history is still sent.${result.reason === 'cancelled' ? '' : ' Use HANDOFF if the context is full.'}`);
+    }
+  } catch (err) {
+    if (ownsBusy(wf, busyToken)) emit(`[openrouter] Compact failed: ${err instanceof Error ? err.message : String(err)}. The full history is still sent.`);
+  } finally {
+    finishOllamaCompaction(wf, abort);
+  }
+  const owned = releaseBusy(wf, busyToken, 'interrupted', false);
+  if (ok && owned) {
+    if (autoDetail) onSuccess?.(); else resetAutoCompactionCycle(wf);
+    // The old reading describes history that is no longer sent.
+    wf.lastContextPercent = 0;
+    wf.lastContextBudgetPct = undefined;
+  }
+  if (owned) broadcastTransient(workflowId, { type: 'primary_turn_ended', workflowId, endedAt: Date.now() });
+  void notifyClusterStateForWorkflow(workflowId);
+  if (owned) await drainQueueIfIdle(workflowId);
+  publishActivity({ kind: ok && owned ? 'worker_compaction_finished' : 'worker_compaction_failed', workflowId, clusterId });
+}
+
 export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg: CompactWorkflowMessage,
   claimGuard?: (claim: () => number) => Promise<number | false>, autoDetail?: string, onSuccess?: () => void): Promise<void> {
   const workflowId = msg.workflowId;
@@ -145,11 +212,15 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
   }
   const provider = wf.primary.provider;
   if (!supportsManualCompact(provider)) {
-    send(ws, { type: 'error', message: 'Native compact is available on Codex, Cursor, Claude Native, Ollama, and Antigravity — use Handoff on other providers.' });
+    send(ws, { type: 'error', message: 'Native compact is available on Codex, Cursor, Claude Native, Ollama, Antigravity, and OpenRouter — use Handoff on other providers.' });
     return;
   }
   if (provider === 'ollama' && !isChatWorkflow(wf.config) && !wf.config.voiceOperator) {
     await compactOllamaAgent(workflowId, wf, claimGuard);
+    return;
+  }
+  if (provider === 'openrouter') {
+    await compactOpenRouter(ws, workflowId, wf, claimGuard, autoDetail, onSuccess);
     return;
   }
   if (wf.busy) {

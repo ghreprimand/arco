@@ -23,6 +23,10 @@ export interface ModelCatalogs {
   antigravityModels?: string[];
   deepseekLabels?: Record<string, string>;
   strataLabels?: Record<string, string>;
+  // OpenRouter: the pinned models, or the live catalog while none is pinned.
+  openrouterModels?: string[];
+  openrouterLabels?: Record<string, string>;
+  openrouterPinned?: boolean;
 }
 
 const STATIC_CLAUDE_MODELS: ModelName[] = [...CLAUDE_MODELS] as ModelName[];
@@ -53,6 +57,7 @@ export function modelsForProvider(provider: ProviderName, c: ModelCatalogs): Mod
   if (provider === 'deepseek') return (c.deepseekModels ?? []) as ModelName[];
   if (provider === 'strata') return c.strataModels as ModelName[];
   if (provider === 'lmstudio') return c.lmstudioModels as ModelName[];
+  if (provider === 'openrouter') return (c.openrouterModels ?? []) as ModelName[];
   return [];
 }
 
@@ -81,6 +86,9 @@ export function defaultModelForProvider(provider: ProviderName, c: ModelCatalogs
   if (provider === 'deepseek') return (c.deepseekModels?.[0] ?? '') as ModelName;
   if (provider === 'strata') return (c.strataModels[0] ?? '') as ModelName;
   if (provider === 'lmstudio') return (c.lmstudioModels[0] ?? '') as ModelName;
+  // Only a pinned model is a default: the first entry of the whole catalog
+  // is an arbitrary model at an arbitrary price.
+  if (provider === 'openrouter') return (c.openrouterPinned ? c.openrouterModels?.[0] ?? '' : '') as ModelName;
   return '' as ModelName;
 }
 
@@ -120,5 +128,8 @@ export function useModelCatalogs(overrides?: Partial<ModelCatalogs>): ModelCatal
     strataModels: authStatus?.strata?.installedModels ?? [],
     strataLabels: authStatus?.strata?.installedModelLabels,
     lmstudioModels: authStatus?.lmstudio?.installedModels ?? [],
+    openrouterModels: authStatus?.openrouter?.installedModels ?? [],
+    openrouterLabels: authStatus?.openrouter?.installedModelLabels,
+    openrouterPinned: authStatus?.openrouter?.modelsPinned === true,
   }), [authStatus, claude, codex, cursor, oClaude, oCodex, oCursor]);
 }

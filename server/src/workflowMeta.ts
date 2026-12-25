@@ -2,7 +2,7 @@ import { normalizedWorkflowEffort } from './effortValidation.js';
 import type { PrimaryConfig } from './primitives/seedWorker.js';
 import { beginConversationWrite } from './conversationActivity.js';
 import { ensureProjectStateIgnore } from './projectStateIgnore.js';
-import { isAutoCompactionPolicy, storedOutputStyle, normalizeAutoHandoff, normalizeOutputStyle, retiredProviderReason, resolveAutoCompactionPolicy } from '@arco/shared';
+import { sanitizeOpenRouterParams, isAutoCompactionPolicy, storedOutputStyle, normalizeAutoHandoff, normalizeOutputStyle, retiredProviderReason, resolveAutoCompactionPolicy } from '@arco/shared';
 // Slot 9 — per-workflow identity + session ledger (meta.json).
 //
 // Lives at <cwd>/.arco/workflows/<wfid>/meta.json alongside Slot 5's
@@ -285,6 +285,9 @@ export interface WorkflowMeta {
   // for primaryProvider='ollama'. Merged through the typed allowlist boundary
   // at request-build time (num_ctx trusted-only).
   ollamaParams?: Record<string, unknown>;
+  // Per-tab OpenRouter request options (sampling, text-only). Sanitized on
+  // every write and read; only meaningful for primaryProvider='openrouter'.
+  openrouterParams?: import('@arco/shared').OpenRouterParams;
   // docs/PERSISTENCE.md - mutable head pointer over the immutable events.jsonl
   // log. ABSENT means "head is the physical file tail" → byte-identical to
   // pre-Phase-9 behavior (this is the load-bearing no-regression invariant).
@@ -333,6 +336,7 @@ export function workflowConfigFromMeta(meta: WorkflowMeta, cwd: string): Workflo
     ...(meta.voiceOperator === true ? { voiceOperator: true } : {}),
     ...(meta.computerContext ? { computerContext: meta.computerContext } : {}),
     ...(meta.ollamaParams ? { ollamaParams: meta.ollamaParams } : {}),
+    ...(sanitizeOpenRouterParams(meta.openrouterParams) ? { openrouterParams: sanitizeOpenRouterParams(meta.openrouterParams) } : {}),
     ...(meta.remoteEnabled ? { remoteEnabled: true } : {}),
     ...(meta.managedWorktreeSourceCwd ? { managedWorktreeSourceCwd: meta.managedWorktreeSourceCwd } : {}),
     ...(meta.remoteGatesEnabled ? { remoteGatesEnabled: true } : {}),
@@ -810,6 +814,9 @@ export function workflowMetaSeed(
     // only in-memory and the tab silently drops out of ultracode on restart.
     ...(config.ultracode === true ? { ultracode: true } : {}),
     ...(typeof config.webSearchMaxUses === 'number' ? { webSearchMaxUses: config.webSearchMaxUses } : {}),
+    // Options chosen when the tab or member was created survive a restart
+    // before its first turn.
+    ...(sanitizeOpenRouterParams(config.openrouterParams) ? { openrouterParams: sanitizeOpenRouterParams(config.openrouterParams) } : {}),
     ...(config.managedWorktreeSourceCwd
       ? { managedWorktreeSourceCwd: config.managedWorktreeSourceCwd }
       : {}),

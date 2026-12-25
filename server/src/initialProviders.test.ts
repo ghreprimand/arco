@@ -14,7 +14,7 @@ test('new home saves only detected providers and existing choices stay intact', 
   const file = join(home, 'settings.json');
   const claudeOnly = () => detectInitialProviders(async id => ({ loggedIn: id === 'claude' }), async () => false);
   assert.equal(await initializeProviderSettings(claudeOnly), true);
-  const expected = { claude: true, codex: false, cursor: false, ollama: false, lmstudio: false, llamacpp: false, strata: false, deepseek: false, 'antigravity-cli': false };
+  const expected = { claude: true, codex: false, cursor: false, ollama: false, lmstudio: false, llamacpp: false, strata: false, deepseek: false, 'antigravity-cli': false, openrouter: false };
   assert.deepEqual((await readSettings()).enabledProviders, expected);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).enabledProviders, expected);
   assert.equal(await initializeProviderSettings(async () => { throw new Error('unexpected probe'); }), false);

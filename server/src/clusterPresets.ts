@@ -13,7 +13,7 @@ import path from 'path';
 import { homedir } from 'os';
 import { randomUUID } from 'crypto';
 import type { ClusterMemberProvider, ClusterPreset, ClusterPresetMember, MemberTier } from '@arco/shared';
-import { MEMBER_TIERS, MEMBER_FOCUS_MAX, normalizeOutputStyle, isClusterMemberAccessMode, isResearcherProvider, clusterDirectorProblem } from '@arco/shared';
+import { sanitizeOpenRouterParams, MEMBER_TIERS, MEMBER_FOCUS_MAX, normalizeOutputStyle, isClusterMemberAccessMode, isResearcherProvider, clusterDirectorProblem } from '@arco/shared';
 import { atomicWriteFile, withFileLock } from './atomicFile.js';
 import { arcoHome } from './arcoHome.js';
 
@@ -91,7 +91,7 @@ function isMemberTier(v: unknown): v is MemberTier {
 }
 
 function isClusterMemberProvider(v: unknown): v is ClusterMemberProvider {
-  return v === 'claude' || v === 'codex' || v === 'ollama' || v === 'llamacpp' || v === 'cursor';
+  return v === 'claude' || v === 'codex' || v === 'ollama' || v === 'llamacpp' || v === 'cursor' || v === 'openrouter';
 }
 
 // Validate + normalize a single member entry. Throws on hard reject; returns
@@ -166,6 +166,10 @@ function normalizeMember(raw: unknown, idx: number): ClusterPresetMember {
     if (r.webAccess === false) out.webAccess = false;
   }
   if (provider === 'claude' && (r.claudeTransport === 'native' || r.claudeTransport === 'cli')) out.claudeTransport = r.claudeTransport;
+  if (provider === 'openrouter') {
+    const params = sanitizeOpenRouterParams(r.openrouterParams);
+    if (params) out.openrouterParams = params;
+  }
   // Research panels keep each researcher's ADVANCED limits (docs/RESEARCH.md).
   if (out.accessMode === 'researcher') {
     if (r.webAccess === false) out.webAccess = false;

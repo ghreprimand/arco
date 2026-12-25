@@ -73,6 +73,7 @@ export interface MemberDraft {
   fastMode: boolean;
   efficiencyToolFilter: 'off' | 'conservative' | 'aggressive';
   outputStyle: import('@arco/shared').OutputStyle;
+  openrouterParams?: import('@arco/shared').OpenRouterParams;
   expanded: boolean;
 }
 

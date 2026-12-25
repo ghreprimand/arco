@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { GEMINI_MEMBER_CHOICE_NOTE, ROLE_PRESETS, presetForText, isClusterDirector, clusterDirectorProblem } from '@arco/shared';
 import type { AutoCompactionPolicy, ClusterMemberAccessMode, ClusterMemberProvider, ClusterMemberTuning, WorkflowConfig } from '@arco/shared';
 import { CursorModelSelect } from '../CursorModelSelect';
+import { OpenRouterModelInput } from '../OpenRouterFields';
 import { MemberSettingsFields } from './MemberSettingsFields';
 import { useFreshMemberPicker } from './useFreshMemberPicker';
 import { memberSettingsFrom, memberTuning, type MemberSettings } from './memberSettings';
@@ -175,6 +176,8 @@ export function FreshMemberForm({ templateConfig, clusterDefault, testId, direct
               cursor: 'pointer',
             }}
           />
+        ) : provider === 'openrouter' ? (
+          <OpenRouterModelInput value={model} onChange={setModel} />
         ) : (
           <select
             data-help="cluster.fresh.model"

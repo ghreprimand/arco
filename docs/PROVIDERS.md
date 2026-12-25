@@ -44,6 +44,7 @@ other providers retain their own effort values.
 | [Strata](#strata) |
 | [DeepSeek (Xolotl)](#deepseek-xolotl) |
 | [llama.cpp](#llamacpp) |
+| [OpenRouter](#openrouter) |
 | [External MCP integrations](#external-mcp-integrations) |
 | [Comparison matrix](#comparison-matrix) |
 | [Error-classifier taxonomy](#error-classifier-taxonomy) |
@@ -64,6 +65,7 @@ other providers retain their own effort values.
 | Ollama | (single) | per model - graded thinking: `low` = thinking off (`think:false` + `/no_think`) plus the model's own levels from `/api/show` `thinking.values` (e.g. supported levels from `/api/show`); boolean-only models keep low / high | None | No native session concept; each turn is a fresh context. Tool use + large context + image attachments + web tools (SearXNG search, guarded direct fetch). Mid-turn steer supported. Override base URL with `OLLAMA_URL_BASE` (default `http://localhost:11434`). |
 | llama.cpp | (single) | low / high (`low` = `/no_think`) | None | Operator-managed GGUF catalog at `~/.arco/llamacpp.json`. Singleton `llama-server` process owned by Arco (`llamacppManager`); switching aliases SIGTERMs the old server and warms the new one. OpenAI-compatible chat-completions + SSE streaming. Same tool-loop runtime as Ollama, with in-place auto-recovery (reasoning runaway / stream stall / tool-cap / context fill). Override binary with `ARCO_LLAMACPP_BIN`. |
 | LM Studio | (single) | low / high (`low` = `/no_think`) | None | LM Studio reached via its **OpenAI-compatible** HTTP API (`/v1/chat/completions`, `/v1/models`) - not the native SDK. Joins ollama / llama.cpp on the serial local queue, same tool-loop runtime + recovery. Whatever model is loaded in the LM Studio app is the active model. Override base URL with `LMSTUDIO_URL_BASE` (default `http://localhost:1234`). |
+| OpenRouter | HTTPS API with a stored key | none / low / medium / high / xhigh, sent only to models that advertise reasoning | Transcript replay | Hosted models from many vendors. Runs in parallel, never on the local queue. Append-only prompt prefix with cache breakpoints, durable compaction, per-tab sampling options and a text-only mode; see [OpenRouter](#openrouter). |
 | DeepSeek / Xolotl | HTTP + guarded user services | none / low / medium / high | Transcript replay | Configured profiles with model-specific context, image, and tool capabilities, guarded loading and unloading, and source-version tracking; see [`docs/DEEPSEEK.md`](DEEPSEEK.md). |
 | Strata | (single HTTP worker + optional registered user services) | none / low / medium / high (`none`, `low` and `medium` pass through; any higher effort is sent as `high`) | Transcript replay | Standalone OpenAI-compatible service at `http://127.0.0.1:8081/v1`. The service reports installed model IDs, context and capabilities; one profile is resident at a time. Streaming reasoning, tools, image input, Chat web-only toggle, native tok/s, FREE VRAM and release notices. [Runbook](STRATA.md). |
 
@@ -2225,6 +2227,128 @@ The context-fill path only warns and suggests Handoff. It does not make a compac
 | `ARCO_LOOP_COACH_THRESHOLD` | `2` | Identical (tool, args) calls before loop coach fires (shared with Ollama) |
 
 ---
+
+## OpenRouter
+
+OpenRouter is a hosted, OpenAI-compatible API in front of models from many
+vendors. Arco talks to it directly with an API key; no CLI is involved. Usage
+is billed by OpenRouter per request.
+
+| Surface | Supported |
+| --- | --- |
+| Agent tabs (tool loop, MCP tools, attachments, images, file context) | Yes |
+| Chat tabs, with the WEB switch | Yes |
+| Cluster Director and workers (peer mail, plan and board tools) | Yes |
+| Review, Second Opinion, Compare, Research, Handoff, Spawn | Yes |
+| Utility agent, Smart AUTO-PICKUP evaluator, Voice Computer mode | No |
+| ISOLATED cluster members and Research cluster researchers | No |
+
+### Key and endpoint
+
+- The key is saved from Settings > Providers & models > OPENROUTER, or from
+  Connections. It is stored in `auth.json` in the Arco home under
+  `openrouter: { apiKey, updatedAt }`. The file is owner-only (mode 0600), is
+  replaced atomically, and is locked around every change, the same way the
+  Claude Native sign-in is kept.
+- `OPENROUTER_API_KEY` in the server environment is used when no key is saved.
+  A saved key wins.
+- The key is never written to `settings.json`, never sent to the browser,
+  never logged, and never included in a support bundle. Status replies carry
+  only `{ configured, source: 'stored' | 'env' | 'none' }`. Error text quoted
+  from OpenRouter is scrubbed of the key before it is shown.
+- SAVE KEY and TEST KEY call `GET <base>/key`. A gateway without that route
+  is checked with `GET <base>/models` instead, which proves the endpoint
+  answers but not that the key is valid.
+- The base URL is `https://openrouter.ai/api/v1`. `settings.openrouter.baseUrl`
+  or `OPENROUTER_BASE_URL` can replace it. An override must be `https://`, or
+  `http://` on `127.0.0.1`, `localhost` or `[::1]`. Anything else is refused
+  and no request is made, so the key cannot travel over plain HTTP on a network.
+- Every request carries `Authorization: Bearer <key>`,
+  `HTTP-Referer: https://github.com/ghreprimand/arco` and `X-Title: Arco`.
+
+### Models
+
+`GET <base>/models` is read and cached for five minutes. Arco keeps each
+model's `id`, `name`, `context_length`, image input
+(`architecture.input_modalities` includes `image`), tool support
+(`supported_parameters` includes `tools`) and reasoning support
+(`supported_parameters` includes `reasoning` or `include_reasoning`).
+
+`settings.openrouter.models` is the pinned list. Model pickers list the pinned
+models in order; with nothing pinned they list the whole catalog. Every picker
+is a searchable field that also accepts any `author/model` slug, pinned or not.
+No model is chosen by default until one is pinned.
+
+### Requests
+
+OpenRouter uses the shared OpenAI-compatible worker (`OpenAIHttpWorkerProcess`,
+also used by LM Studio, Strata and DeepSeek) through connection hooks in
+`server/src/providers/openrouter.ts`.
+
+- It is not a local model: it is not wrapped in the local queue and is not in
+  `isLocalModelProvider()`. Tabs and cluster members run at the same time, and
+  FREE VRAM ignores it.
+- EFFORT maps to `reasoning: { effort }` for models that advertise reasoning.
+  `none` sends nothing. `max` and `ultra` are sent as `xhigh`.
+- Streamed `delta.reasoning` (and `delta.reasoning_content`) is shown as
+  thinking. `reasoning_details` returned with a tool call are sent back
+  unchanged on the following tool rounds of the same turn.
+- An error event inside an open stream ends the turn with that error.
+- HTTP 401, 402, 403, 404, 408, 429 and 5xx each produce a message that says
+  what to do.
+
+Per-tab and per-member request options (`openrouterParams`, saved in the
+workflow's `meta.json`, edited in the creator, CONFIG and the cluster member
+forms):
+
+| Field | Range | When unset |
+| --- | --- | --- |
+| `temperature` | 0 to 2 | not sent |
+| `min_p` | 0 to 1 | not sent |
+| `repetition_penalty` | 0 to 2 | not sent |
+| `frequency_penalty` | -2 to 2 | not sent |
+| `disableTools` | true | tools are offered |
+
+Values are clamped by `sanitizeOpenRouterParams` on every save and every
+request. With `disableTools` (Text-only) no `tools` field is sent, and a tool
+call the model makes anyway is refused and never run.
+
+### Prompt caching
+
+A prompt cache matches only an unchanged prefix, so the request is append-only:
+
+- the system prompt, then the saved turns in order, then the new input;
+- no recomputed summary of earlier turns in front of the history;
+- tool rounds append to the same message list.
+
+`cache_control: { type: 'ephemeral' }` breakpoints are added to a copy of the
+messages at send time, never to the stored history: one on the system prompt,
+one on the last message of the prior history (or, in a tool round, the last
+message the previous request sent), and in tool rounds one on the newest
+message. That is at most three, inside the limit of four that Anthropic models
+accept. Vendors that cache automatically ignore the markers.
+
+Usage reads `usage.prompt_tokens_details.cached_tokens` and `usage.cost`.
+Cached tokens are a subset of input tokens, as for Codex, and the context
+reading is the last request's prompt size over the model's `context_length`.
+
+### Compaction
+
+COMPACT, and automatic compaction between turns at the threshold (90% unless
+changed; Agent tabs and cluster members, not Chat tabs), make one request with no tools to the tab's own model. The summary
+keeps the task, operator corrections, decisions, files and commands, state and
+open work. It is saved as `openrouter-compact-boundary.json` in the workflow's
+state folder (owner-only, atomic, locked; a newer summary is never replaced by
+an older one, and a cancelled request saves nothing).
+
+After that, each request is the system prompt, two fixed messages holding the
+summary, and the turns after the boundary. That prefix is stable again, so
+caching resumes on it. The visible transcript is not changed. A handoff starts
+a new conversation and the old summary stops applying. Incognito chats keep no
+history and cannot be compacted.
+
+`ARCO_OPENROUTER_MAX_TOOL_TURNS` (default 100, at most 500) limits the tool
+rounds of one turn.
 
 ## External MCP integrations
 

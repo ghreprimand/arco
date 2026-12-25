@@ -5,6 +5,12 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Use OpenRouter models in Arco with an API key. Save, test or clear the key in Settings > Providers & models > OPENROUTER or in Connections; it is kept in Arco's protected sign-in file and is never shown again. Search the OpenRouter catalog, pin the models you use, or type any model slug. OpenRouter works in Agent tabs, Chat tabs with WEB, clusters, reviews, Compare, Research, Handoff and Spawn, and several tabs or members run at the same time. It is not available for the utility agent, the Smart AUTO-PICKUP evaluator, Voice Computer mode or ISOLATED members.
+
+- Pay less for long OpenRouter conversations. Arco sends the conversation in a fixed order with cache markers so vendors that cache prompts can reuse it, and USAGE shows cached input tokens and the reported cost. COMPACT and automatic compaction save a summary that later turns send in place of the older history; the conversation on screen is not changed.
+
+- Set Temperature, Min P, Repetition penalty and Frequency penalty for an OpenRouter tab or cluster member, and turn on Text-only (no tools) for writing models that cannot call tools.
+
 ## v0.2.13 - 2026-12-25
 
 - Find every scratch control in one place. The in-app manual has a new Scratch folders section covering MEASURE SCRATCH, Inspect scratch, EMPTY SCRATCH, EMPTY CLOSED SCRATCH, KEEP and the Git warning, and the help for those controls opens it. The manual also explains links inside inline code, `#L10-L20` fragments and the Strata engine update filter. The storage document is now a Storage and scratch guide, and the README is shorter, with links to the detailed docs.

@@ -67,7 +67,7 @@ const NO_TOOLS: string[] = [];
 // already limits it to reading.
 export function readOnlyFileTools(provider: string): string[] {
   if (provider === 'claude') return ['Read', 'Grep', 'Glob'];
-  if (provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || provider === 'strata' || provider === 'deepseek') return ['Read', 'Grep', 'Glob'];
+  if (provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || provider === 'strata' || provider === 'deepseek' || provider === 'openrouter') return ['Read', 'Grep', 'Glob'];
   return NO_TOOLS;
 }
 

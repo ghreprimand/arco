@@ -4,6 +4,7 @@ import { scanBeforeDeadline } from './scanDeadline.js';
 import { parsePreviewPorts } from './previewProxy.js';
 import { hostTemporaryPortStart } from './previewPortConfiguration.js';
 import { ensureProjectStateIgnore } from './projectStateIgnore.js';
+import { sanitizeOpenRouterModels, validateOpenRouterBaseUrl } from '@arco/shared';
 import { clampAutoHandoffCompactions, normalizeOutputStyle, retiredProviderReason, sanitizeLocalClusterCapacity, sanitizeUtilityAgent, researchTimeLimitMinutes } from '@arco/shared';
 // Three-layer operator-settings cascade.
 //
@@ -36,7 +37,7 @@ const GLOBAL_SETTINGS_PATH = path.join(GLOBAL_SETTINGS_DIR, GLOBAL_SETTINGS_BASE
 const PROJECT_SETTINGS_DIRNAME = '.arco';
 const PROJECT_SETTINGS_BASENAME = 'settings.json';
 
-const ALL_PROVIDERS: ProviderName[] = ['claude',  'ollama', 'codex',  'llamacpp', 'lmstudio', 'strata', 'deepseek', 'cursor', 'antigravity-cli'];
+const ALL_PROVIDERS: ProviderName[] = ['claude',  'ollama', 'codex',  'llamacpp', 'lmstudio', 'strata', 'deepseek', 'cursor', 'antigravity-cli', 'openrouter'];
 const EFFORT_LEVELS: EffortLevel[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 function defaults(): ArcoSettings {
@@ -46,7 +47,7 @@ function defaults(): ArcoSettings {
     codex: { transport: 'appserver' },
     claude: { transport: 'native' },
     uiScale: DEFAULT_UI_SCALE,
-    enabledProviders: { claude: true,  ollama: true, codex: true,  llamacpp: true, lmstudio: true, strata: true, deepseek: true, cursor: true, 'antigravity-cli': false },
+    enabledProviders: { claude: true,  ollama: true, codex: true,  llamacpp: true, lmstudio: true, strata: true, deepseek: true, cursor: true, 'antigravity-cli': false, openrouter: true },
   };
 }
 
@@ -539,6 +540,22 @@ function sanitizeBaseUrlOrRef(raw: string, urlRe: RegExp): string | undefined {
   return kind === 'command' || kind === 'env' ? trimmedRaw : undefined;
 }
 
+// The base URL is a literal https:// or loopback http:// URL (never a command
+// or environment reference); an invalid one is dropped. The API key is not a
+// setting and is ignored here if someone hand-edits it in.
+function sanitizeOpenRouterConfig(raw: unknown): { baseUrl?: string; models?: string[] } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: { baseUrl?: string; models?: string[] } = {};
+  if (typeof r.baseUrl === 'string' && r.baseUrl.trim()) {
+    const base = validateOpenRouterBaseUrl(r.baseUrl);
+    if (base.ok) out.baseUrl = base.baseUrl;
+  }
+  const models = sanitizeOpenRouterModels(r.models);
+  if (models.length > 0) out.models = models;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function sanitizeLmstudioConfig(raw: unknown): { baseUrl?: string } | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
@@ -729,6 +746,8 @@ function mergeWithDefaults(partial: Record<string, unknown>, resolveRoot: (p: st
   if (strata) result.strata = strata;
   const deepseek = sanitizeLmstudioConfig(partial.deepseek);
   if (deepseek) result.deepseek = deepseek;
+  const openrouter = sanitizeOpenRouterConfig(partial.openrouter);
+  if (openrouter) result.openrouter = openrouter;
   const tabOrder = sanitizeTabOrder(partial.tabOrder);
   if (tabOrder) result.tabOrder = tabOrder;
   const pinnedServices = sanitizePinnedServices(partial.pinnedServices);
@@ -1142,6 +1161,11 @@ async function patchSettingsUnlocked(patch: Partial<ArcoSettings>): Promise<Arco
   // An empty Strata patch resets the endpoint to its env/default cascade.
   if ('deepseek' in patch) merged.deepseek = sanitizeLmstudioConfig(patch.deepseek) ?? {};
   else if (current.deepseek) merged.deepseek = current.deepseek;
+  // A patch replaces the whole OpenRouter block (base URL and pinned models).
+  if ('openrouter' in patch) {
+    const openrouter = sanitizeOpenRouterConfig(patch.openrouter);
+    if (openrouter) merged.openrouter = openrouter;
+  } else if (current.openrouter) merged.openrouter = current.openrouter;
   if ('strata' in patch) {
     merged.strata = sanitizeLmstudioConfig(patch.strata) ?? {};
   } else if (current.strata) merged.strata = current.strata;

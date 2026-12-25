@@ -2,7 +2,7 @@ import { cancelAntigravityCompact } from '../providers/antigravity/index.js';
 import { allowedWorkflowEfforts, normalizedWorkflowEffort } from '../effortValidation.js';
 import { clearLocalFileMedia } from '../providers/localFileMedia.js';
 import { rehydrateOneWorkflow } from './handoffHandlers.js';
-import { isAutoCompactionPolicy, normalizeAutoHandoff, normalizeOutputStyle, removedProviderReason, resolveAutoCompactionPolicy } from '@arco/shared';
+import { sanitizeOpenRouterParams, isAutoCompactionPolicy, normalizeAutoHandoff, normalizeOutputStyle, removedProviderReason, resolveAutoCompactionPolicy } from '@arco/shared';
 import { stopTurnSizes } from '../storageTurnWatch.js';
 import { noteSmartPickupStop } from '../smartPickupObserver.js';
 import { isKnownProvider } from '../providers/index.js';
@@ -218,6 +218,7 @@ export async function handleCreateWorkflow(ws: WebSocket, session: Session, conf
       ...(saved.ollamaParams && typeof saved.ollamaParams === 'object'
         ? { ollamaParams: saved.ollamaParams }
         : {}),
+      ...(sanitizeOpenRouterParams(saved.openrouterParams) ? { openrouterParams: sanitizeOpenRouterParams(saved.openrouterParams) } : {}),
     };
   }
 
@@ -572,6 +573,10 @@ export async function handleCreateWorkflow(ws: WebSocket, session: Session, conf
       if (savedMeta?.ollamaParams && typeof savedMeta.ollamaParams === 'object') {
         const wf = workflows.get(workflowId);
         if (wf) wf.config.ollamaParams = savedMeta.ollamaParams;
+      }
+      if (sanitizeOpenRouterParams(savedMeta?.openrouterParams)) {
+        const wf = workflows.get(workflowId);
+        if (wf) wf.config.openrouterParams = sanitizeOpenRouterParams(savedMeta?.openrouterParams);
       }
       // docs/PROVIDERS.md - restore the operator's per-tab output-style
       // pick across server restart. Pinned on wf.config so a transport flip

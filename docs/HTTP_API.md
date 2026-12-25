@@ -972,6 +972,32 @@ Success 200 returns the refreshed snapshot plus `notices`; refusals 409 return
 Operations emit ordinary persisted notices in open saved DeepSeek workflows and
 server operational logs. See [DEEPSEEK.md](DEEPSEEK.md) for guards/recovery.
 
+### `GET /api/openrouter` / `POST /api/openrouter`
+
+Ordinary operator cookie/origin gates apply. No reply carries the API key.
+
+GET returns `{ configured, source: 'stored' | 'env' | 'none', baseUrl,
+baseUrlError?, pinned: string[], updatedAt? }`.
+
+POST JSON, by `action`:
+
+| `action` | Fields | Result |
+| --- | --- | --- |
+| `save-key` | `apiKey` | Stores the key, then checks it. `{ status, test: { ok, message, label? } }` |
+| `test-key` | | Checks the saved or environment key. `{ status, test }` |
+| `clear-key` | | Removes the saved key. `{ status }` |
+| `set-models` | `models: string[]` | Replaces the pinned list. `{ status }` |
+| `set-base` | `baseUrl` (blank restores the default) | `{ status }` |
+
+A malformed key, slug or base URL returns 400 with `{ error }`; a body over
+64 KB returns 413; other methods 405.
+
+### `GET /api/openrouter/models`
+
+Returns `{ models: [{ id, name, numCtx?, vision, tools, reasoning }],
+fetchedAt?, error? }` from the five-minute catalog cache. `?refresh=1` reads
+the catalog again. A failed refresh keeps the last list and sets `error`.
+
 ### `POST /api/ollama-unload`
 
 The `keep_alive:0` unload trick (open-webui's `/api/unload`) - frees a model's VRAM on demand, targeting the **specific** backend it's loaded on (the console knows it from the aggregation row). Operator-initiated + non-destructive (reversible: the next turn reloads from disk).
@@ -1746,6 +1772,7 @@ Returns the per-provider auth snapshot:
   codex: AuthStatus,
   ollama: AuthStatus,
   llamacpp: AuthStatus,
+  openrouter: AuthStatus,           // loggedIn = a key is stored or in the environment; keySource says which, never the key
   deepseek: AuthStatus,             // prepared Exact/Light availability; live residency from /api/deepseek
   strata: AuthStatus,               // standalone Strata; context + image modalities from /models
   lmstudio: AuthStatus,             // local runtime; loggedIn = LM Studio server reachable

@@ -250,6 +250,8 @@ export class WorkerManager {
       // through the typed allowlist by the Ollama provider; other providers
       // ignore it.
       ollamaParams?: WorkerConfig['ollamaParams'];
+      openrouterParams?: WorkerConfig['openrouterParams'];
+      openrouterCompactSummary?: WorkerConfig['openrouterCompactSummary'];
       ollamaReplay?: WorkerConfig['ollamaReplay'];
       priorFiles?: WorkerConfig['priorFiles'];
       fileContextCwd?: string;
@@ -348,6 +350,8 @@ export class WorkerManager {
       mcpRegistryServers: options?.mcpRegistryServers,
       webSearchMaxUses: options?.webSearchMaxUses,
       ollamaParams: options?.ollamaParams,
+      openrouterParams: options?.openrouterParams,
+      openrouterCompactSummary: options?.openrouterCompactSummary,
       ollamaReplay: options?.ollamaReplay,
       priorFiles: options?.priorFiles,
       fileContextCwd: options?.fileContextCwd,

@@ -31,6 +31,8 @@ import { readSettings } from '../settings.js';
 import { resolveConfigValue } from '../configValue.js';
 import type { GenerationSpeed, WorkerConfig, WorkerStatus } from '@arco/shared';
 import type { Provider, ProviderProcess } from './types.js';
+import { compactSummaryMessages } from './openrouterHistory.js';
+import { mergeReasoningDetails } from './openrouterReasoning.js';
 
 // LM Studio provider (M13 / Excellence LE-7).
 //
@@ -137,6 +139,9 @@ interface ChatMessage {
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   reasoning_content?: string;
+  // Hosted connections: structured reasoning returned with a tool call, sent
+  // back unchanged during the same turn's tool rounds.
+  reasoning_details?: unknown[];
 }
 
 interface ToolCall {
@@ -165,7 +170,7 @@ const STALL_TIMEOUT_MS = (() => {
 
 // Strata shares the OpenAI wire loop while keeping discovery and policy separate.
 export interface OpenAIHttpConnection {
-  name: 'lmstudio' | 'strata' | 'deepseek';
+  name: 'lmstudio' | 'strata' | 'deepseek' | 'openrouter';
   label: string;
   base: () => Promise<string>;
   probe: typeof probeLmstudio;
@@ -174,6 +179,29 @@ export interface OpenAIHttpConnection {
   // Large-context connections can retain that result without a second trim.
   toolResultPolicy?: 'runtime' | 'compact';
   prepare?: (base: string, model: string, signal: AbortSignal, notice: (text: string) => void) => Promise<void>;
+  // ── Hosted connections (OpenRouter). All optional; a local connection sets none. ──
+  // A hosted API: read reasoning, cached-token counts, cost and error events
+  // from the stream, and report the model's context window.
+  hosted?: boolean;
+  // Tool rounds allowed before the one-time recap. Default 25.
+  maxToolTurns?: number;
+  // Resolved for every request and never kept on the worker, so a key that
+  // is replaced or cleared mid-conversation takes effect on the next request.
+  headers?: () => Promise<Record<string, string>>;
+  // Capabilities of one model, when the probe's list may not include it.
+  modelCapabilities?: (model: string) => Promise<LmstudioModelCapabilities>;
+  // Extra request-body fields. Unset options must be absent, not null.
+  requestOptions?: (config: WorkerConfig, capabilities: LmstudioModelCapabilities | undefined) => Record<string, unknown>;
+  // Returns the messages to send for one request. `historyEnd` is the count of
+  // leading system and prior-history messages; `previousEnd` is the message
+  // count of this turn's previous request (0 for the first). Must not change
+  // the messages it is given.
+  shapeMessages?: (messages: readonly any[], historyEnd: number, previousEnd: number) => any[];
+  // Text-only: offer no tools and refuse any tool call.
+  toolsDisabled?: (config: WorkerConfig) => boolean;
+  describeHttpError?: (status: number, detail: string) => string;
+  // Applied to every error or notice that quotes upstream text.
+  redact?: (text: string) => Promise<string>;
 }
 const LMSTUDIO_CONNECTION: OpenAIHttpConnection = {
   name: 'lmstudio', label: 'LM Studio', base: getLmstudioBase, probe: probeLmstudio,
@@ -230,6 +258,11 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
   // cache (if any) hits; only the final user message grows. Effort 'low' →
   // /no_think prefix on the system message for Qwen-family models.
   private visionCapable = false;
+  private capabilities: LmstudioModelCapabilities | undefined;
+  // Leading system and prior-history messages, and the message count of this
+  // turn's previous request. Both feed the connection's shapeMessages hook.
+  private historyEnd = 0;
+  private previousRequestEnd = 0;
 
   private async buildMessages(userPrompt: string): Promise<ChatMessage[]> {
     const messages: ChatMessage[] = [];
@@ -251,10 +284,18 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
         for (const m of parseComputerHistory(this.config.appendSystemPrompt)) messages.push({ ...m,
           ...(m.tool_calls ? { tool_calls: m.tool_calls.map((t) => ({ ...t, function: { ...t.function, arguments: JSON.stringify(t.function.arguments) } })) } : {}),
         } as ChatMessage);
-      } else for (const m of parseRenderedTranscript(this.config.appendSystemPrompt)) {
-        messages.push({ role: m.role as 'user' | 'assistant', content: m.content });
+      } else {
+        // A saved compaction summary stands in for everything before its
+        // boundary; the transcript then holds only the turns after it.
+        if (this.connection.hosted && this.config.openrouterCompactSummary) messages.push(...compactSummaryMessages(this.config.openrouterCompactSummary));
+        for (const m of parseRenderedTranscript(this.config.appendSystemPrompt)) {
+          messages.push({ role: m.role as 'user' | 'assistant', content: m.content });
+        }
       }
+    } else if (this.connection.hosted && this.config.openrouterCompactSummary) {
+      messages.push(...compactSummaryMessages(this.config.openrouterCompactSummary));
     }
+    this.historyEnd = messages.length;
 
     const prior = await prepareLocalFileContext(this.config, this.visionCapable, this.abortController?.signal);
     for (const notice of prior.notices) this.emit('system_notice', notice);
@@ -305,14 +346,24 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
   ): Promise<{
     assistantMessage: ChatMessage;
     finishReason: string | null;
-    usage: { inputTokens: number; outputTokens: number };
+    usage: { inputTokens: number; outputTokens: number; cachedTokens?: number; cost?: number };
     stalled: boolean;
     genSpeed: GenerationSpeed | null;
   } | null> {
+    const visionMessages = openAiVisionMessages(messages, this.visionCapable);
+    const shaped = this.connection.shapeMessages
+      ? this.connection.shapeMessages(visionMessages, this.historyEnd, this.previousRequestEnd)
+      : visionMessages;
+    this.previousRequestEnd = messages.length;
+    let extraHeaders: Record<string, string> = {};
+    // No await without the hook: a local connection reaches fetch in the same tick.
+    try { if (this.connection.headers) extraHeaders = await this.connection.headers(); }
+    catch (err) { this.fail(`${this.connection.label}: ${err instanceof Error ? err.message : String(err)}`); return null; }
     const body: ChatCompletionRequest = {
       model: modelName,
-      messages: openAiVisionMessages(messages, this.visionCapable),
+      messages: shaped,
       stream: true,
+      ...(this.connection.requestOptions?.(this.config, this.capabilities) ?? {}),
       ...(this.connection.name === 'deepseek' ? { max_tokens: 16384, reasoning_budget_tokens: 8192 } : {}),
       stream_options: { include_usage: true },
       ...((this.connection.name === 'strata' || this.connection.name === 'deepseek') ? { reasoning_effort: ['none', 'low', 'medium'].includes(this.config.effort) ? this.config.effort : 'high' } : {}),
@@ -325,19 +376,19 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     try {
       res = await requestWithDeadline(this.abortController!.signal, STALL_TIMEOUT_MS, (signal) => fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...extraHeaders },
         body: JSON.stringify(body),
         signal,
       }));
     } catch (err) {
       if (this.isAborted(err)) return null;
-      this.fail(`${this.connection.label} request failed: ${err instanceof Error ? err.message : String(err)} (base ${baseUrl})`);
+      this.fail(await this.redacted(`${this.connection.label} request failed: ${err instanceof Error ? err.message : String(err)} (base ${baseUrl})`));
       return null;
     }
 
     if (!res.ok || !res.body) {
       const detail = await res.text().catch(() => '');
-      this.fail(`${this.connection.label} HTTP ${res.status}: ${detail.slice(0, 200)}`);
+      this.fail(await this.redacted(this.connection.describeHttpError?.(res.status, detail) ?? `${this.connection.label} HTTP ${res.status}: ${detail.slice(0, 200)}`));
       return null;
     }
 
@@ -352,6 +403,11 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     let rawReasoning = '';
     let stalled = false;
     let genSpeed: GenerationSpeed | null = null;
+    let cachedTokens: number | undefined;
+    let cost: number | undefined;
+    let streamError = '';
+    const reasoningDetails: Array<Record<string, unknown>> = [];
+    const hosted = this.connection.hosted === true;
     const partialToolCalls = new Map<number, { id: string; name: string; argFragments: string[] }>();
 
     // Stall-bounded read: race reader.read() against a per-read timeout so a
@@ -405,10 +461,11 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
           }
           let evt: {
             choices?: Array<{
-              delta?: { content?: unknown; reasoning_content?: unknown; tool_calls?: unknown };
+              delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown; reasoning_details?: unknown; tool_calls?: unknown };
               finish_reason?: string | null;
             }>;
-            usage?: { prompt_tokens?: number; completion_tokens?: number };
+            usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: unknown; prompt_tokens_details?: { cached_tokens?: unknown } | null };
+            error?: { message?: unknown; code?: unknown };
             timings?: { predicted_n?: unknown; predicted_ms?: unknown; prompt_n?: unknown; prompt_ms?: unknown };
           };
           try { evt = JSON.parse(payload); } catch { continue; }
@@ -422,6 +479,14 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
             };
             if (sample.decodeMs > 0 || sample.prefillMs > 0) genSpeed = sample;
           }
+          // A hosted API reports a failure after the stream opened as an
+          // error event instead of an HTTP status.
+          if (hosted && evt.error) {
+            streamError = typeof evt.error.message === 'string' && evt.error.message ? evt.error.message : `error ${String(evt.error.code ?? 'unknown')}`;
+            streamEnded = true;
+            reader.cancel().catch(() => { /* response already ended */ });
+            break;
+          }
           const choice = evt.choices?.[0];
           // Native reasoning split. LM Studio (like llama-server with
           // --reasoning-format auto) surfaces a thinking model's reasoning in
@@ -431,7 +496,13 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
           if (choice?.delta?.reasoning_content !== undefined && typeof choice.delta.reasoning_content === 'string' && choice.delta.reasoning_content.length > 0) {
             rawReasoning += choice.delta.reasoning_content;
             this.emitThinking(choice.delta.reasoning_content);
+          } else if (hosted && typeof choice?.delta?.reasoning === 'string' && choice.delta.reasoning.length > 0) {
+            // OpenRouter's name for the same stream. One event never carries
+            // both, so the text is shown once.
+            rawReasoning += choice.delta.reasoning;
+            this.emitThinking(choice.delta.reasoning);
           }
+          if (hosted && choice?.delta?.reasoning_details) mergeReasoningDetails(reasoningDetails, choice.delta.reasoning_details);
           if (choice?.delta?.content !== undefined && typeof choice.delta.content === 'string' && choice.delta.content.length > 0) {
             const { thinking, text } = splitter.push(choice.delta.content);
             if (thinking) this.emitThinking(thinking);
@@ -455,6 +526,11 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
           if (evt.usage) {
             if (typeof evt.usage.prompt_tokens === 'number') inputTokens = evt.usage.prompt_tokens;
             if (typeof evt.usage.completion_tokens === 'number') outputTokens = evt.usage.completion_tokens;
+            if (hosted) {
+              const cached = evt.usage.prompt_tokens_details?.cached_tokens;
+              if (typeof cached === 'number' && Number.isFinite(cached) && cached >= 0) cachedTokens = cached;
+              if (typeof evt.usage.cost === 'number' && Number.isFinite(evt.usage.cost) && evt.usage.cost >= 0) cost = evt.usage.cost;
+            }
           }
         }
       }
@@ -469,6 +545,10 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     if (drained.thinking) this.emitThinking(drained.thinking);
     if (drained.text) { rawContent += drained.text; this.emitText(drained.text); }
     this.emitThinking('', true);
+    if (streamError) {
+      this.fail(await this.redacted(`${this.connection.label} stopped the response: ${streamError.replace(/\s+/g, ' ').slice(0, 300)}`));
+      return null;
+    }
 
     const assembled: ToolCall[] = [];
     for (const [, entry] of [...partialToolCalls.entries()].sort(([a], [b]) => a - b)) {
@@ -482,8 +562,11 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     const assistantMessage: ChatMessage = { role: 'assistant', content: rawContent };
     if (assembled.length > 0) assistantMessage.tool_calls = assembled;
     if ((this.connection.name === 'strata' || this.connection.name === 'deepseek') && rawReasoning) assistantMessage.reasoning_content = rawReasoning;
+    // Only a message that continues into a tool round needs its reasoning
+    // sent back; a final answer ends the turn.
+    if (hosted && assembled.length > 0 && reasoningDetails.length > 0) assistantMessage.reasoning_details = reasoningDetails;
 
-    return { assistantMessage, finishReason, usage: { inputTokens, outputTokens }, stalled, genSpeed };
+    return { assistantMessage, finishReason, usage: { inputTokens, outputTokens, ...(cachedTokens !== undefined ? { cachedTokens } : {}), ...(cost !== undefined ? { cost } : {}) }, stalled, genSpeed };
   }
 
   // Same dispatch contract as the Ollama/llama.cpp paths: AUTO mode executes,
@@ -497,7 +580,7 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     autoMode: boolean,
     loopDetector: ToolLoopDetector,
   ): Promise<ChatMessage[]> {
-    const runtimeEvents = this.connection.name === 'strata' || this.connection.name === 'deepseek';
+    const runtimeEvents = this.connection.name === 'strata' || this.connection.name === 'deepseek' || this.connection.hosted === true;
     // Tool-call rules (see localToolDispatch.ts): a name not offered this turn
     // or outside the Chat boundary is refused first; a Computer chat runs its
     // tools after that check.
@@ -556,6 +639,12 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     // Studio (it loads JIT on its side). An empty selection asks the backend
     // for its first available model so a bare tab still works.
     let modelName = this.config.model?.trim() ?? '';
+    if (!modelName && this.connection.hosted) {
+      // A hosted catalog holds hundreds of models at very different prices;
+      // none is a safe default.
+      this.fail(`No ${this.connection.label} model is selected. Pick a model in CONFIG, or pin one in Settings > Providers & models > ${this.connection.label}.`);
+      return;
+    }
     if (!modelName) {
       try {
         const probe = await this.connection.probe();
@@ -573,13 +662,17 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     this._status = 'running';
     markAvailable(this.connection.name);
     const capabilities = await this.connection.probe();
-    if (this.connection.name === 'strata' || this.connection.name === 'deepseek') {
-      this.modelContextWindow = capabilities.capabilities?.[modelName]?.numCtx;
+    // A hosted model may be one the picker list does not hold (a custom slug
+    // while other models are pinned), so its entry is looked up by itself.
+    this.capabilities = capabilities.capabilities?.[modelName] ?? await this.connection.modelCapabilities?.(modelName);
+    if (this.connection.name === 'strata' || this.connection.name === 'deepseek' || this.connection.hosted) {
+      this.modelContextWindow = this.capabilities?.numCtx;
     }
-    this.visionCapable = capabilities.capabilities?.[modelName]?.vision === true;
-    await prepareProviderHistory(this.config, { toolsSupported: this.connection.name === 'lmstudio'
-      ? capabilities.capabilities?.[modelName]?.trainedForToolUse === true
-      : capabilities.capabilities?.[modelName]?.tools === true });
+    this.visionCapable = this.capabilities?.vision === true;
+    const toolsOff = this.connection.toolsDisabled?.(this.config) === true;
+    await prepareProviderHistory(this.config, { toolsSupported: !toolsOff && (this.connection.name === 'lmstudio'
+      ? this.capabilities?.trainedForToolUse === true
+      : this.capabilities?.tools === true) });
     if (this.abortController?.signal.aborted) return;
     this.emit('init', { model: modelName });
     if (this.abortController?.signal.aborted) return;
@@ -595,6 +688,9 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
         : all;
     }
     if (this.connection.chatWeb || this.config.voiceOperator) tools = ollamaToolCandidates(this.config, registryTools);
+    // Text-only: nothing is offered, so every tool name is outside the
+    // advertised set and a tool call cannot run.
+    if (toolsOff) tools = undefined;
     this.advertisedTools = new Set(tools?.map((t) => t.function.name) ?? []);
     const autoMode = this.connection.chatWeb ? ollamaToolsAutoExecute(this.config) : this.config.skipPermissions === true;
 
@@ -606,6 +702,11 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     let lastInputTokens = 0;
     let totalOutputTokens = 0;
     let turnGenSpeed: GenerationSpeed | null = null;
+    // Hosted: cost adds up over the turn's requests; the cached count is the
+    // final request's, the same request lastInputTokens describes.
+    let totalCost = 0;
+    let lastCachedTokens: number | undefined;
+    const maxToolTurns = this.connection.maxToolTurns ?? MAX_TOOL_TURNS;
 
     const loopDetector = new ToolLoopDetector();
     let toolTurn = 0;
@@ -614,7 +715,7 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     // finish. A second cap hit fails for real.
     let toolCapContinued = false;
 
-    while (toolTurn < MAX_TOOL_TURNS) {
+    while (toolTurn < maxToolTurns) {
       if (this.abortController?.signal.aborted) return;
 
       const turnResult = await this.streamOneTurn(baseUrl, modelName, messages, tools);
@@ -628,11 +729,25 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
       lastInputTokens = turnResult.usage.inputTokens;
       totalOutputTokens += turnResult.usage.outputTokens;
       turnGenSpeed = addGenSpeed(turnGenSpeed, turnResult.genSpeed);
+      totalCost += turnResult.usage.cost ?? 0;
+      lastCachedTokens = turnResult.usage.cachedTokens;
 
+      // Text-only: a tool call is dropped before it reaches the history, and
+      // whatever text came with it is the reply.
+      if (toolsOff && turnResult.assistantMessage.tool_calls?.length) {
+        const refused = turnResult.assistantMessage.tool_calls.map((call) => call.function.name || 'unnamed').join(', ');
+        delete turnResult.assistantMessage.tool_calls;
+        delete turnResult.assistantMessage.reasoning_details;
+        this.emit('system_notice', `${this.connection.label} text-only mode: refused ${refused}. This tab offers no tools; turn off Text-only in CONFIG to allow them.`);
+        if (this._output.length === 0) {
+          this.fail(`${this.connection.label} text-only mode: the model answered with a tool call (${refused}) and no text. Pick a model that writes without tools, or turn off Text-only in CONFIG.`);
+          return;
+        }
+      }
       messages.push(turnResult.assistantMessage);
 
       const toolCalls = turnResult.assistantMessage.tool_calls;
-      const expectsTools = turnResult.finishReason === 'tool_calls' || (toolCalls && toolCalls.length > 0);
+      const expectsTools = !toolsOff && (turnResult.finishReason === 'tool_calls' || (toolCalls && toolCalls.length > 0));
 
       if (!expectsTools) {
         if (this._output.length === 0 && totalOutputTokens === 0) {
@@ -642,12 +757,14 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
         this._status = 'completed';
         this.emit('result', {
           text: this._output,
-          costUsd: 0,
+          costUsd: totalCost,
           modelContextWindow: this.modelContextWindow,
           lastPromptTokens: lastInputTokens,
           ...(turnGenSpeed ? { genSpeed: turnGenSpeed } : {}),
           durationMs: Date.now() - startedAt,
-          usage: { input_tokens: lastInputTokens, output_tokens: totalOutputTokens },
+          // cache_read_input_tokens is a subset of input_tokens here (the
+          // OpenAI shape), as it is for Codex.
+          usage: { input_tokens: lastInputTokens, output_tokens: totalOutputTokens, ...(lastCachedTokens !== undefined ? { cache_read_input_tokens: lastCachedTokens } : {}) },
         });
         return;
       }
@@ -675,26 +792,30 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
         return;
       }
 
-      if (toolTurn >= MAX_TOOL_TURNS) {
+      if (toolTurn >= maxToolTurns) {
         if (toolCapContinued) {
-          this.fail(`${this.connection.label} tool-loop exceeded ${MAX_TOOL_TURNS} iterations twice — terminating (model ${modelName})`);
+          this.fail(`${this.connection.label} tool-loop exceeded ${maxToolTurns} iterations twice — terminating (model ${modelName})`);
           return;
         }
         toolCapContinued = true;
-        this.emit('system_notice', `auto-continue: hit ${MAX_TOOL_TURNS}-turn tool cap — injecting recap and resetting counter once`);
+        this.emit('system_notice', `auto-continue: hit ${maxToolTurns}-turn tool cap — injecting recap and resetting counter once`);
         const recap = deterministicSummary(messages);
-        messages.push({ role: 'user', content: toolCapContinuationMessage(MAX_TOOL_TURNS, recap) });
+        messages.push({ role: 'user', content: toolCapContinuationMessage(maxToolTurns, recap) });
         toolTurn = 0;
       }
     }
 
-    this.fail(`${this.connection.label} tool-loop exceeded ${MAX_TOOL_TURNS} iterations (model ${modelName})`);
+    this.fail(`${this.connection.label} tool-loop exceeded ${maxToolTurns} iterations (model ${modelName})`);
   }
 
   private isAborted(err: unknown): boolean {
     if (!err) return false;
     if (err instanceof Error && (err.name === 'AbortError' || err.message.includes('aborted'))) return true;
     return false;
+  }
+
+  private async redacted(text: string): Promise<string> {
+    try { return await this.connection.redact?.(text) ?? text; } catch { return text; }
   }
 
   private fail(message: string): void {

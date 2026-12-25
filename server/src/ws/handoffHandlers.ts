@@ -8,7 +8,7 @@ import { appendHandoffNotice } from '../handoffHistoryTool.js';
 import { unsettledTaskStatuses } from './taskLifecycle.js';
 import { captureHandoffHistory, saveHandoffHistory, historyAccessAllowed } from '../handoffHistory.js';
 import { disabledClusterProvider } from '../localCapacity.js';
-import { buildMessageGuardPolicy } from '@arco/shared';
+import { buildMessageGuardPolicy, sanitizeOpenRouterParams } from '@arco/shared';
 import { pendingOperatorQuestions } from '../providers/codex-appserver/operatorQuestions.js';
 import { computerContextState, isComputer } from '../voice/computerContext.js';
 // server/src/ws/handoffHandlers.ts — handoff / spawn / rehydrate WS handler
@@ -68,6 +68,8 @@ import {
   buildLocalClusterSystemPrompt,
   withLocalTurnWaitInstructions,
   LLAMACPP_PRIMARY_SYSTEM_PROMPT,
+  OPENROUTER_PRIMARY_SYSTEM_PROMPT,
+  OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT,
   OLLAMA_PRIMARY_SYSTEM_PROMPT,
   withPreviewNudge,
 } from '../server/prompts.js';
@@ -650,9 +652,11 @@ export async function handleHandoffRequest(
       ),
     );
   }
-  const prewarmIsLocal = wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek');
+  const prewarmIsLocal = wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || wf.primary.provider === 'openrouter';
   const prewarmLocalBaseline = wf.primary.provider === 'ollama'
     ? OLLAMA_PRIMARY_SYSTEM_PROMPT
+    : wf.primary.provider === 'openrouter'
+      ? (sanitizeOpenRouterParams(wf.config.openrouterParams)?.disableTools ? OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT : OPENROUTER_PRIMARY_SYSTEM_PROMPT)
     : (wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek'))
       ? LLAMACPP_PRIMARY_SYSTEM_PROMPT
       : undefined;
@@ -720,6 +724,7 @@ export async function handleHandoffRequest(
       systemPrompt: prewarmSystemPrompt,
       ...(handoffAccount ? { providerAccountRef: handoffAccount.profile.id, codexHome: handoffAccount.codexHome } : {}),
       ...(wf.primary.provider === 'claude' ? { claudeTransport, providerAccountRef: wf.config.providerAccountRef } : {}),
+      ...(wf.primary.provider === 'openrouter' ? { openrouterParams: sanitizeOpenRouterParams(wf.config.openrouterParams) } : {}),
       clusterId: prewarmClusterId,
       clusterTaskBoardAttached: prewarmClusterTaskBoardAttached,
       clusterPlan: prewarmClusterPlan,

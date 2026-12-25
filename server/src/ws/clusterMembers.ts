@@ -1,4 +1,5 @@
 import { requireClaudeNativeAccount } from '../providerAccounts.js';
+import { sanitizeOpenRouterParams } from '@arco/shared';
 // The settings of a new cluster member. Four paths create members:
 // CREATE WITH FRESH WORKERS and ADD WORKERS copy a template tab, REPLACE copies
 // the member it replaces, and CREATE FROM SCRATCH builds each member from the
@@ -116,6 +117,7 @@ export interface ScratchMemberSpec {
   contextSize?: number;
   researchClaudeTransport?: 'native' | 'cli';
   claudeTransport?: 'native' | 'cli';
+  openrouterParams?: import('@arco/shared').OpenRouterParams;
 }
 
 // CREATE FROM SCRATCH: only what the creator's list says, with defaults
@@ -134,6 +136,10 @@ export async function memberConfigFromSpec(m: ScratchMemberSpec, index: number, 
     ...(storedOutputStyle(m.outputStyle) ? { outputStyle: storedOutputStyle(m.outputStyle) } : {}),
   };
   if (m.provider === 'claude' && m.claudeTransport) config.claudeTransport = m.claudeTransport;
+  if (m.provider === 'openrouter') {
+    const params = sanitizeOpenRouterParams(m.openrouterParams);
+    if (params) config.openrouterParams = params;
+  }
   if (m.accessMode === 'researcher') {
     if (m.webSearchMaxUses) config.webSearchMaxUses = m.webSearchMaxUses;
     if (m.contextSize && m.provider === 'ollama') config.ollamaParams = { num_ctx: m.contextSize };
@@ -178,7 +184,9 @@ export type ModelCatalogCheck = (provider: ClusterMemberProvider, model: string)
 export async function memberModelRefusal(provider: ClusterMemberProvider, model: unknown, isKnownModel: ModelCatalogCheck): Promise<string | null> {
   if (typeof model !== 'string' || model.trim().length === 0) return 'missing_model';
   const inferred = inferClusterProviderFromModel(model);
-  if (provider !== 'cursor' && inferred && inferred !== provider) return `provider_model_mismatch:${provider}:${model}`;
+  // An OpenRouter slug names its vendor (`anthropic/...`, `openai/...`); it is
+  // never another provider's model id.
+  if (provider !== 'cursor' && provider !== 'openrouter' && inferred && inferred !== provider) return `provider_model_mismatch:${provider}:${model}`;
   if (!(await isKnownModel(provider, model))) return `unknown_model:${model}`;
   return null;
 }
@@ -230,4 +238,5 @@ export function applyMemberTuning(config: WorkflowConfig, t: ClusterMemberTuning
   if (t.efficiencyToolFilter !== undefined) config.efficiencyToolFilter = t.efficiencyToolFilter === 'off' ? undefined : t.efficiencyToolFilter;
   if (t.fastMode !== undefined) config.fastMode = t.fastMode ? true : undefined;
   if (t.autoCompaction !== undefined) config.autoCompaction = t.autoCompaction ?? undefined;
+  if (t.openrouterParams !== undefined) config.openrouterParams = sanitizeOpenRouterParams(t.openrouterParams);
 }

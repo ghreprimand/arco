@@ -945,6 +945,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       if (update.remoteEnabled !== undefined) nextConfig.remoteEnabled = update.remoteEnabled;
       if (update.remoteGatesEnabled !== undefined) nextConfig.remoteGatesEnabled = update.remoteGatesEnabled;
       if (update.ollamaParams !== undefined) nextConfig.ollamaParams = update.ollamaParams;
+      if (update.openrouterParams !== undefined) nextConfig.openrouterParams = Object.keys(update.openrouterParams).length ? update.openrouterParams : undefined;
       // When provider OR model changes, the cached resolvedPrimaryModel
       // (echoed by a *previous* turn) is now stale — clear it so the chip
       // shows "awaiting verification" until the next turn lands.

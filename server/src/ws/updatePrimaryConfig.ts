@@ -10,7 +10,7 @@ import { sanitizeNativeSubagents } from '@arco/shared';
 // (read on rehydrate). Keep the two blocks below in sync when adding a field.
 
 import { WebSocket } from 'ws';
-import { isAutoCompactionPolicy, normalizeAutoHandoff, normalizeOutputStyle, storedOutputStyle, type UpdatePrimaryConfigMessage } from '@arco/shared';
+import { sanitizeOpenRouterParams, isAutoCompactionPolicy, normalizeAutoHandoff, normalizeOutputStyle, storedOutputStyle, type UpdatePrimaryConfigMessage } from '@arco/shared';
 import { send, broadcastWorkflow, broadcastTransient } from '../server/broadcast.js';
 import { workflows } from '../server/state.js';
 import { capGoal } from '../providers/goalBlock.js';
@@ -411,6 +411,12 @@ async function applyPrimaryConfig(
     const keys = Object.keys(msg.ollamaParams).join(', ') || '(cleared)';
     console.log(`[arco] [${msg.workflowId.slice(0, 8)}] ollama.params updated → ${keys} (prefix cache invalidates next turn)`);
   }
+  // OpenRouter options replace the whole blob too. Out-of-range numbers are
+  // clamped and unknown keys dropped here, so the saved value is the sent one.
+  if (msg.openrouterParams !== undefined) {
+    const next = sanitizeOpenRouterParams(msg.openrouterParams);
+    if (next) config.openrouterParams = next; else delete config.openrouterParams;
+  }
 
   // Mirror into the wire-facing config too so rehydrate / snapshot reflects the
   // change; fields on WorkflowConfig and PrimaryConfig are the source of
@@ -474,6 +480,9 @@ async function applyPrimaryConfig(
         if (msg.remoteEnabled !== undefined) meta.remoteEnabled = msg.remoteEnabled;
         if (msg.remoteGatesEnabled !== undefined) meta.remoteGatesEnabled = msg.remoteGatesEnabled;
         if (msg.ollamaParams !== undefined) meta.ollamaParams = msg.ollamaParams;
+        if (msg.openrouterParams !== undefined) {
+          if (config.openrouterParams) meta.openrouterParams = config.openrouterParams; else delete meta.openrouterParams;
+        }
         meta.lastActiveAt = Date.now();
       });
       if (!saved) throw new Error('workflow metadata unavailable');

@@ -16,6 +16,7 @@ const PROVIDER_LABEL: Record<ProviderName, string> = {
   lmstudio: 'LMSTUDIO',
   strata: 'STRATA',
   deepseek: 'XOLOTL',
+  openrouter: 'OPENROUTER',
 
 };
 

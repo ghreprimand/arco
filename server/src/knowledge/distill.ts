@@ -46,7 +46,7 @@ export interface DistillHandle {
 // Read-only local tool sets — NO Write/Edit/Bash. Identical posture to
 // runDocEdit / the recall summarizer.
 function toolsFor(provider: ProviderName): string[] | undefined {
-  if (provider === 'claude' || provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek')) {
+  if (provider === 'claude' || provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || provider === 'openrouter') {
     return ['Read', 'Grep', 'Glob'];
   }
   return undefined;

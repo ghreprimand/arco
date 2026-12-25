@@ -44,6 +44,7 @@ import { usePlanGenesisStore } from '../../stores/planGenesisStore';
 import { openArchive } from '../../explorer/launch';
 import { rememberPublicChoice } from '../../utils/publicProject';
 import { PERMISSION_AUTO_NOTE, PERMISSION_SAFE_NOTE } from './permissionNotes';
+import { OpenRouterModelInput, OpenRouterParamsFields } from '../OpenRouterFields';
 import { availableMemberProviders, firstAvailablePrimaryProvider, memberProviderAvailable, MEMBER_PROVIDER_NAMES, primaryProviderAvailable, primaryProviderOptions, primaryProviderProblem } from './memberProviders';
 
 const PRIMARY_PROVIDER_LABELS: Partial<Record<ProviderName, string>> = {
@@ -133,6 +134,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
     if (provider === 'llamacpp') return llamacppModelsForPicker;
     if (provider === 'cursor') return cursorModelsForPicker;
     if (provider === 'antigravity-cli') return (authStatus?.['antigravity-cli']?.installedModels ?? []).map((id) => ({ value: id as ModelName, label: id }));
+    if (provider === 'openrouter') return (authStatus?.openrouter?.installedModels ?? []).map((id) => ({ value: id as ModelName, label: authStatus?.openrouter?.installedModelLabels?.[id] ?? id }));
     return claudeModelsForPicker;
   };
   const defaultClusterModelForProvider = (provider: ClusterMemberProvider): ModelName => {
@@ -174,6 +176,9 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
   const [memberEffortNote, setMemberEffortNote] = useState<string | null>(null);
   const [skipPermissions, setSkipPermissions] = useState(wd?.skipPermissions ?? true);
   const [fastMode, setFastMode] = useState(wd?.fastMode ?? false);
+  const [openrouterParams, setOpenrouterParams] = useState<import('@arco/shared').OpenRouterParams>({});
+  // Sent only for an OpenRouter tab, and only when something is set.
+  const openrouterConfig = primaryProvider === 'openrouter' && Object.keys(openrouterParams).length > 0 ? { openrouterParams } : {};
   // Efficiency/style defaults surfaced on the New-tab so the operator can
   // pick a default once. Tool filtering is Claude Native-only; output style
   // is honored by every provider. Stored under workflowDefaults regardless
@@ -262,7 +267,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
 
     if (primaryProvider === 'ollama') return ollamaModelsForPicker;
     if (primaryProvider === 'llamacpp') return llamacppModelsForPicker;
-    if (primaryProvider === 'strata' || primaryProvider === 'deepseek') {
+    if (primaryProvider === 'strata' || primaryProvider === 'deepseek' || primaryProvider === 'openrouter') {
       return (authStatus?.[primaryProvider]?.installedModels ?? []).map((m) => ({ value: m as ModelName, label: authStatus?.[primaryProvider]?.installedModelLabels?.[m] ?? m }));
     }
     if (primaryProvider === 'lmstudio') {
@@ -679,6 +684,8 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
     if (p === 'deepseek') { const ids = authStatus?.deepseek?.installedModels ?? []; setModel((ids[0] ?? '') as ModelName); }
     if (p === 'strata') { const ids = authStatus?.strata?.installedModels ?? []; setModel((ids[0] ?? '') as ModelName); }
     if (p === 'lmstudio') { const ids = authStatus?.lmstudio?.installedModels ?? []; setModel((ids[0] ?? '') as ModelName); }
+    // OpenRouter: the first pinned model, or none until one is chosen.
+    if (p === 'openrouter') setModel((authStatus?.openrouter?.modelsPinned ? authStatus.openrouter.installedModels?.[0] ?? '' : '') as ModelName);
     // Re-normalize effort to what the new provider honors.
     setEffort(clampEffortForProvider(effort, p));
   }
@@ -744,6 +751,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       focus: m.focus ?? '',
       skipPermissions: m.skipPermissions ?? skipPermissions,
       fastMode: m.fastMode ?? false,
+      ...(m.openrouterParams ? { openrouterParams: m.openrouterParams } : {}),
       efficiencyToolFilter: m.efficiencyToolFilter ?? 'off',
       outputStyle: resolveOutputStyle(m.outputStyle),
       expanded: false,
@@ -794,6 +802,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       ...(m.fastMode ? { fastMode: true } : {}),
       ...(m.efficiencyToolFilter !== 'off' ? { efficiencyToolFilter: m.efficiencyToolFilter } : {}),
       ...(m.outputStyle !== DEFAULT_OUTPUT_STYLE ? { outputStyle: m.outputStyle } : {}),
+      ...(m.provider === 'openrouter' && m.openrouterParams && Object.keys(m.openrouterParams).length > 0 ? { openrouterParams: m.openrouterParams } : {}),
     }));
     try {
       await clusterPresets.save({
@@ -938,6 +947,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
             ...(m.fastMode ? { fastMode: true } : {}),
             ...(m.efficiencyToolFilter !== 'off' ? { efficiencyToolFilter: m.efficiencyToolFilter } : {}),
             ...(m.outputStyle !== DEFAULT_OUTPUT_STYLE ? { outputStyle: m.outputStyle } : {}),
+            ...(m.provider === 'openrouter' && m.openrouterParams && Object.keys(m.openrouterParams).length > 0 ? { openrouterParams: m.openrouterParams } : {}),
           })),
         });
       });
@@ -952,6 +962,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
         ...(primaryProvider !== 'claude' && { primaryProvider }),
         primaryModel: model,
         primaryEffort: effort,
+        ...openrouterConfig,
         skipPermissions,
         workingDirectory: '',
         genesisSeed: { title: name.trim(), spark: spark.trim(), concept: '', theCase: '', buildDirection: '' },
@@ -973,6 +984,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
         ...(primaryProvider !== 'claude' && { primaryProvider }),
         primaryModel: model,
         primaryEffort: effort,
+        ...openrouterConfig,
         skipPermissions: primaryProvider === 'antigravity-cli' ? skipPermissions : false,
         workingDirectory: '',
         ...(incognito ? { incognito: true } : {}),
@@ -1017,6 +1029,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
       ...(primaryProvider !== 'claude' && { primaryProvider }),
       primaryModel: model,
       primaryEffort: effort,
+      ...openrouterConfig,
       skipPermissions,
       workingDirectory: workDir,
       ...(templateSpawnToken ? { templateSpawnToken } : {}),
@@ -1564,8 +1577,8 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
                 .filter((p) => p === primaryProvider || !(mode === 'chat' && incognito && (p === 'cursor' || p === 'llamacpp' || p === 'strata' || p === 'deepseek')))
                 .map((p) => {
                 const authed = primaryProviderAvailable(p, authStatus, isProviderEnabled);
-                const label = p === 'claude' ? 'CLAUDE' : p === 'codex' ? 'CODEX' : p === 'cursor' ? 'CURSOR' : p === 'antigravity-cli' ? 'ANTIGRAVITY CLI' : p === 'ollama' ? 'OLLAMA' : p === 'deepseek' ? 'XOLOTL' : p === 'strata' ? 'STRATA' : p === 'lmstudio' ? 'LM STUDIO' : 'LLAMA';
-                const sub = p === 'claude' ? 'default' : p === 'codex' ? 'GPT' : p === 'cursor' ? '~153 models' : p === 'antigravity-cli' ? 'interactive Gemini' : p === 'ollama' ? 'local' : p === 'deepseek' ? 'DeepSeek · Exact / Light' : p === 'strata' ? 'Qwen · web · vision' : p === 'lmstudio' ? 'local · OpenAI-compat' : 'local · vision';
+                const label = p === 'claude' ? 'CLAUDE' : p === 'codex' ? 'CODEX' : p === 'cursor' ? 'CURSOR' : p === 'antigravity-cli' ? 'ANTIGRAVITY CLI' : p === 'ollama' ? 'OLLAMA' : p === 'deepseek' ? 'XOLOTL' : p === 'strata' ? 'STRATA' : p === 'lmstudio' ? 'LM STUDIO' : p === 'openrouter' ? 'OPENROUTER' : 'LLAMA';
+                const sub = p === 'claude' ? 'default' : p === 'codex' ? 'GPT' : p === 'cursor' ? '~153 models' : p === 'antigravity-cli' ? 'interactive Gemini' : p === 'ollama' ? 'local' : p === 'deepseek' ? 'DeepSeek · Exact / Light' : p === 'strata' ? 'Qwen · web · vision' : p === 'lmstudio' ? 'local · OpenAI-compat' : p === 'openrouter' ? 'hosted · many vendors' : 'local · vision';
                 return (
                   <option key={p} value={p}>
                     {label}: {sub}{authed ? '' : ' (not connected)'}
@@ -1643,6 +1656,8 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
                   onChange={(id) => setModel(id as ModelName)}
                   selectStyle={{ ...inputStyle, cursor: 'pointer', width: 'auto', flex: '1 1 auto', minWidth: 0 }}
                 />
+              ) : primaryProvider === 'openrouter' ? (
+                <OpenRouterModelInput value={String(model)} onChange={(id) => setModel(id as ModelName)} />
               ) : (primaryProvider === 'ollama' || primaryProvider === 'llamacpp' || primaryProvider === 'lmstudio' || (primaryProvider === 'strata' || primaryProvider === 'deepseek')) ? (() => {
                 // All three local providers share the same picker shape: a list
                 // of installed model identifiers + capability badges. Ollama's
@@ -1727,6 +1742,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
                   </div>
                 );
               })()}
+              {primaryProvider === 'openrouter' && <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--color-fg-muted)' }}>Sent to models that support reasoning. None leaves the model's default.</div>}
               {effortNote && <div role="status" style={{ marginTop: '4px', fontSize: '10px', color: 'var(--color-warning)', overflowWrap: 'anywhere' }}>{effortNote}</div>}
             </div>
         )}
@@ -1754,6 +1770,13 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
             </div>
           </div>
         </div>
+
+        {(mode === 'single' || mode === 'chat') && primaryProvider === 'openrouter' && (
+        <div style={bandStyle} data-help="creator.openrouter-params">
+          <label className="display-font" style={labelStyle}>OPENROUTER REQUEST OPTIONS</label>
+          <OpenRouterParamsFields value={openrouterParams} onChange={setOpenrouterParams} />
+        </div>
+        )}
 
         {/* docs/PROVIDERS.md - start the tab in sticky ultracode. Its own box
             (Claude-only - the WorkflowTool lives only in the `claude` binary).

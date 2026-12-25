@@ -41,6 +41,9 @@ On a new Arco home, detected Claude, Codex and Cursor sign-ins are enabled,
 as are detected Ollama, LM Studio and llama.cpp endpoints or binaries. An
 installed runtime may still need to be started or supplied with a model.
 Antigravity CLI, Strata and DeepSeek through Xolotl start off and can be enabled explicitly.
+OpenRouter starts on when `OPENROUTER_API_KEY` is set or a key is already saved, and off otherwise.
+`settings.openrouter` holds `baseUrl` (https, or http on this machine only) and `models` (the pinned
+model slugs); the API key is never a setting. See [OpenRouter](PROVIDERS.md#openrouter).
 An explicit successful check in Connections enables that provider. Existing
 settings and saved provider choices are preserved. Use **Enabled providers**
 in Settings to change availability at any time.
@@ -118,7 +121,7 @@ or Arco defect.
 
 Requests that name a control inside a section open that section and focus the
 control: `endpoint-discovery`, `ollama`, `lmstudio`, `strata-endpoint`,
-`deepseek`, `codex-profiles`, `native-auth`, `claude-signin` open
+`deepseek`, `openrouter`, `codex-profiles`, `native-auth`, `claude-signin` open
 `authentication`; `media-unconfined` opens `media-access`;
 `default-working-dir` opens `projects`.
 

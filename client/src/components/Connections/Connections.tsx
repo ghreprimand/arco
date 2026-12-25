@@ -1,3 +1,4 @@
+import { OpenRouterControls } from '../OpenRouterControls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ArcoSettings, AuthLoginResult, AuthLoginTarget, ConnectionCatalog } from '@arco/shared';
 import { useAppStore } from '../../stores/appStore';
@@ -17,7 +18,7 @@ export function useConnectionsDeepLinks() {
     const open = () => {
       const match = /^#connections(?:\/([a-z]+))?$/.exec(window.location.hash);
       if (!match) return;
-      const ids = ['claude','codex','cursor','ollama','lmstudio','strata','llamacpp','deepseek','github'];
+      const ids = ['claude','codex','cursor','ollama','lmstudio','strata','llamacpp','deepseek','openrouter','github'];
       if (match[1] && !ids.includes(match[1])) return;
       useStartupStore.getState().openConnections(match[1] as AuthLoginTarget | undefined);
     };
@@ -192,11 +193,12 @@ export function Connections({ mode='gate', onContinue, onSkip, canContinue = fal
           {providerStatus?.accountStatuses?.length ? <p>Sign in to a specific configured profile in Accounts and profiles. Its credentials stay separate from the default account.</p>:null}
           {login && <div className="connection-login">{login.session ? <LoginFlow result={login} onRestart={()=>void startLogin()} onComplete={()=>void refresh(selected)} />:login.command ? <LoginCommand command={login.command} hostCommand={login.hostCommand}/>:null}</div>}
 
+          {selected === 'openrouter' && <OpenRouterControls keyOnly />}
           {provider.endpointSetting && <EndpointEditor key={provider.id} provider={provider} docker={catalog.deployment==='docker'} onSaved={()=>setNote('Address saved. Use Test connection to check the service.')}/>}
           {(selected === 'ollama' || selected === 'llamacpp') && <LocalCapacityEditor key={`capacity-${selected}`} runtime={selected}/>}
           {provider.kind==='local' && <p>{(status?.installedModels?.length ?? 0)} models reported by the current status check. Model availability and a successful turn require separate acceptance.</p>}
           {status?.apiProvider && provider.kind==='local' && <p>Configured address: {safeEndpoint(status.apiProvider.slice(status.apiProvider.indexOf(':')+1)) || 'See advanced runtime settings'} {status.loggedIn && (status.installedModels?.length ?? 0) > 0 ? `(reachable, ${status.installedModels!.length} models)` : '(not reachable)'}</p>}
-          {provider.environmentKey && <details><summary>API credentials instead of sign-in</summary><p>Configure {provider.environmentKey} in the Arco server environment and restart the runtime. Keep the value out of project files. Environment credentials can take precedence over sign-in; consult the provider guide and check the reported source.</p><button type="button" onClick={()=>advanced('authentication')}>Advanced credential settings</button></details>}
+          {provider.environmentKey && selected !== 'openrouter' && <details><summary>API credentials instead of sign-in</summary><p>Configure {provider.environmentKey} in the Arco server environment and restart the runtime. Keep the value out of project files. Environment credentials can take precedence over sign-in; consult the provider guide and check the reported source.</p><button type="button" onClick={()=>advanced('authentication')}>Advanced credential settings</button></details>}
           <h3>3. Check and recover</h3><button type="button" onClick={()=>void refresh(selected)} disabled={checking || unavailable}>{checking?'Checking...':provider.kind==='local'?'Test connection':'Check connection'}</button>
           <p>{provider.recovery}</p>
           {provider.id==='codex' && <p>Subscription quota requires an installed, current Codex CLI and a connected ChatGPT account. API-key usage is billed separately. After connecting, the Codex status dot shows quota and an optional legacy browser source. <a href="https://chatgpt.com/settings/usage?tab=overview" target="_blank" rel="noreferrer">Open ChatGPT usage</a>.</p>}

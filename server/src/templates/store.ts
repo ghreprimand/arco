@@ -101,7 +101,7 @@ export class TemplateValidationError extends Error {
 }
 
 const PROVIDERS: ReadonlySet<ProviderName> = new Set([
-  'claude',  'ollama', 'codex',  'llamacpp', 'lmstudio', 'strata', 'deepseek',
+  'claude',  'ollama', 'codex',  'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter',
 ]);
 const EFFORTS: ReadonlySet<EffortLevel> = new Set(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
 

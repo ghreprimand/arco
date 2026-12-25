@@ -364,6 +364,9 @@ export function runPrimaryTurn(
     // Threaded to the Ollama provider which merges it through the typed
     // allowlist; every other provider ignores it.
     ollamaParams?: Record<string, unknown>;
+    // OpenRouter tabs: request options and the saved compaction summary.
+    openrouterParams?: import('@arco/shared').OpenRouterParams;
+    openrouterCompactSummary?: string;
     // Per-tab Claude Native web_search/web_fetch per-turn budget. Native-only;
     // other transports ignore. Absent ⇒ server default (15).
     webSearchMaxUses?: number;
@@ -455,6 +458,8 @@ export function runPrimaryTurn(
     mcpRegistryServers,
     mcpDisallowedTools,
     ollamaParams,
+    openrouterParams: args.openrouterParams,
+    openrouterCompactSummary: args.openrouterCompactSummary,
     ollamaReplay: args.ollamaReplay,
     priorFiles: args.priorFiles,
     fileContextCwd: args.fileContextCwd,

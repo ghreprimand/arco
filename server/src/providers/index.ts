@@ -11,6 +11,7 @@ import { LlamacppProvider } from './llamacpp.js';
 import { isLocalModelProvider, localModelsUnloading, localModelBusyMessage } from './localModelControl.js';
 import { queueLocalProvider, type LocalProviderName } from './localProviderQueue.js';
 import { DeepSeekProvider } from './deepseek.js';
+import { OpenRouterProvider } from './openrouter.js';
 import { StrataProvider } from './strata.js';
 import { LmstudioProvider } from './lmstudio.js';
 import { CursorProvider, disposeCursorWorker } from './cursor/index.js';
@@ -33,6 +34,9 @@ const PROVIDERS: Record<ProviderName, Provider> = {
   deepseek: DeepSeekProvider,
   cursor: CursorProvider,
   'antigravity-cli': AntigravityProvider,
+  // Hosted: never wrapped in QueuedLocalProcess below, so its tabs and cluster
+  // members run at the same time.
+  openrouter: OpenRouterProvider,
 };
 
 // M13 — LM Studio joins ollama/llamacpp on the serial local queue. LM Studio's
@@ -172,5 +176,5 @@ export function disposeProviderResources(workflowId: string): Promise<void> {
 }
 
 export function isKnownProvider(name: string): name is ProviderName {
-  return name === 'claude' || name === 'ollama' || name === 'codex' || name === 'llamacpp' || name === 'lmstudio' || name === 'strata' || name === 'deepseek' || name === 'cursor' || name === 'antigravity-cli';
+  return name === 'claude' || name === 'ollama' || name === 'codex' || name === 'llamacpp' || name === 'lmstudio' || name === 'strata' || name === 'deepseek' || name === 'cursor' || name === 'antigravity-cli' || name === 'openrouter';
 }

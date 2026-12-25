@@ -7,6 +7,7 @@ import { effortsForModel } from '../../utils/format';
 import { deriveDisplayNames } from './modelOptions';
 import { useAppStore } from '../../stores/appStore';
 import { CursorModelSelect } from '../CursorModelSelect';
+import { OpenRouterModelInput, OpenRouterParamsFields } from '../OpenRouterFields';
 import { useStartupStore } from '../../stores/startupStore';
 import { CLUSTER_MEMBER_PROVIDERS, GEMINI_MEMBER_CHOICE_NOTE } from '@arco/shared';
 import { MEMBER_PROVIDER_NAMES, memberProviderAvailable } from './memberProviders';
@@ -45,6 +46,7 @@ export function ClusterMembersSection({
   const cursorCatalog = useAppStore((s) => s.cursorCatalog);
   const authStatus = useAppStore((s) => s.authStatus);
   const isProviderEnabled = useAppStore((s) => s.isProviderEnabled);
+  const openrouterPinned = authStatus?.openrouter?.modelsPinned === true;
   const available = (p: ClusterMemberProvider) => memberProviderAvailable(p, authStatus, isProviderEnabled);
   const openConnections = () => useStartupStore.getState().openConnections();
   const modelsFor = (provider: ClusterMemberProvider): { value: ModelName; label: string; subline?: string }[] => {
@@ -263,7 +265,7 @@ export function ClusterMembersSection({
                         key={p}
                         onClick={() => {
                           if (p === m.provider) return;
-                          const nextModel: ModelName = modelsFor(p)[0]?.value
+                          const nextModel: ModelName = p === 'openrouter' ? (openrouterPinned ? modelsFor(p)[0]?.value ?? '' : '') as ModelName : modelsFor(p)[0]?.value
                             ?? (p === 'codex' ? DEFAULT_CODEX_MODEL : p === 'claude' ? 'opus' : p === 'cursor' ? 'auto' as ModelName : '' as ModelName);
                           onUpdateMember(m.key, {
                             provider: p,
@@ -320,6 +322,8 @@ export function ClusterMembersSection({
                       onChange={(id) => onUpdateMember(m.key, { model: id as ModelName })}
                       selectStyle={inputStyle}
                     />
+                  ) : m.provider === 'openrouter' ? (
+                    <OpenRouterModelInput value={String(m.model)} onChange={(id) => onUpdateMember(m.key, { model: id as ModelName })} />
                   ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(104px, 1fr))', gap: '6px' }}>
                     {modelsFor(m.provider).length === 0 && (
@@ -453,6 +457,13 @@ export function ClusterMembersSection({
                 </div>
 
                 <div className="display-font" style={{ ...labelStyle, marginBottom: 0, borderTop: '1px solid var(--color-border-hairline)', paddingTop: '10px' }}>TUNING FOR THIS MEMBER</div>
+
+                {m.provider === 'openrouter' && (
+                  <div data-help="cluster.member.openrouter-params">
+                    <label className="display-font" style={labelStyle}>OPENROUTER REQUEST OPTIONS</label>
+                    <OpenRouterParamsFields compact value={m.openrouterParams} onChange={(openrouterParams) => onUpdateMember(m.key, { openrouterParams })} />
+                  </div>
+                )}
 
                 {/* FAST MODE (claude only) */}
                 {m.provider === 'claude' && (

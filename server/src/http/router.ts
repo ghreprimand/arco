@@ -24,6 +24,7 @@ import { arcoHome } from '../arcoHome.js';
 import { listProjects } from '../projects.js';
 import { listSavedChats } from '../chatMode.js';
 import { tryHandleDeepSeekRoutes } from './deepseekRoutes.js';
+import { tryHandleOpenRouterRoutes } from './openrouterRoutes.js';
 import { tryHandleVoiceRoutes } from './voiceRoutes.js';
 import type {
 ArcoSettings,Capabilities,
@@ -520,6 +521,7 @@ export async function handleHttpRequest(
 
   if (await tryHandleVoiceRoutes(req, res)) return;
   if (await tryHandleDeepSeekRoutes(req, res)) return;
+  if (await tryHandleOpenRouterRoutes(req, res)) return;
 
   if (await tryHandleRecallRoutes(req, res)) return;
 

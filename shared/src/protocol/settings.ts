@@ -290,6 +290,10 @@ export interface ArcoSettings {
   // by appending /v1 when absent. See docs/PROVIDERS.md § LM Studio.
   strata?: { baseUrl?: string };
   deepseek?: { baseUrl?: string };
+  // OpenRouter. The API key is never stored here (see ~/.arco/auth.json).
+  // `baseUrl` accepts only https:// or loopback http://. `models` are the
+  // pinned model slugs shown in the pickers, in the saved order.
+  openrouter?: { baseUrl?: string; models?: string[] };
   lmstudio?: {
     baseUrl?: string;
   };

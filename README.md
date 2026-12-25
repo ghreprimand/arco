@@ -142,7 +142,7 @@ service.
 | Area | What it offers | Guide |
 | --- | --- | --- |
 | Home | Project locations, bookmarks, open work and saved sessions | [Getting started](docs/GETTING_STARTED.md) |
-| Providers | Claude, Codex, Cursor, Gemini through Antigravity CLI, Ollama, LM Studio and llama.cpp; Strata and DeepSeek through Xolotl are optional external services | [Providers](docs/PROVIDERS.md) |
+| Providers | Claude, Codex, Cursor, Gemini through Antigravity CLI, Ollama, LM Studio, llama.cpp and OpenRouter (API key); Strata and DeepSeek through Xolotl are optional external services | [Providers](docs/PROVIDERS.md) |
 | Conversations | Interrupt and correct a turn, queued follow-ups, PLAN FIRST, file links that open in the viewer | [Interrupt and send](docs/PROVIDERS.md#interrupt-and-send) / [Workspace Outputs](docs/OUTPUTS.md) |
 | Clusters and plans | Role templates, a director, task boards, peer mail, plans, Work size and AUTO-PICKUP | [Task ledger](docs/TASK_LEDGER.md) / [Plan or board?](docs/PLAN_OR_BOARD.md) |
 | Operator actions | Review, SECOND OPINION, Research, Handoff and Spawn | [Operator actions](docs/OPERATOR_ACTIONS.md) / [Research](docs/RESEARCH.md) |

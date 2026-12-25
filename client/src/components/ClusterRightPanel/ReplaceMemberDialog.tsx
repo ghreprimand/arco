@@ -22,12 +22,13 @@ import { useAppStore } from '../../stores/appStore';
 import { useCodexCatalogFor } from '../../hooks/useCodexCatalog';
 import { effortsForModel } from '../../utils/format';
 import { capDefaultEffort } from '../../utils/effortDefaults';
-import { modelsForProvider, useModelCatalogs } from '../../utils/modelCatalog';
+import { defaultModelForProvider, modelsForProvider, useModelCatalogs } from '../../utils/modelCatalog';
 import { MemberSettingsFields } from './MemberSettingsFields';
 import { memberProviderAvailable } from '../WorkflowCreator/memberProviders';
 import { requestTranscriptWorker } from '../../utils/transcriptWorkerRequest';
 import { memberSettingsFrom, memberTuning, type MemberSettings } from './memberSettings';
 import { ScratchCloseDialog } from '../ScratchCloseDialog';
+import { OpenRouterModelInput } from '../OpenRouterFields';
 
 const menuStyle: CSSProperties = {
   flex: 1,
@@ -160,6 +161,8 @@ export function ReplaceMemberDialog({
               ? (authStatus?.llamacpp?.installedModels?.[0] ?? '')
             : next === 'antigravity-cli'
               ? (authStatus?.['antigravity-cli']?.installedModels?.[0] ?? '')
+            : next === 'openrouter'
+              ? String(defaultModelForProvider('openrouter', catalogs))
               : (cursorCatalog?.models?.find((m) => m.isDefault)?.id ?? 'auto');
     setModel(first);
     setEffort('medium');
@@ -239,7 +242,7 @@ export function ReplaceMemberDialog({
         style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10px' }}
       >
         MODEL
-        <select
+        {provider === 'openrouter' ? <OpenRouterModelInput value={model} onChange={setModel} /> : <select
           className="display-font"
           data-help="cluster.replace.model"
           value={model}
@@ -247,7 +250,7 @@ export function ReplaceMemberDialog({
           style={menuStyle}
         >
           {modelOptions.map((id) => <option key={id} value={id}>{id}</option>)}
-        </select>
+        </select>}
       </label>
       {effortOptions.length > 0 && (
         <label

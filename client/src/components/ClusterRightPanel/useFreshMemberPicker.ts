@@ -5,7 +5,7 @@ import { useAppStore } from '../../stores/appStore';
 import { useCodexCatalogFor } from '../../hooks/useCodexCatalog';
 import { effortsForModel } from '../../utils/format';
 import { capDefaultEffort } from '../../utils/effortDefaults';
-import { modelsForProvider, useModelCatalogs } from '../../utils/modelCatalog';
+import { defaultModelForProvider, modelsForProvider, useModelCatalogs } from '../../utils/modelCatalog';
 import { availableMemberProviders } from '../WorkflowCreator/memberProviders';
 
 // Picker state for FRESH-spawn provider/model/effort overrides.
@@ -53,7 +53,8 @@ export function useFreshMemberPicker(template: { provider?: string; model?: stri
   // option renders the first one while state keeps the unmatched value. The
   // fresh tab would then be created on something the operator never saw.
   useEffect(() => {
-    if (modelOptions.length && !modelOptions.includes(model)) setModel(modelOptions[0]);
+    // OpenRouter takes any slug, listed or not, so it is never clamped.
+    if (provider !== 'openrouter' && modelOptions.length && !modelOptions.includes(model)) setModel(modelOptions[0]);
   }, [modelOptions, model]);
   // Clamp effort whenever the effort set changes so an inherited value
   // that's no longer valid (e.g. provider flipped) snaps to the highest
@@ -74,6 +75,7 @@ export function useFreshMemberPicker(template: { provider?: string; model?: stri
         : next === 'ollama' ? (authStatus?.ollama?.installedModels?.[0] ?? '')
         : next === 'cursor' ? (cursorCatalog?.models?.find(m => m.isDefault)?.id ?? 'auto')
         : next === 'antigravity-cli' ? (authStatus?.['antigravity-cli']?.installedModels?.[0] ?? '')
+        : next === 'openrouter' ? String(defaultModelForProvider('openrouter', catalogs))
         : (authStatus?.llamacpp?.installedModels?.[0] ?? '');
       // Effort gets clamped post-hoc by effortOptions; pick 'medium' as the
       // pragmatic default until the per-model set narrows it.

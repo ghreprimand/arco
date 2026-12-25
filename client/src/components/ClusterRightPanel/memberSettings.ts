@@ -13,6 +13,8 @@ export interface MemberSettings {
   fastMode: boolean;
   // null follows the cluster default.
   autoCompaction: AutoCompactionPolicy | null;
+  // OpenRouter members only.
+  openrouterParams: import('@arco/shared').OpenRouterParams;
 }
 
 // `keepAutoCompaction`: REPLACE starts from the old member's own policy;
@@ -28,6 +30,7 @@ export function memberSettingsFrom(
     efficiencyToolFilter: config?.efficiencyToolFilter ?? 'off',
     fastMode: config?.fastMode === true,
     autoCompaction: identity.keepAutoCompaction ? config?.autoCompaction ?? null : null,
+    openrouterParams: config?.openrouterParams ?? {},
   };
 }
 
@@ -48,5 +51,6 @@ export function memberTuning(v: MemberSettings, provider: ClusterMemberProvider)
     efficiencyToolFilter: shown.toolFilter ? v.efficiencyToolFilter : 'off',
     fastMode: shown.fastMode ? v.fastMode : false,
     autoCompaction: v.autoCompaction,
+    openrouterParams: provider === 'openrouter' ? v.openrouterParams : {},
   };
 }

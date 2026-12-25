@@ -792,6 +792,11 @@ export const miscHelp: Record<string, HelpEntry> = {
       </>
     ),
   },
+  'creator.openrouter-params': {
+    title: 'OpenRouter request options', manualSection: 'openrouter',
+    body: <p>Optional sampling values for this tab: Temperature, Min P, Repetition penalty and Frequency penalty. A blank field is not sent.
+      Text-only starts the tab with no tools, for writing models that cannot call them. All of these can be changed later in CONFIG.</p>,
+  },
   'creator.ultracode': {
     title: 'Ultracode',
     body: (

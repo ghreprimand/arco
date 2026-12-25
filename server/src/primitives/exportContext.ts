@@ -657,10 +657,15 @@ export function currentHandoffEvents(events: ServerMessage[]): ServerMessage[] {
 // preserves existing behavior for every other consumer.
 export function renderTranscript(
   events: ServerMessage[],
-  opts?: { preserveThinking?: boolean; separateFileContext?: boolean; attachmentOnly?: boolean },
+  // stablePrefix: the rendering of earlier events never changes when later
+  // events are added. File records are left out (the newest records win a
+  // fixed budget, so an old one can disappear), and every body is encoded (so
+  // one later line cannot switch the whole transcript to the encoded form).
+  // projected: the caller already placed inputs at their dispatch position.
+  opts?: { preserveThinking?: boolean; separateFileContext?: boolean; attachmentOnly?: boolean; stablePrefix?: boolean; projected?: boolean },
 ): string {
-  events = currentHandoffEvents(projectDeliveredInputs(events, events, undefined, opts?.attachmentOnly));
-  const receipts = receiptPlan(events);
+  events = currentHandoffEvents(opts?.projected ? events : projectDeliveredInputs(events, events, undefined, opts?.attachmentOnly));
+  const receipts = opts?.stablePrefix ? new Map<number, string>() : receiptPlan(events);
   const attachmentParts = new Map<string, number>();
   const parts: Array<{ role: 'USER' | 'AGENT'; content: string }> = [];
   let thinkBuf: string[] = [];
@@ -708,7 +713,7 @@ export function renderTranscript(
   }
   flushReply();
   // Encode all local replay bodies, so assistant prose cannot impersonate a record.
-  const encoded = opts?.separateFileContext || parts.some(({ content }) => content.split('\n').some((line) => /^(?:USER: |AGENT: )/.test(line) || line === TRANSCRIPT_JSON_HEADER));
+  const encoded = opts?.stablePrefix || opts?.separateFileContext || parts.some(({ content }) => content.split('\n').some((line) => /^(?:USER: |AGENT: )/.test(line) || line === TRANSCRIPT_JSON_HEADER));
   if (encoded) return TRANSCRIPT_JSON_HEADER + '\n' + parts.map(({ role, content }) => `${role}: ${JSON.stringify(content)}`).join('\n');
   return parts.map(({ role, content }) => `${role}: ${content.trim()}`).join('\n\n');
 }

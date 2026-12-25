@@ -95,3 +95,23 @@ export const LLAMACPP_PRIMARY_SYSTEM_PROMPT = [
   '',
   'Reasoning length: keep your internal reasoning under ~2000 tokens per turn. If you find yourself re-deriving the same analysis or restating the problem, stop reasoning and take a concrete action.',
 ].join('\n');
+
+// OpenRouter serves hosted models of every vendor, so the prompt carries the
+// shared tool baseline and the turn-ending rule but none of the directives
+// tuned for one local model family. Fixed text: it is the first cached block
+// of every request.
+export const OPENROUTER_PRIMARY_SYSTEM_PROMPT = [
+  OLLAMA_PRIMARY_SYSTEM_PROMPT,
+  '',
+  'Call tools through the tool-calling interface only; never write a tool call as text.',
+  '',
+  'End every turn with at least one short sentence of plain text to the operator: what you did, what you found, or what you need from them.',
+].join('\n');
+
+// Text-only mode: the tab offers no tools at all.
+export const OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT = [
+  'You are a writing assistant in the Arco workbench.',
+  'This conversation is text only. You have no tools: you cannot read or change files, run commands, search the web or send messages to other agents, and any tool call you attempt is refused. If instructions elsewhere in this prompt mention tools, they do not apply to you.',
+  'Work from the text you are given. When you need a file or a fact you do not have, say exactly what you need and the operator will supply it.',
+  'Be concise. Default to plain prose unless the operator asks for another format.',
+].join(' ');

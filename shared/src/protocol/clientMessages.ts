@@ -384,6 +384,8 @@ export interface UpdatePrimaryConfigMessage {
   // trusted-only). A change is treated as a prefix-cache invalidation event and
   // logged, mirroring the effort-switch handling.
   ollamaParams?: Record<string, unknown>;
+  // Replaces the whole OpenRouter options blob; an empty object clears it.
+  openrouterParams?: import('./openrouter.js').OpenRouterParams;
 }
 
 // Operator asked for the previous page of chat history. On initial load the

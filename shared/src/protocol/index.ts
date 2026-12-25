@@ -38,6 +38,7 @@ export * from './templates.js';
 export * from './recall.js';
 export * from './hardware.js';
 export * from './endpointDiscovery.js';
+export * from './openrouter.js';
 export * from './media.js';
 export * from './remoteManagement.js';
 export * from './usageStats.js';

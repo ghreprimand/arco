@@ -1,0 +1,116 @@
+// ── OpenRouter: shared shapes and the per-tab parameter boundary ──
+//
+// OpenRouter is a hosted, OpenAI-compatible API. The key lives only on the
+// server; nothing here carries it. Both the client form and the server
+// request builder read the same sanitizer so a saved blob and a sent request
+// can never disagree about what is in range.
+
+export const OPENROUTER_DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
+export const OPENROUTER_MAX_PINNED_MODELS = 200;
+
+// The API key rides every request to the base URL, so an override may only be
+// https:// or plain http:// to this machine. Anything else is refused before
+// a request is built. There is no fallback to the default: a silently ignored
+// override would send traffic somewhere the operator did not choose.
+const OPENROUTER_LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
+export type OpenRouterBaseResult = { ok: true; baseUrl: string } | { ok: false; error: string };
+
+export function validateOpenRouterBaseUrl(raw: unknown): OpenRouterBaseResult {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048) return { ok: false, error: 'The OpenRouter base URL is not a valid URL.' };
+  let url: URL;
+  try { url = new URL(raw.trim()); } catch { return { ok: false, error: 'The OpenRouter base URL is not a valid URL.' }; }
+  if (url.username || url.password) return { ok: false, error: 'The OpenRouter base URL must not contain a user name or password.' };
+  if (url.search || url.hash) return { ok: false, error: 'The OpenRouter base URL must not contain a query or fragment.' };
+  if (url.protocol === 'http:') {
+    if (!OPENROUTER_LOOPBACK_HOSTS.includes(url.hostname.toLowerCase())) {
+      return { ok: false, error: 'The OpenRouter base URL must use https://. Plain http:// is accepted only for 127.0.0.1, localhost or [::1], so the API key is never sent unencrypted over a network.' };
+    }
+  } else if (url.protocol !== 'https:') {
+    return { ok: false, error: 'The OpenRouter base URL must start with https:// (or http:// for 127.0.0.1, localhost or [::1]).' };
+  }
+  return { ok: true, baseUrl: `${url.origin}${url.pathname.replace(/\/+$/, '')}` };
+}
+
+// A model slug is `author/name` with an optional `:variant` suffix. Arco
+// accepts any slug of that general shape so a model newer than the cached
+// catalog can still be pinned.
+export function isOpenRouterModelSlug(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 200
+    && /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(value);
+}
+
+export function sanitizeOpenRouterModels(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const slug = typeof item === 'string' ? item.trim() : '';
+    if (isOpenRouterModelSlug(slug) && !out.includes(slug)) out.push(slug);
+    if (out.length >= OPENROUTER_MAX_PINNED_MODELS) break;
+  }
+  return out;
+}
+
+export interface OpenRouterCatalogModel {
+  id: string;
+  name: string;
+  numCtx?: number;
+  vision: boolean;
+  tools: boolean;
+  reasoning: boolean;
+}
+
+// GET /api/openrouter. Never includes the key.
+export interface OpenRouterStatus {
+  configured: boolean;
+  source: 'stored' | 'env' | 'none';
+  baseUrl: string;
+  // Set when the saved or environment base URL was refused.
+  baseUrlError?: string;
+  pinned: string[];
+  updatedAt?: number;
+}
+
+export interface OpenRouterCatalogResponse {
+  models: OpenRouterCatalogModel[];
+  fetchedAt?: number;
+  error?: string;
+}
+
+// Per-tab and per-member request options. Every field is optional; an unset
+// field is left out of the request so the model's own default applies.
+export interface OpenRouterParams {
+  temperature?: number;
+  min_p?: number;
+  repetition_penalty?: number;
+  frequency_penalty?: number;
+  // Text-only: no tools are offered and any tool call is refused.
+  disableTools?: boolean;
+}
+
+export const OPENROUTER_PARAM_RANGES = {
+  temperature: { min: 0, max: 2, step: 0.05, label: 'Temperature' },
+  min_p: { min: 0, max: 1, step: 0.01, label: 'Min P' },
+  repetition_penalty: { min: 0, max: 2, step: 0.05, label: 'Repetition penalty' },
+  frequency_penalty: { min: -2, max: 2, step: 0.05, label: 'Frequency penalty' },
+} as const;
+export type OpenRouterSamplingKey = keyof typeof OPENROUTER_PARAM_RANGES;
+export const OPENROUTER_SAMPLING_KEYS = Object.keys(OPENROUTER_PARAM_RANGES) as OpenRouterSamplingKey[];
+
+// Unknown keys are dropped, numbers are clamped into range, and anything that
+// is not a finite number (blank strings included) is left unset. Returns
+// undefined when nothing is set, so callers can store or send nothing.
+export function sanitizeOpenRouterParams(value: unknown): OpenRouterParams | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const out: OpenRouterParams = {};
+  for (const key of OPENROUTER_SAMPLING_KEYS) {
+    const entry = raw[key];
+    const number = typeof entry === 'number' ? entry
+      : typeof entry === 'string' && entry.trim() !== '' ? Number(entry) : NaN;
+    if (!Number.isFinite(number)) continue;
+    const { min, max } = OPENROUTER_PARAM_RANGES[key];
+    out[key] = Math.min(max, Math.max(min, number));
+  }
+  if (raw.disableTools === true) out.disableTools = true;
+  return Object.keys(out).length > 0 ? out : undefined;
+}

@@ -1,6 +1,7 @@
 import type { AuthLoginTarget } from './providers.js';
 
-export type ConnectionKind = 'plan' | 'local' | 'desktop' | 'tool';
+// 'api': a hosted API reached with a key Arco stores.
+export type ConnectionKind = 'plan' | 'local' | 'desktop' | 'tool' | 'api';
 export interface ConnectionDefinition {
   id: AuthLoginTarget;
   label: string;

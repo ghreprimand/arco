@@ -7,7 +7,7 @@ const meters: MeterReaders = {
   codex: async () => (await import('../codexUsage.js')).getCodexUsage(true),
   claude: async () => (await import('../usage.js')).getUsage(true),
 };
-const providers: ProviderName[] = ['claude','codex','cursor','ollama','llamacpp','lmstudio','strata','deepseek'];
+const providers: ProviderName[] = ['claude','codex','cursor','ollama','llamacpp','lmstudio','strata','deepseek','openrouter'];
 const HEADROOM_CLEARED = 'Usage shows headroom. Notice cleared. If the provider is still limiting requests, the next turn will show it again.';
 function usageResult(provider: 'codex' | 'claude', raw: unknown) {
   const data = raw as { available?: boolean; stale?: boolean; fetchedAt: number };

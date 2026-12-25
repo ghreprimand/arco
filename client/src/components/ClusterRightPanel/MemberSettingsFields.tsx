@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { MEMBER_TIERS, OUTPUT_STYLES, type ClusterMemberProvider } from '@arco/shared';
 import { AutoCompactionThreshold } from '../AutoCompactionThreshold';
+import { OpenRouterParamsFields } from '../OpenRouterFields';
 import { memberSettingsShown, type MemberSettings } from './memberSettings';
 
 // WORK SIZE, FOCUS, FAST MODE, TOOL FILTER, OUTPUT STYLE and AUTO-COMPACTION
@@ -49,6 +50,11 @@ export function MemberSettingsFields({ value, onChange, provider, clusterDefault
           value={value.focus} onChange={(e) => set({ focus: e.target.value })}
           style={{ flex: 1, minWidth: '120px', background: 'var(--color-bg)', color: 'var(--color-fg)', border: '1px solid var(--color-border-hairline)', padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-code)' }} />
       </div>
+      {provider === 'openrouter' && (
+        <div data-help="cluster.member.openrouter-params" style={{ margin: '6px 0' }}>
+          <OpenRouterParamsFields compact value={value.openrouterParams} onChange={(openrouterParams) => set({ openrouterParams })} />
+        </div>
+      )}
       {shown.fastMode && (
         <div style={rowStyle}>
           <span data-help="cluster.member.fast-mode" className="display-font" style={labelStyle}>FAST MODE</span>

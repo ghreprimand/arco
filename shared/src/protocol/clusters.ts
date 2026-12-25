@@ -10,13 +10,14 @@ export interface ClusterSkillPin extends ArcoSkillRef { role?: string }
 // loopback HTTP MCP server (docs/PROVIDERS.md - Cursor ACP honors
 // MCP over http/sse only, not stdio). Local providers (ollama/llamacpp) use
 // Arco's in-process tool runtime and are serialized per provider to avoid
-// local model fights.
+// local model fights. OpenRouter uses the same in-process tool runtime but is
+// a hosted API: its members run concurrently and are never queued.
 // Gemini members can receive ordinary AUTO-PICKUP wakes. Mail from Gemini
 // waits for the operator's NUDGE on the recipient
 // (docs/PROTOCOL_CLUSTER.md "Gemini members").
-export type ClusterMemberProvider = 'claude' | 'codex' | 'ollama' | 'llamacpp' | 'cursor' | 'antigravity-cli';
+export type ClusterMemberProvider = 'claude' | 'codex' | 'ollama' | 'llamacpp' | 'cursor' | 'antigravity-cli' | 'openrouter';
 
-export const CLUSTER_MEMBER_PROVIDERS = ['claude', 'codex', 'ollama', 'llamacpp', 'cursor', 'antigravity-cli'] as const satisfies readonly ClusterMemberProvider[];
+export const CLUSTER_MEMBER_PROVIDERS = ['claude', 'codex', 'ollama', 'llamacpp', 'cursor', 'antigravity-cli', 'openrouter'] as const satisfies readonly ClusterMemberProvider[];
 
 // Member turns that only the operator's NUDGE or typed message may start.
 export function isOperatorSendOnlyProvider(v: unknown): boolean {
@@ -670,6 +671,8 @@ export interface ClusterCreateFromScratchMessage extends ClusterCreationSettings
     contextSize?: number;
     // Research-only transport; CLI requires a passing sandbox check.
     researchClaudeTransport?: 'native' | 'cli';
+    // OpenRouter members: sampling options and text-only mode.
+    openrouterParams?: import('./openrouter.js').OpenRouterParams;
   }>;
   // Creates a research project: the folder is made under the research
   // folder, the director runs there and researcher members are isolated.
@@ -708,6 +711,7 @@ export interface ClusterPresetMember {
   webSearchMaxUses?: number;
   contextSize?: number;
   researchClaudeTransport?: 'native' | 'cli';
+  openrouterParams?: import('./openrouter.js').OpenRouterParams;
 }
 
 export interface ClusterPreset {
@@ -844,6 +848,8 @@ export interface ClusterMemberTuning {
   efficiencyToolFilter?: 'off' | 'conservative' | 'aggressive';
   fastMode?: boolean;
   autoCompaction?: AutoCompactionPolicy | null;
+  // OpenRouter members: sampling options and text-only mode. An empty object clears them.
+  openrouterParams?: import('./openrouter.js').OpenRouterParams;
 }
 
 // docs/RESEARCH.md - the operator adds a researcher to a running research

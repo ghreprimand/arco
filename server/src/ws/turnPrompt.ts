@@ -29,7 +29,7 @@ export interface BasePromptParts {
 // Local HTTP transports take stable instructions in the provider's system
 // prompt field; Claude and Codex fold them into the appended prompt.
 export function usesSystemPromptField(provider: string): boolean {
-  return provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || provider === 'strata' || provider === 'deepseek';
+  return provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || provider === 'strata' || provider === 'deepseek' || provider === 'openrouter';
 }
 
 export function composeBasePrompts(p: BasePromptParts): { systemPrompt: string | undefined; appendSystemPrompt: string | undefined } {

@@ -33,7 +33,8 @@ export function resolveProviderAutoCompaction(worker: AutoCompactionPolicy | und
   const explicit = resolveAutoCompactionPolicy(worker, cluster);
   if (explicit) return explicit;
   if (provider === 'ollama' && savedOllamaPolicy) return undefined;
-  if (provider === 'ollama' || (provider === 'claude' && transport === 'native' && !serverCompact)) return { enabled: true, thresholdPercent: 90 };
+  // OpenRouter compacts between turns with one summary request to the tab's model.
+  if (provider === 'ollama' || provider === 'openrouter' || (provider === 'claude' && transport === 'native' && !serverCompact)) return { enabled: true, thresholdPercent: 90 };
   return undefined;
 }
 
@@ -123,6 +124,8 @@ export function autoHandoffAvailability(input: {
       return { available: true, counts: 'Counts the compactions Codex reports, including its own.' };
     case 'ollama':
       return input.compaction?.enabled || (input.compaction === undefined && input.ollamaSavedEnabled !== false) ? { available: true, counts: 'Counts Arco\'s Ollama compactions.' } : needs();
+    case 'openrouter':
+      return input.compaction?.enabled ? { available: true, counts: 'Counts Arco\'s OpenRouter compactions (automatic and COMPACT).' } : needs();
     case 'cursor':
       return { available: false, reason: 'Cursor compresses its context without reporting it, so Arco cannot count compactions.' };
     default:
@@ -430,6 +433,10 @@ export interface WorkflowConfig {
   // defaults (status quo). num_ctx is trusted-only — clamped against the
   // model's probed Modelfile window, never sent on a guess (Hardening §3).
   ollamaParams?: Record<string, unknown>;
+  // Per-tab OpenRouter request options (sampling and text-only mode). Saved
+  // to meta.json and sanitized by sanitizeOpenRouterParams on every write and
+  // every request. Only OpenRouter tabs read it.
+  openrouterParams?: import('./openrouter.js').OpenRouterParams;
 }
 
 export interface SessionInfo {
@@ -827,6 +834,12 @@ export interface WorkerConfig {
   // keys on request byte-stability, so a mid-workflow change is an explicit
   // cache-invalidation event (logged, same as an effort switch).
   ollamaParams?: Record<string, unknown>;
+  // Mirror of WorkflowConfig.openrouterParams, resolved at turn start.
+  openrouterParams?: import('./openrouter.js').OpenRouterParams;
+  // OpenRouter: the saved compaction summary that replaces the history before
+  // its boundary. The transcript in appendSystemPrompt then holds only the
+  // turns after that boundary.
+  openrouterCompactSummary?: string;
   // docs/PROVIDERS.md / Excellence LE-4 - Ollama structured-output
   // request. When set, the Ollama provider sends it as the top-level `format`
   // field on /api/chat (sibling of messages/options/tools), constraining

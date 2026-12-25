@@ -66,6 +66,12 @@ export const settingsHelp: Record<string, HelpEntry> = {
     ),
   },
 
+  'settings.openrouter': {
+    title: 'OpenRouter', manualSection: 'openrouter',
+    body: <p>Save, test or clear the OpenRouter API key. The key is kept in Arco's protected sign-in file and is never shown again.
+      Pin models from the catalog, or type a full slug, to give model pickers a short list; with nothing pinned they list the whole catalog.
+      The endpoint must be https://, or http:// on this machine only.</p>,
+  },
   'settings.deepseek': {
     title: 'Xolotl · DeepSeek profiles', manualSection: 'deepseek',
     body: <p>Load Exact or Light through the guarded launcher at port 8150.

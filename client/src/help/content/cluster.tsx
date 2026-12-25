@@ -503,6 +503,10 @@ export const clusterHelp: Record<string, HelpEntry> = {
     body: <p>Optional sub-specialty of this member, for example a part of the code it knows best. The director sees it in the member list to tell members with the same role apart. Up to 160 characters; empty clears it.</p>,
     manualSection: 'cluster-member-replacement',
   },
+  'cluster.member.openrouter-params': {
+    title: 'OpenRouter request options', manualSection: 'openrouter',
+    body: <p>Sampling values and Text-only for this OpenRouter member. A Text-only member has no tools, so it cannot read mail or use the plan and the board itself; it only answers what it is sent.</p>,
+  },
   'cluster.member.fast-mode': {
     title: 'Fast mode',
     body: <p>Runs the Claude worker in fast mode, as the setting of the same name on a tab. Shown for Claude only; other providers start with it off.</p>,

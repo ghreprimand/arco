@@ -3,7 +3,7 @@ import type { AuthStatusByProvider, ClusterMemberProvider, ModelName, ProviderNa
 
 // Providers that can be cluster members, in display order, with plain names.
 export const MEMBER_PROVIDER_NAMES: Record<ClusterMemberProvider, string> = {
-  claude: 'Claude', codex: 'Codex', cursor: 'Cursor', ollama: 'Ollama', llamacpp: 'llama.cpp', 'antigravity-cli': 'Gemini',
+  claude: 'Claude', codex: 'Codex', cursor: 'Cursor', ollama: 'Ollama', llamacpp: 'llama.cpp', 'antigravity-cli': 'Gemini', openrouter: 'OpenRouter',
 };
 
 // A member provider is offered only when it is enabled in Settings and its
@@ -34,11 +34,15 @@ export function memberModelOptions(
   authStatus: AuthStatusByProvider | null | undefined,
 ): ModelPick[] {
   if (provider === 'antigravity-cli') return (authStatus?.['antigravity-cli']?.installedModels ?? []).map((id) => ({ value: id as ModelName, label: id }));
+  if (provider === 'openrouter') {
+    const labels = authStatus?.openrouter?.installedModelLabels ?? {};
+    return (authStatus?.openrouter?.installedModels ?? []).map((id) => ({ value: id as ModelName, label: labels[id] ?? id }));
+  }
   return pickers[provider];
 }
 
 // Primary providers in the creator's picker order.
-export const PRIMARY_PROVIDER_ORDER: ProviderName[] = ['claude', 'codex', 'cursor', 'antigravity-cli', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek'];
+export const PRIMARY_PROVIDER_ORDER: ProviderName[] = ['claude', 'codex', 'cursor', 'antigravity-cli', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'];
 
 // The same availability rule as members, for the single-workflow and chat
 // primary provider: enabled in Settings and reported connected.

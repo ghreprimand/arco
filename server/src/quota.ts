@@ -23,7 +23,7 @@ export interface QuotaState {
   sourceOfTruth: ThrottleSource;
 }
 
-const PROVIDERS: ProviderName[] = ['claude', 'cursor', 'ollama', 'codex',  'llamacpp', 'lmstudio', 'strata', 'deepseek'];
+const PROVIDERS: ProviderName[] = ['claude', 'cursor', 'ollama', 'codex',  'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'];
 
 function defaultState(): QuotaState {
   return { throttled: false, sourceOfTruth: 'default-available' };

@@ -159,6 +159,15 @@ export const PROVIDER_THEMES: Record<ProviderName, Theme> = {
     secondary: '#9499c2', secondaryRgb: [148, 153, 194], secondaryDim: '#6a6e92', secondaryBright: '#b9bce0',
     danger: '#d9544d', warning: '#cfa54a', warningDim: '#8a6e30', success: '#7fae8f',
   }),
+  // OpenRouter: slate with an indigo accent.
+  openrouter: buildProviderTheme({
+    id: 'provider-openrouter', name: 'OpenRouter', description: 'OpenRouter: slate and indigo',
+    bg: '#14151c', panel: 'rgba(28, 30, 42, 0.95)', input: 'rgba(19, 20, 28, 0.97)', elevated: 'rgba(38, 40, 56, 0.96)',
+    fg: '#e3e4f0', fgRgb: [227, 228, 240], fgMuted: 0.52,
+    primary: '#8f9bff', primaryRgb: [143, 155, 255], primaryDim: '#5961b0', primaryTint: '#1c1f3a',
+    secondary: '#9499c2', secondaryRgb: [148, 153, 194], secondaryDim: '#6a6e92', secondaryBright: '#b9bce0',
+    danger: '#d9544d', warning: '#cfa54a', warningDim: '#8a6e30', success: '#7fae8f',
+  }),
   // Cursor (ACP) — near-monochrome graphite (Cursor's black/white brand) lifted
   // by a cool steel-cyan accent so it reads distinct from the other providers.
   cursor: buildProviderTheme({
