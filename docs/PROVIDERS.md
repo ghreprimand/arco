@@ -2317,6 +2317,36 @@ OpenRouter answers HTTP 404 when a tool is offered to it; the turn shows one
 notice saying so and uses the text-only system prompt. A model the catalog
 does not know is offered tools.
 
+A text-only tab gets no plan note in front of its message, because the note
+names tools and commands.
+
+#### Text-only cluster members
+
+A text-only member cannot call `peer_read` or `peer_send`, so Arco does both
+(`server/src/ws/textOnlyPeerMail.ts`):
+
+- **System prompt.** The tool contract, the shared cluster plan, the
+  efficiency and progress rules and the turn-wait rule are left out. The
+  prompt is the text-only system prompt, `Your role in this cluster: <role>`
+  when a role is set, and a fixed two-line note
+  (`buildTextOnlyClusterSystemPrompt`).
+- **Incoming mail.** At the start of a turn the waiting mail is drained
+  through `peerRead` and added to the message under
+  `--- Incoming peer mail ---`, one `From <name>:` block per message. Each
+  message is recorded as `peer_message_received` with `inlined: true`, and
+  the unread count drops. Mail from a Gemini member is still delivered only
+  in a turn the operator started.
+- **Replay.** `renderTranscript` adds a message marked `inlined` to the input
+  it was sent with, in the same words, so a later request repeats the earlier
+  one byte for byte and the cached prefix still matches.
+- **Reply.** When the turn ends without an error, the reply text is sent to
+  each member whose mail was in the prompt, through `peerSend`. The message
+  guard, the mail tally, `peer_message_sent` and AUTO-PICKUP apply as for any
+  reply, and the message keeps the chain depth of the turn that wrote it. A
+  reply over the 16 KB mail limit is cut on a character boundary and ends
+  with a note naming the member's tab. A turn with no mail in its prompt
+  sends nothing.
+
 ### Prompt caching
 
 A prompt cache matches only an unchanged prefix, so the request is append-only:

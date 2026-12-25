@@ -655,6 +655,14 @@ export function currentHandoffEvents(events: ServerMessage[]): ServerMessage[] {
 // this; UI display + handoff summarizers explicitly don't (the operator
 // shouldn't have to scroll past reasoning chains in chat). Default false
 // preserves existing behavior for every other consumer.
+// Peer mail Arco placed in a prompt for a member without peer_read. The live
+// prompt and the replayed history both build the text here, so a later turn
+// repeats the earlier one byte for byte.
+export const INLINED_PEER_MAIL_HEADER = '--- Incoming peer mail ---';
+export function appendInlinedPeerMail(text: string, hasMail: boolean, fromName: string, content: string): string {
+  return `${text}\n\n${hasMail ? '' : `${INLINED_PEER_MAIL_HEADER}\n`}From ${fromName}:\n${content}`;
+}
+
 export function renderTranscript(
   events: ServerMessage[],
   // stablePrefix: the rendering of earlier events never changes when later
@@ -667,9 +675,24 @@ export function renderTranscript(
   events = currentHandoffEvents(opts?.projected ? events : projectDeliveredInputs(events, events, undefined, opts?.attachmentOnly));
   const receipts = opts?.stablePrefix ? new Map<number, string>() : receiptPlan(events);
   const attachmentParts = new Map<string, number>();
-  const parts: Array<{ role: 'USER' | 'AGENT'; content: string }> = [];
+  const parts: Array<{ role: 'USER' | 'AGENT'; content: string; mail?: boolean }> = [];
   let thinkBuf: string[] = [];
   let replyBuf: string[] = [];
+  // Inlined peer mail is recorded before the input it was sent with, so it
+  // waits here for that input. Mail with no input after it stands alone.
+  let pendingMail: Array<{ fromName: string; content: string }> = [];
+  const addMail = (part: { content: string; mail?: boolean }, mail: { fromName: string; content: string }): void => {
+    part.content = appendInlinedPeerMail(part.content, part.mail === true, mail.fromName, mail.content);
+    part.mail = true;
+  };
+  const flushMail = (): void => {
+    if (pendingMail.length === 0) return;
+    const part = { role: 'USER' as const, content: '' };
+    for (const mail of pendingMail) addMail(part, mail);
+    part.content = part.content.replace(/^\n\n/, '');
+    parts.push(part);
+    pendingMail = [];
+  };
   const flushReply = (): void => {
     if (thinkBuf.length === 0 && replyBuf.length === 0) return;
     let body = '';
@@ -694,6 +717,8 @@ export function renderTranscript(
     if (ev.type === 'user_message_echo') {
       flushReply();
       parts.push({ role: 'USER', content: ev.content + (receipt && !opts?.separateFileContext ? `\n\n${receipt}` : '') });
+      for (const mail of pendingMail) addMail(parts[parts.length - 1], mail);
+      pendingMail = [];
       for (const path of ev.attachments ?? []) attachmentParts.set(path, parts.length - 1);
       if (receipt && opts?.separateFileContext) appendFileRecord(receipt);
     } else if (ev.type === 'file_context' || (ev.type === 'primary_tool_use' && ev.mediaReceipt)) {
@@ -703,15 +728,20 @@ export function renderTranscript(
         if (index !== undefined) parts[index].content += `\n\n${receipt}`;
         else replyBuf.push(`\n\n${receipt}\n\n`);
       }
+    } else if (ev.type === 'peer_message_received' && ev.inlined) {
+      pendingMail.push({ fromName: ev.fromName, content: ev.content });
     } else if (ev.type === 'primary_text' && ev.phase === 'passthrough') {
+      flushMail();
       replyBuf.push(ev.text);
     } else if (ev.type === 'primary_thinking') {
+      flushMail();
       thinkBuf.push(ev.text);
     } else if (ev.type === 'primary_complete') {
       flushReply();
     }
   }
   flushReply();
+  flushMail();
   // Encode all local replay bodies, so assistant prose cannot impersonate a record.
   const encoded = opts?.stablePrefix || opts?.separateFileContext || parts.some(({ content }) => content.split('\n').some((line) => /^(?:USER: |AGENT: )/.test(line) || line === TRANSCRIPT_JSON_HEADER));
   if (encoded) return TRANSCRIPT_JSON_HEADER + '\n' + parts.map(({ role, content }) => `${role}: ${JSON.stringify(content)}`).join('\n');

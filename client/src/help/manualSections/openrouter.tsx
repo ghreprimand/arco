@@ -66,6 +66,12 @@ export const openrouterGuide: Section[] = [{
   read files, run commands or use the cluster tools.
   </p>
   <p>
+  A Text-only cluster member still takes part in mail. When it has mail, Arco
+  puts the messages in its prompt and sends its reply back to the members who
+  wrote. It does not see the shared plan or the task board. A message typed in
+  its own tab while no mail is waiting is answered there and sent to nobody.
+  </p>
+  <p>
   EFFORT is sent to models that support reasoning. <strong>None</strong> sends
   nothing and leaves the model's default.
   </p>

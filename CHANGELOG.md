@@ -13,6 +13,10 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 - Set Temperature, Min P, Repetition penalty and Frequency penalty for an OpenRouter tab or cluster member, and turn on Text-only (no tools) for writing models that cannot call tools.
 
+- Let a Text-only OpenRouter member take part in cluster mail. Arco puts its waiting mail in its prompt, marks it read and sends its reply back to the members who wrote. The member no longer gets the shared plan or instructions for tools it cannot call.
+
+- Replace a cluster member with an OpenRouter worker. REPLACE lists OpenRouter, starts from the member's saved Temperature, Min P, Repetition penalty, Frequency penalty and Text-only, and a value typed in a member form is kept when the form is submitted without leaving the field.
+
 - Run OpenRouter models that cannot call tools without an error. Such a model now runs text-only by itself and the turn says so, and a worker added to a cluster with + ADD WORKER keeps its Text-only and sampling choices.
 
 ## v0.2.13 - 2026-12-25

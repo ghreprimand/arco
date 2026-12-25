@@ -52,7 +52,7 @@ export function MemberSettingsFields({ value, onChange, provider, clusterDefault
       </div>
       {provider === 'openrouter' && (
         <div data-help="cluster.member.openrouter-params" style={{ margin: '6px 0' }}>
-          <OpenRouterParamsFields compact value={value.openrouterParams} onChange={(openrouterParams) => set({ openrouterParams })} />
+          <OpenRouterParamsFields compact live value={value.openrouterParams} onChange={(openrouterParams) => set({ openrouterParams })} />
         </div>
       )}
       {shown.fastMode && (

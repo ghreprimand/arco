@@ -61,6 +61,17 @@ export function buildLocalClusterSystemPrompt(opts: {
   return localBlocks.join('\n\n');
 }
 
+// A text-only OpenRouter member is sent no tools, so the tool contract, the
+// shared plan and the coordination rules that assume tools are left out. The
+// text is fixed apart from the role, so the cached prefix stays the same.
+export const TEXT_ONLY_CLUSTER_NOTE = [
+  'You are a text-only member of an Arco cluster. You have no tools and no access to the shared plan or the task board.',
+  `Messages from other members are included in the prompt under "--- Incoming peer mail ---". When a turn includes peer mail, your plain-text reply is delivered to the sender automatically, so write the reply itself and answer only what the mail in the prompt says.`,
+].join('\n');
+export function buildTextOnlyClusterSystemPrompt(base: string | undefined, role?: string): string {
+  return [base, role && role.length > 0 ? `Your role in this cluster: ${role}` : undefined, TEXT_ONLY_CLUSTER_NOTE].filter(Boolean).join('\n\n');
+}
+
 // System prompt for Ollama-as-primary. Counters Qwen-style verbosity and
 // teaches the model to actually USE the tool runtime instead of narrating
 // about it. Static — must stay byte-stable across turns within a workflow

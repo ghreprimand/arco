@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { OPENROUTER_PARAM_RANGES, OPENROUTER_SAMPLING_KEYS, isOpenRouterModelSlug, sanitizeOpenRouterParams, type OpenRouterParams } from '@arco/shared';
 import { useAppStore } from '../stores/appStore';
 
@@ -61,18 +61,38 @@ export function OpenRouterModelInput({ value, onChange, style, autoFocus }: {
 // The four sampling fields and the Text-only switch. Blank means unset: the
 // field is left out of the request and the model's default applies. The server
 // clamps again on every save and every request.
-export function OpenRouterParamsFields({ value, onChange, compact }: {
+// live: a form with its own submit button passes each valid keystroke up, so
+// a value typed just before the submit click is not lost. Without it (CONFIG,
+// where a change is saved at once) a value is passed up when the field loses
+// focus, and when the fields are removed from the screen.
+export function OpenRouterParamsFields({ value, onChange, compact, live }: {
   value: OpenRouterParams | undefined;
   onChange: (next: OpenRouterParams) => void;
   compact?: boolean;
+  live?: boolean;
 }) {
   const text = (params: OpenRouterParams | undefined) => Object.fromEntries(OPENROUTER_SAMPLING_KEYS.map((key) => [key, params?.[key] === undefined ? '' : String(params[key])])) as Record<string, string>;
+  const parse = (fields: Record<string, string>, disableTools: boolean) => sanitizeOpenRouterParams({ ...fields, disableTools }) ?? {};
   const [draft, setDraft] = useState(() => text(value));
   const saved = JSON.stringify(value ?? {});
-  useEffect(() => { setDraft(text(value)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [saved]);
-  const commit = (fields: Record<string, string>, disableTools: boolean) => {
-    const next = sanitizeOpenRouterParams({ ...fields, disableTools }) ?? {};
-    setDraft(text(next));
+  const latest = useRef({ draft, value, onChange, saved });
+  latest.current = { draft, value, onChange, saved };
+  // A saved value replaces the typed text only when it says something else,
+  // so "0." or "-" is not rewritten while it is being typed.
+  useEffect(() => {
+    const typed = JSON.stringify(text(parse(latest.current.draft, false)));
+    if (typed !== JSON.stringify(text(value))) setDraft(text(value));
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [saved]);
+  useEffect(() => () => {
+    const now = latest.current;
+    const next = parse(now.draft, now.value?.disableTools === true);
+    if (JSON.stringify(next) !== now.saved) now.onChange(next);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, []);
+  const commit = (fields: Record<string, string>, disableTools: boolean, tidy = true) => {
+    const next = parse(fields, disableTools);
+    if (tidy) setDraft(text(next));
     if (JSON.stringify(next) !== saved) onChange(next);
   };
   return (
@@ -86,7 +106,11 @@ export function OpenRouterParamsFields({ value, onChange, compact }: {
               <input
                 type="text" inputMode="decimal" value={draft[key]} placeholder={`unset (${range.min} to ${range.max})`}
                 aria-label={`OpenRouter ${range.label}`}
-                onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
+                onChange={(e) => {
+                  const next = { ...draft, [key]: e.target.value };
+                  setDraft(next);
+                  if (live) commit(next, value?.disableTools === true, false);
+                }}
                 onBlur={() => commit(draft, value?.disableTools === true)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }}
                 style={fieldStyle}
@@ -98,7 +122,7 @@ export function OpenRouterParamsFields({ value, onChange, compact }: {
       <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', minHeight: '24px' }}>
         <input type="checkbox" checked={value?.disableTools === true} onChange={(e) => commit(draft, e.target.checked)} style={{ marginTop: '2px' }} />
         <span style={noteStyle}>
-          <span style={{ color: 'var(--color-fg)' }}>Text-only (no tools).</span> For writing models that cannot call tools. A model that OpenRouter lists without tool support runs this way by itself. Arco offers no tools and refuses any tool call, so the agent cannot read files, run commands or use the cluster tools.
+          <span style={{ color: 'var(--color-fg)' }}>Text-only (no tools).</span> For writing models that cannot call tools. A model that OpenRouter lists without tool support runs this way by itself. Arco offers no tools and refuses any tool call, so the agent cannot read files, run commands or use the cluster tools. In a cluster, Arco puts its mail in the prompt and sends its reply back to the sender.
         </span>
       </label>
     </div>

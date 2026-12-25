@@ -252,6 +252,9 @@ export interface PeerMessageReceivedMessage {
   // *sent*, not when the recipient drained them. Without this, mid-turn drains
   // make the peer row land below assistant text it actually triggered.
   ts?: number;
+  // The message was placed in the recipient's prompt by Arco (a text-only
+  // member has no peer_read). History replay puts it back in the same place.
+  inlined?: true;
 }
 
 export interface PeerSendRejectedMessage {

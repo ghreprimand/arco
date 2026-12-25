@@ -461,7 +461,7 @@ export function ClusterMembersSection({
                 {m.provider === 'openrouter' && (
                   <div data-help="cluster.member.openrouter-params">
                     <label className="display-font" style={labelStyle}>OPENROUTER REQUEST OPTIONS</label>
-                    <OpenRouterParamsFields compact value={m.openrouterParams} onChange={(openrouterParams) => onUpdateMember(m.key, { openrouterParams })} />
+                    <OpenRouterParamsFields compact live value={m.openrouterParams} onChange={(openrouterParams) => onUpdateMember(m.key, { openrouterParams })} />
                   </div>
                 )}
 

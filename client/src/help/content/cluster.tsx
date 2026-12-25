@@ -505,7 +505,7 @@ export const clusterHelp: Record<string, HelpEntry> = {
   },
   'cluster.member.openrouter-params': {
     title: 'OpenRouter request options', manualSection: 'openrouter',
-    body: <p>Sampling values and Text-only for this OpenRouter member. A Text-only member has no tools, so it cannot read mail or use the plan and the board itself; it only answers what it is sent.</p>,
+    body: <p>Sampling values and Text-only for this OpenRouter member. A Text-only member has no tools and does not see the plan or the board. Arco puts its waiting mail in its prompt and sends its reply back to the members who wrote.</p>,
   },
   'cluster.member.fast-mode': {
     title: 'Fast mode',

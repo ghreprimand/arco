@@ -1,7 +1,7 @@
 import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
 import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
 import { selectedClaudeTransport } from '../../utils/claudeAuth';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
   CLAUDE_MODELS,
@@ -87,6 +87,22 @@ export function ReplaceMemberDialog({
   const [name, setName] = useState(originalName);
   const [role, setRole] = useState(member.role ?? '');
   const [memberSettings, setMemberSettings] = useState<MemberSettings>(() => memberSettingsFrom(job?.config, { tier: member.tier, focus: member.focus, keepAutoCompaction: true }));
+  // The member's settings can arrive just after the dialog opens. They fill
+  // the form then, unless a choice has already been made in it.
+  const jobLoaded = !!job;
+  const openedLoaded = useRef(jobLoaded);
+  const touched = useRef(false);
+  useEffect(() => {
+    if (!jobLoaded || openedLoaded.current || touched.current) return;
+    openedLoaded.current = true;
+    setProvider(originalProvider);
+    setModel(originalModel);
+    setEffort(capDefaultEffort(originalEffort as EffortLevel));
+    setAccount(originalAccount);
+    setName(originalName);
+    setMemberSettings(memberSettingsFrom(job?.config, { tier: member.tier, focus: member.focus, keepAutoCompaction: true }));
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [jobLoaded]);
   const otherDirector = cluster.members.some((m) => m.workflowId !== member.workflowId && isClusterDirector(m.role));
   const [historyMode, setHistoryMode] = useState<'none' | 'recent' | 'full'>('none');
   const [historyTurns, setHistoryTurns] = useState('10');
@@ -206,7 +222,7 @@ export function ReplaceMemberDialog({
   };
 
   return (<>
-    <div style={{ border: '1px solid var(--color-accent-primary)', padding: '8px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+    <div onChangeCapture={() => { touched.current = true; }} style={{ border: '1px solid var(--color-accent-primary)', padding: '8px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
       <div
         className="display-font"
         data-help="cluster.member-replace"
@@ -230,7 +246,7 @@ export function ReplaceMemberDialog({
           onChange={(e) => pickProvider(e.target.value as ClusterMemberProvider)}
           style={menuStyle}
         >
-          {(['claude', 'codex', 'ollama', 'llamacpp', 'cursor', ...(provider === 'antigravity-cli' || memberProviderAvailable('antigravity-cli', authStatus, isProviderEnabled) ? ['antigravity-cli'] : [])] as ClusterMemberProvider[]).map((p) => (
+          {(['claude', 'codex', 'ollama', 'llamacpp', 'cursor', ...(provider === 'antigravity-cli' || memberProviderAvailable('antigravity-cli', authStatus, isProviderEnabled) ? ['antigravity-cli'] : []), ...(provider === 'openrouter' || memberProviderAvailable('openrouter', authStatus, isProviderEnabled) ? ['openrouter'] : [])] as ClusterMemberProvider[]).map((p) => (
             <option key={p} value={p} disabled={accessMode === 'isolated' && !isolatedUsable(p)}>{p === 'antigravity-cli' ? 'GEMINI' : p.toUpperCase()}</option>
           ))}
         </select>

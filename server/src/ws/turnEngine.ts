@@ -79,6 +79,7 @@ import { renderTranscript,summarizePriorTurns } from '../primitives/exportContex
 import { projectOpenRouterHistory, readOpenRouterBoundary } from '../providers/openrouterHistory.js';
 import { renderOpenRouterTranscript } from '../providers/openrouterCompaction.js';
 import { openRouterModelLacksTools } from '../providers/openrouter.js';
+import { drainTextOnlyPeerMail, routeTextOnlyReply } from './textOnlyPeerMail.js';
 import { runPrimaryTurn,type PrimaryConfig } from '../primitives/seedWorker.js';
 import { newSkillActivityEmitter, emitDeliveredSkills, type ActivitySkill, type KnownSkill } from '../skillActivity.js';
 import { ollamaContextUsage } from '../providers/ollamaTokens.js';
@@ -103,6 +104,7 @@ withLocalTurnWaitInstructions,
 LLAMACPP_PRIMARY_SYSTEM_PROMPT,
 OPENROUTER_PRIMARY_SYSTEM_PROMPT,
 OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT,
+buildTextOnlyClusterSystemPrompt,
 OLLAMA_PRIMARY_SYSTEM_PROMPT,
 withPreviewNudge
 } from '../server/prompts.js';
@@ -2065,6 +2067,10 @@ export async function handleUserMessage(
     claudeNativeThinkingDisplay, nativeSubagents, efficiencyToolFilter, efficiencyFactForce, efficiencyConfigProtection,
     efficiencySandbox, reviewSafeMode, outputStyle, goal, ollamaParams, openrouterParams,
   } = resolveTurnSettings({ provider: wf.primary.provider, config: wf.config, cascade, isolatedMember, primitive });
+  // A text-only OpenRouter member is sent no tools. Resolved once, so the
+  // system prompt, the peer mail and the reply routing below agree.
+  const openrouterTextOnly = wf.primary.provider === 'openrouter' && !chatMode
+    && (openrouterParams?.disableTools === true || await openRouterModelLacksTools(String(wf.primary.model)));
   // In-turn compaction follows the tab's or cluster's auto-compaction policy
   // (the plan-review step, a Chat-style request, leaves it off below).
   const inTurnClusterId = clusterStore.getClusterIdForWorkflow(workflowId);
@@ -2125,7 +2131,19 @@ export async function handleUserMessage(
       // (ahead of the turn-start resolution below) is cheap. 'thorough' yields
       // the byte-identical historical notice.
       let peerMessagesPrologue: string | undefined;
-      if (firstIteration) {
+      // A text-only member cannot call peer_read or peer_send: its waiting
+      // mail goes into the prompt and its reply goes back to the senders.
+      let inlinedPeerMail = '';
+      let replyToPeers: string[] = [];
+      let replyText = '';
+      const replyChainDepth = clusterAutoTurn.currentAutoTurnDepth(workflowId);
+      const textOnlyClusterId = openrouterTextOnly ? clusterStore.getClusterIdForWorkflow(workflowId) : undefined;
+      if (firstIteration && textOnlyClusterId) {
+        const mail = await drainTextOnlyPeerMail({ workflowId, clusterId: textOnlyClusterId, broadcast: broadcastWorkflow })
+          .catch((err) => { console.error(`[arco] [${workflowId.slice(0, 8)}] peer mail could not be placed in the prompt:`, err); return { block: '', senders: [] }; });
+        inlinedPeerMail = mail.block;
+        replyToPeers = mail.senders;
+      } else if (firstIteration) {
         const pendingDepth = await clusterMailbox.depthFor(workflowId).catch(() => 0);
         if (pendingDepth > 0) {
           const noticeClusterId = clusterStore.getClusterIdForWorkflow(workflowId);
@@ -2193,7 +2211,9 @@ export async function handleUserMessage(
       // after the dispatched turn succeeds while this workflow still owns it.
       let planSnapshot: SeenPlanSnapshot | undefined;
       const geminiPlan = wf.primary.provider === 'antigravity-cli' && !!wf.planId;
-      const planPrefix = projectContextEnabled || geminiPlan ? await buildPlanPrefix(cwd, wf, workflowId, snapshot => { planSnapshot = snapshot; }) : '';
+      // The plan note names tools and commands a text-only model cannot use,
+      // and text in front of the message would differ from its replay.
+      const planPrefix = openrouterTextOnly ? '' : projectContextEnabled || geminiPlan ? await buildPlanPrefix(cwd, wf, workflowId, snapshot => { planSnapshot = snapshot; }) : '';
       const visibleGeminiPlan = geminiPlan && planSnapshot ? geminiPlanLine(planSnapshot, cwd, chatMode) : '';
       const promptWithRefs = promptExpandedContext ? prompt + promptExpandedContext : prompt;
       // DD8 — inline the picks owned by this prompt, after explicit refs.
@@ -2202,6 +2222,7 @@ export async function handleUserMessage(
         ? `${promptWithRefs}\n\n${pickedSkillsBlock}`
         : promptWithRefs;
       let promptWithPlan = planPrefix ? planPrefix + promptWithSkills : promptWithSkills;
+      if (inlinedPeerMail) promptWithPlan = `${promptWithPlan}\n\n${inlinedPeerMail}`;
       if (firstIteration && primitive === 'plan-review' && wf.primary.provider === 'cursor') {
         const prior = renderTranscript(await replayWorkflowEvents(cwd, workflowId, 0)).slice(-48_000);
         if (prior.trim()) promptWithPlan = `Recent conversation (may be truncated):\n${prior}\n\n${promptWithPlan}`;
@@ -2306,7 +2327,7 @@ export async function handleUserMessage(
         // file records. After a compaction it is the saved summary followed by
         // the turns since, which is append-only again.
         primarySystemPrompt = chatMode ? chatSystemPrompt(chatWeb)
-          : openrouterParams?.disableTools || await openRouterModelLacksTools(String(wf.primary.model)) ? OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT : OPENROUTER_PRIMARY_SYSTEM_PROMPT;
+          : openrouterTextOnly ? OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT : OPENROUTER_PRIMARY_SYSTEM_PROMPT;
         try {
           const events = priorIncognitoEvents ?? await replayWorkflowEvents(cwd, workflowId, 0);
           priorFiles = projectLocalFileReferences(events, cwd, chatMode);
@@ -2583,11 +2604,14 @@ export async function handleUserMessage(
         );
       }
 
-      if (!chatMode && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter')) {
+      const textOnlyMember = openrouterTextOnly && !!turnClusterId;
+      if (textOnlyMember) {
+        finalSystemPrompt = buildTextOnlyClusterSystemPrompt(finalSystemPrompt, turnClusterRole);
+      } else if (!chatMode && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter')) {
         finalSystemPrompt = withLocalTurnWaitInstructions(finalSystemPrompt, turnClusterRole);
       }
 
-      if (turnClusterId && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter')) {
+      if (turnClusterId && !textOnlyMember && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter')) {
         if (clusterAccessMode === 'standard') {
           finalSystemPrompt = buildLocalClusterSystemPrompt({
             base: finalSystemPrompt,
@@ -2916,6 +2940,7 @@ export async function handleUserMessage(
             if (!dispatchCurrent() && !deliverAfterTurnRevoked(msg)) return;
             if (msg.type === 'primary_complete' && msg.tokens
                 && msg.tokens.input + (msg.tokens.cacheRead ?? 0) + (msg.tokens.cacheCreate ?? 0) > 0) hasFreshContextReading = true;
+            if (replyToPeers.length > 0 && msg.type === 'primary_text' && msg.phase === 'passthrough') replyText += msg.text;
             const delivery = msg.type === 'primary_turn_started' && executionInputClientIds.length
               ? { ...msg, inputClientMessageIds: executionInputClientIds } : msg;
             send(ws, ollamaExecutionId ? stampOllamaExecution(delivery, ollamaExecutionId, executionInputSeqs) : delivery);
@@ -3125,6 +3150,11 @@ export async function handleUserMessage(
         await updateMeta(cwd, workflowId, (meta) => {
           if (meta.scratchEmptiedPending?.at === scratchNotice.at) delete meta.scratchEmptiedPending;
         }).catch((error) => console.warn('[arco] scratch reminder could not be cleared:', error));
+      }
+      if (replyToPeers.length > 0 && textOnlyClusterId && !outcome.error && ownsBusy(wf, busyToken) && replyText.trim()) {
+        await routeTextOnlyReply({ workflowId, clusterId: textOnlyClusterId, senders: replyToPeers, reply: replyText,
+          memberName: clusterStore.displayNameFor(workflowId), chainDepth: replyChainDepth, broadcast: broadcastWorkflow })
+          .catch((err) => console.error(`[arco] [${workflowId.slice(0, 8)}] reply to peers failed:`, err));
       }
       lastTurnErrored = !!outcome.error;
       clusterAutoTurn.noteTurnOutcome(workflowId, outcome.error);

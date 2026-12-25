@@ -1774,7 +1774,7 @@ export function WorkflowCreator({ onCreate, onCreateCluster, onReopenCluster, in
         {(mode === 'single' || mode === 'chat') && primaryProvider === 'openrouter' && (
         <div style={bandStyle} data-help="creator.openrouter-params">
           <label className="display-font" style={labelStyle}>OPENROUTER REQUEST OPTIONS</label>
-          <OpenRouterParamsFields value={openrouterParams} onChange={setOpenrouterParams} />
+          <OpenRouterParamsFields live value={openrouterParams} onChange={setOpenrouterParams} />
         </div>
         )}
 
