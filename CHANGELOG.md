@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+## v0.2.12 - 2026-12-25
+
 - Open links that an agent wrapped in inline code. A code span holding only one Markdown link or one web address is now clickable, and a `#L10-L20` style fragment on a local `file://` link no longer stops the file from opening. Fenced code blocks stay plain.
 
 - Open conversation links to files a Gemini agent saved in the scratch folder of its Antigravity session. In an Agent tab or standard cluster conversation, an absolute link to such a file now previews, plays or downloads read-only instead of being refused. The rest of the Gemini folder stays closed, and scratch files are still not listed in Outputs.
