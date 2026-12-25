@@ -21,7 +21,7 @@
 - [Git workbench](GIT_WORKBENCH.md): diffs, remote comparison, and Git operations.
 - [Knowledge](KNOWLEDGE.md): user-managed project notes and bounded context injection.
 - [Recall](RECALL.md): session index, summaries, and conversation search.
-- [Workspace Outputs](OUTPUTS.md): durable generated-file discovery, preview/edit and safe copy/move.
+- [Workspace Outputs](OUTPUTS.md): durable generated-file discovery, conversation file links, preview/edit and safe copy/move.
 - [Architecture review](ARCHITECTURE_REVIEW.md): the built-in review skill, the facts Arco gathers, ADD TO PLAN and RECORD DECISION.
 - [Media studio](MEDIA_STUDIO.md): image, audio, and video editing.
 - [Preview verification](PREVIEW_VERIFY.md): capture and inspect a local preview.
@@ -57,7 +57,7 @@
 - [Persistence](PERSISTENCE.md): global and project state, formats, and lifecycle.
 - [Backup](BACKUP.md): archive contents, verification, and restore behavior.
 - [Checkpoints](CHECKPOINTS.md): project snapshots and recovery.
-- [Storage plan](STORAGE_PLAN.md): where disk space goes, the storage report, log sealing, archive and purge.
+- [Storage and scratch](STORAGE_PLAN.md): measure disk use, empty scratch folders, KEEP, archive and delete, the disk budget notice, and log sealing.
 - [Diagnostics](DIAGNOSTICS.md): runtime health and security posture.
 
 ## Internals

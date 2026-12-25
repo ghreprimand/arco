@@ -855,11 +855,11 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
     body: <p>Opens ARTIFACTS &gt; STORAGE with this project's row open. There each conversation shows its scratch size and contents, with EMPTY SCRATCH, ARCHIVE and DELETE.</p>,
   },
   'rightpanel.storage.scratch-total': {
-    title: 'Scratch in this project', manualSection: 'right-panel',
+    title: 'Scratch in this project', manualSection: 'scratch-folders',
     body: <p>The scratch files of every conversation in this project, split between open conversations and closed or orphaned ones. Open a conversation below for its EMPTY SCRATCH, use EMPTY CLOSED SCRATCH to empty every closed conversation's scratch at once, or use OPEN STORAGE to see what each scratch folder holds.</p>,
   },
   'rightpanel.scratch': {
-    title: 'SCRATCH', manualSection: 'right-panel',
+    title: 'SCRATCH', manualSection: 'scratch-folders',
     body: <p>MEASURE SCRATCH measures the scratch folder of this tab or cluster member; REFRESH measures again. If some entries cannot be read, the size that was read is shown with the number of read errors. Once scratch is measured and not empty, EMPTY SCRATCH removes its unkept files after a confirmation; it is refused while the conversation is working.</p>,
   },
   'rightpanel.storage.home': {

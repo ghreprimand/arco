@@ -902,6 +902,8 @@ export const workspace: Section[] = [
     body: (
       <>
   <p>Choose a conversation link or a local image label to open its destination. A relative link in peer mail uses the sender&apos;s workspace. If that destination is missing, the viewer shows the requested path.</p>
+  <p>A link inside inline code opens too, when the code holds only one Markdown link or one web address. A file opens in the viewer and a web address opens in a new browser tab. Code with other text, and fenced code blocks, stay plain.</p>
+  <p>A line fragment such as <Code>#L10-L20</Code> at the end of a local <Code>file://</Code> link is ignored, and the whole file opens. A <Code>file://</Code> link that names another host or carries a query is not opened.</p>
   <p>Use an absolute conversation link to preview or download an ordinary file outside the project in an Agent tab, standard cluster member or Chat.
   The viewer opens it read-only. Protected files and unrelated artifacts stay blocked. Isolated members and Research clusters keep their existing file boundaries.</p>
   <p>In an Agent tab or standard cluster conversation, open an absolute link to an artifact or scratch file in a project bound to the tab or a current standard cluster member. This includes files from former members and earlier clusters in that project. The viewer offers a read-only preview and DOWNLOAD FILE. FILES and filename search still use their usual folders.</p>

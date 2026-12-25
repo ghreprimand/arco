@@ -1,5 +1,6 @@
 import type { Section } from '../../components/UserManual/manualTypes';
 import { Code, Pre, Note, Sub } from '../../components/UserManual/components';
+import { DocRef } from '../../components/help/DocRef';
 export const plans: Section[] = [
   {
     id: 'plans-overview',
@@ -434,6 +435,43 @@ export const plans: Section[] = [
         <p>
           When storage passes the budget, a notice appears at the top of the workbench: OPEN STORAGE opens this view and DISMISS hides the notice for 24 hours.
         </p>
+        <p>
+          Scratch folders - measure and empty explains every scratch control in one place. The full storage guide is <DocRef>docs/STORAGE_PLAN.md</DocRef>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'scratch-folders',
+    group: 'Plans & artifacts',
+    title: 'Scratch folders - measure and empty',
+    body: (
+      <>
+        <p>
+          Each conversation has a <Code>scratch/</Code> folder beside its artifacts. Agents put large intermediate files there, such as build output, downloads and test homes. Arco empties scratch only when you choose to.
+        </p>
+        <Sub>See what scratch holds</Sub>
+        <ul>
+          <li>In MEMORY &gt; USAGE, <strong>MEASURE SCRATCH</strong> measures the scratch of the tab or of each cluster member. <strong>REFRESH</strong> measures again.</li>
+          <li>If some entries cannot be read, the size that was read is shown with the number of read errors.</li>
+          <li>After MEASURE STORAGE, the project report shows the scratch total for open conversations and for closed ones.</li>
+          <li>In ARTIFACTS &gt; STORAGE, <strong>Inspect scratch</strong> on a conversation lists its largest scratch items. <strong>OPEN STORAGE</strong> in USAGE opens STORAGE on the project.</li>
+        </ul>
+        <Sub>Empty scratch</Sub>
+        <ul>
+          <li><strong>EMPTY SCRATCH</strong> removes the unkept files from one conversation&apos;s scratch after a confirmation. It is in USAGE for the tab, each member and each conversation in the project report, and on each conversation row in STORAGE. It is refused while the conversation is working.</li>
+          <li><strong>EMPTY CLOSED SCRATCH</strong> empties the scratch of every closed, idle conversation in a project at once. It is in STORAGE beside COMPRESS OLD LOGS and in USAGE beside OPEN STORAGE. The result lists the space freed, what was skipped and anything that could not be removed.</li>
+          <li>Closing a tab, detaching or replacing a member, or deleting a cluster offers to empty scratch. <strong>KEEP SCRATCH</strong> is the default; <strong>EMPTY SCRATCH AND CLOSE</strong> leaves the tab open if it fails.</li>
+        </ul>
+        <p>
+          After scratch is emptied, the conversation shows a notice and its next agent turn is told that intermediate files may need to be recreated.
+        </p>
+        <Sub>What stays</Sub>
+        <ul>
+          <li>Items under a <strong>KEEP</strong> mark, artifacts, plans, task boards, conversation history and project files are never removed.</li>
+          <li>Scratch that holds a Git repository or worktree shows a warning, and the confirmation repeats it. Check that its work is merged or pushed first. EMPTY CLOSED SCRATCH skips it, along with open, working and wholly kept conversations.</li>
+          <li>STORAGE SETTINGS sets the scratch warning limit, 1 GiB per conversation by default. The warning never deletes anything.</li>
+        </ul>
       </>
     ),
   },

@@ -444,6 +444,10 @@ notice and [VOICE.md](VOICE.md) before enabling hands-free mode.
 - Files you want kept in the project (documentation, a README, notes to commit)
   belong in the project tree, for example `docs/`, not only under a conversation's
   `artifacts/` folder inside `.arco`.
+- Large intermediate files go in each conversation's `scratch/` folder. Arco
+  empties it only on request: MEMORY > USAGE and ARTIFACTS > STORAGE measure
+  it and offer EMPTY SCRATCH and EMPTY CLOSED SCRATCH. See
+  [Storage and scratch](STORAGE_PLAN.md#scratch-folders).
 - `ARCO_HOME` relocates the global Arco home. Project state remains in each
   project's `.arco` directory. Arco resolves the home, whether `ARCO_HOME` or
   `~/.arco`, to its real folder once it exists, so a home reached through a

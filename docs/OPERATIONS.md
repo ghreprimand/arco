@@ -476,7 +476,8 @@ The server makes one request to npm for a packaged install or GitHub for a
 source or Docker install 30 seconds after boot and every six hours thereafter.
 CHECK NOW can request an additional check. The request sends the Arco version
 in `User-Agent: arco/<version>` with no token, prompt, project path or workflow
-content. Metadata is cached in memory. The version box and Settings show a
+content. The release host sees the server's public IP address. No update is
+downloaded or installed by the check. Metadata is cached in memory. The version box and Settings show a
 failed lookup, and the next check retries.
 
 Turn off **Check for new releases** in Settings to prevent scheduled and manual
@@ -1670,7 +1671,7 @@ With `reviewSafeMode` armed (CONFIG, default OFF, Claude Native only), a sensiti
 
 ## Disk usage
 
-`<cwd>/.arco/workflows/<wfid>/events.jsonl` is append-only. Since 0.1.4, once the live file reaches 16 MiB its records are sealed into Brotli-compressed segments (`events.<firstSeq>-<lastSeq>.jsonl.br`) beside it; nothing is deleted and every reader still sees the whole history (see [Persistence](PERSISTENCE.md#sealed-segments) and [Storage plan](STORAGE_PLAN.md)). Closed conversations keep plain logs until COMPRESS OLD LOGS in ARTIFACTS > STORAGE. Do not trim log files by hand.
+`<cwd>/.arco/workflows/<wfid>/events.jsonl` is append-only. Since 0.1.4, once the live file reaches 16 MiB its records are sealed into Brotli-compressed segments (`events.<firstSeq>-<lastSeq>.jsonl.br`) beside it; nothing is deleted and every reader still sees the whole history (see [Persistence](PERSISTENCE.md#sealed-segments) and [Storage and scratch](STORAGE_PLAN.md)). Closed conversations keep plain logs until COMPRESS OLD LOGS in ARTIFACTS > STORAGE. Do not trim log files by hand.
 
 To see and reclaim space, use MEMORY > USAGE (MEASURE STORAGE, MEASURE ARCO FOLDER) or the STORAGE lens in the ARTIFACTS window, which offers KEEP, ARCHIVE, RESTORE, DELETE and EMPTY SCRATCH, each after a confirmation. Handoff starts a fresh session but keeps the workflow's log.
 

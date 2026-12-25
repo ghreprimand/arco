@@ -147,6 +147,7 @@ export const strataGuide: Section[] = [
   Arco interrupts active workers across tabs. Wait for turns to finish or
   cancel them first. A yellow Strata version opens release notes; it does
   not install an engine update.</Note>
+  <p>The engine update notice compares only engine packages for this computer&apos;s system, and for the installed backend and variant when known. A system with no package in the feed shows no update.</p>
   </>,
   },
 ];

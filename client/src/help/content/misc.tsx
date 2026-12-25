@@ -1640,17 +1640,17 @@ export const miscHelp: Record<string, HelpEntry> = {
   'storage.empty-scratch': {
     title: 'EMPTY SCRATCH',
     body: <p>Removes unkept files from the conversation's scratch folder, where agents put large temporary files, after a confirmation. Project files, artifacts, plans, conversation history and KEEP items are not touched. It is offered here, and in MEMORY &gt; USAGE for the tab, each cluster member and each conversation in the project report. It is off while the conversation is working. Closing a tab, detaching or replacing a member, and deleting a cluster offer the same choice. KEEP SCRATCH is the default. A resumed conversation and its next agent turn are told if scratch was emptied. The size warning limit is in STORAGE SETTINGS.</p>,
-    manualSection: 'storage-view',
+    manualSection: 'scratch-folders',
   },
   'storage.empty-closed-scratch': {
     title: 'EMPTY CLOSED SCRATCH',
     body: <p>Empties the scratch folders of every closed, idle conversation in this project in one pass, after a confirmation that states how many conversations and how much space. Open and working conversations, conversations marked KEEP and scratch that holds a Git repository or worktree are skipped and counted; use Inspect scratch and EMPTY SCRATCH on those one at a time. KEEP items inside, artifacts, plans, task boards, conversation history and project files are not touched. The result lists what was freed, what was skipped and any conversation that could not be emptied completely. It is offered in STORAGE beside COMPRESS OLD LOGS and in MEMORY &gt; USAGE beside OPEN STORAGE when at least one closed conversation qualifies.</p>,
-    manualSection: 'storage-view',
+    manualSection: 'scratch-folders',
   },
   'storage.inspect-scratch': {
     title: 'Inspect scratch',
     body: <p>Lists the largest items directly inside the conversation's scratch folder with their sizes, so you can see what EMPTY SCRATCH would remove. A warning appears when scratch holds a Git repository or worktree: check that its work is merged or pushed before emptying.</p>,
-    manualSection: 'storage-view',
+    manualSection: 'scratch-folders',
   },
   'storage.auto-archive': {
     title: 'Auto-archive',
