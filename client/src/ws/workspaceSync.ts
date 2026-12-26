@@ -55,6 +55,11 @@ export function applyWorkspace(ws: WebSocket | null, workspace: WorkspaceSnapsho
   const keep = new Set(wfIds);
   for (const c of workspace.clusters) {
     for (const m of c.memberIds) keep.add(m);
+    // This browser's own copy of the cluster covers a member that is still
+    // being created. On connect the server's list is complete, and a copy
+    // saved before a member was replaced or removed would keep that member's
+    // job, which then shows as a tab of its own.
+    if (initial && c.memberIds.length > 0) continue;
     for (const m of store.clusters[c.clusterId]?.members ?? []) keep.add(m.workflowId);
   }
 

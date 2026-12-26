@@ -338,6 +338,34 @@ test('server-discovered tabs wait for their first snapshot and report restore re
   assert.equal(workspaceRestoreStatus(useAppStore.getState()), 'idle');
 });
 
+test('a saved cluster copy from before a replacement does not keep the replaced member as a tab on connect', async (t) => {
+  const { useAppStore } = await import('./appStore.js');
+  const { applyWorkspace } = await import('../ws/workspaceSync.js');
+  const { useStartupStore } = await import('./startupStore.js');
+  const before = useAppStore.getState();
+  const synced = useStartupStore.getState().workspaceSynced;
+  t.after(() => {
+    useAppStore.setState(before, true);
+    useStartupStore.getState().setWorkspaceSynced(synced);
+  });
+  const config = { name: 'Fixture', workingDirectory: '', primaryProvider: 'claude', primaryModel: 'sonnet', primaryEffort: 'low', skipPermissions: false } as const;
+  useAppStore.setState({ jobs: {}, clusters: {}, connected: true });
+  const store = useAppStore.getState();
+  for (const id of ['director', 'replaced', 'creating']) store.createJob(id, config, undefined, undefined, true);
+  const member = (workflowId: string) => ({ workflowId, displayName: workflowId, status: 'idle' as const });
+  // What this browser saved before it went away: the member since replaced.
+  store.setClusterState('cluster', { clusterId: 'cluster', cwd: '', members: [member('director'), member('replaced')] } as never);
+  applyWorkspace(null, { workflows: [], clusters: [{ clusterId: 'cluster', memberIds: ['director', 'current'] }] }, true);
+  assert.deepEqual(Object.keys(useAppStore.getState().jobs), ['director']);
+
+  // A live change still keeps a member this browser lists and the server's
+  // snapshot does not yet.
+  store.createJob('creating', config, undefined, undefined, true);
+  store.setClusterState('cluster', { clusterId: 'cluster', cwd: '', members: [member('director'), member('creating')] } as never);
+  applyWorkspace(null, { workflows: [], clusters: [{ clusterId: 'cluster', memberIds: ['director', 'current'] }] }, false);
+  assert.ok(useAppStore.getState().jobs.creating);
+});
+
 test('automatic cluster history publishes the bounded saved window once and cancels on a member switch', async (t) => {
   const { JSDOM } = await import('jsdom');
   const { act, createElement } = await import('react');

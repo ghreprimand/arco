@@ -1924,7 +1924,9 @@ export async function rehydrateOneWorkflow(
       snapshotOnly = true;
       snapshotReason = 'events-rotated';
     } else {
-      let events = (await replayWorkflowEvents(cwd, workflowId, clientLastSeq))
+      // Board copies written through 0.2.13 are stale and are skipped before
+      // they are parsed; a current copy follows below (sendTaskLedgerSnapshot).
+      let events = (await replayWorkflowEvents(cwd, workflowId, clientLastSeq, { skipLiveOnly: true }))
         // A replayed workflow_created would clobber the client's JobState
         // (createJob resets messages) — same skip as the resume-replay path
         // in workflowHandlers.

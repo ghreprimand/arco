@@ -25,7 +25,7 @@ import { ensureProjectStateIgnore } from './projectStateIgnore.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import {
-  LOG_FORMAT, firstSealedSeq, readLogFormat, readLogLines, readLogTail, sealLiveLog,
+  LOG_FORMAT, firstSealedSeq, readLogFormat, readLogLines, readLogTail, readLogTailOf, sealLiveLog,
   sealThresholdBytes, highestNamedSeq, lineSeq, listSegments, type SealResult,
 } from './eventLog.js';
 import type { ServerMessage } from '@arco/shared';
@@ -146,20 +146,23 @@ function applyStep(entry: { seq?: unknown; parentEventSeq?: unknown }, step: { s
 // after the sealed segments it skips) and still get the same numbers as a
 // full read; with drift, readers read the whole history. Numbers written by
 // this release always follow the last effective one, so they never add drift.
-interface SeqScan { effEnd: number; drift: boolean }
+interface SeqScan { effEnd: number; drift: boolean; liveOnly: boolean }
 const seqScans = new Map<string, SeqScan>();
 async function scanSeqs(dir: string): Promise<SeqScan> {
   const step = seqStepper();
-  let effEnd = 0, maxRaw = 0, drift = false;
+  let effEnd = 0, maxRaw = 0, drift = false, liveOnly = false;
   for await (const line of readLogLines(dir)) {
     const raw = lineSeq(line);
     if (raw === null) continue;
+    // Board copies written through 0.2.13 (see isLiveOnlyEventType). This
+    // release writes none, so a log without them stays without them.
+    if (!liveOnly && isLiveOnlyLine(line)) liveOnly = true;
     const { seq } = step(raw);
     if (raw < maxRaw || (raw > maxRaw && seq !== raw)) drift = true;
     if (raw > maxRaw) maxRaw = raw;
     effEnd = seq;
   }
-  const scan = { effEnd, drift };
+  const scan = { effEnd, drift, liveOnly };
   if (seqScans.size > 4096) seqScans.clear();
   seqScans.set(dir, scan);
   return scan;
@@ -298,6 +301,24 @@ export function currentSeq(cwd: string, wfid: string): number {
   return buf?.initialized ? buf.seq : 0;
 }
 
+// Copies of state that is kept elsewhere and sent again in full to every tab
+// that connects: the task board (the ledger store holds it, and each change is
+// its own task_ledger_event record) and the list of live terminals. They are
+// never written to events.jsonl, whichever path sends them. A board copy is
+// 100 KB and more; written on every cluster subscribe it filled the first
+// member's log, sealed it early and pushed the conversation out of the tail
+// that a connecting browser is sent.
+const LIVE_ONLY_TYPES = ['task_ledger_snapshot', 'terminal_sessions'] as const;
+export function isLiveOnlyEventType(type: string): boolean {
+  return (LIVE_ONLY_TYPES as readonly string[]).includes(type);
+}
+// A record line of one of those types, as releases through 0.2.13 wrote them.
+// Matched on the envelope the writer produces, without parsing the line.
+const LIVE_ONLY_LINE_RE = new RegExp(`^\\{"seq":\\d+,"ts":\\d+,(?:"parentEventSeq":\\d+,)?"type":"(?:${LIVE_ONLY_TYPES.join('|')})"`);
+function isLiveOnlyLine(line: string): boolean {
+  return LIVE_ONLY_LINE_RE.test(line);
+}
+
 // Allocate a seq for `message`, queue an envelope for the next flush, and
 // return the stamped wire form. Call site (server/src/index.ts send()) wraps
 // this so every workflow-scoped broadcast carries a monotonic seq the client
@@ -309,6 +330,8 @@ export function persistAndStampSeq(
   message: ServerMessage,
 ): ServerMessage {
   if (!cwd) return message;
+  // Delivered as it is, with no number: see isLiveOnlyEventType.
+  if (isLiveOnlyEventType(message.type)) return message;
   const buf = buffers.get(bufferKey(cwd, wfid));
   if (!buf || !buf.initialized || buf.readOnly) return message;
   noteConversationActivity(cwd, wfid);
@@ -618,10 +641,17 @@ export async function* streamWorkflowEvents(cwd: string, wfid: string, fromSeq =
 // Replay all events with seq > fromSeq, in seq order. Caller streams each
 // returned ServerMessage to the newly-connected WS (stamped seq included on
 // the wire object). Flushes pending first so the replay is head-current.
+//
+// `skipLiveOnly` leaves out the board copies and terminal lists that releases
+// through 0.2.13 wrote (see isLiveOnlyEventType). They are recognised on the
+// raw line and never parsed or held, so a history of many copies costs no
+// memory; each still takes its place in the numbering, so the numbers of the
+// other records are the same as in a full read.
 export async function replayEvents(
   cwd: string,
   wfid: string,
   fromSeq: number,
+  opts: { skipLiveOnly?: boolean } = {},
 ): Promise<ServerMessage[]> {
   if (!cwd) return [];
   validateWfid(wfid);
@@ -636,13 +666,15 @@ export async function replayEvents(
   const out: ServerMessage[] = [];
   for await (const { line, step } of effectiveLines(workflowDir(cwd, wfid), fromSeq)) {
     if (!step || step.seq <= fromSeq) continue;
-    let entry: { seq?: number; ts?: number; [k: string]: unknown };
+    if (opts.skipLiveOnly && isLiveOnlyLine(line)) continue;
+    let entry: { seq?: number; ts?: number; type?: unknown; [k: string]: unknown };
     try {
       entry = JSON.parse(line);
     } catch {
       continue;
     }
     if (typeof entry.seq !== 'number') continue;
+    if (opts.skipLiveOnly && typeof entry.type === 'string' && isLiveOnlyEventType(entry.type)) continue;
     applyStep(entry, step);
     // `rest` carries seq + original message fields — the wire shape the
     // client expects from a live broadcast. Cast through unknown because
@@ -672,11 +704,29 @@ export async function replayTailEvents(
   // Live tail, plus the newest sealed segments when the live file is short.
   // A log whose effective numbers drift (see scanSeqs) is read whole, so the
   // numbers match every other reader's.
-  const tail = await readLogTail(workflowDir(cwd, wfid), maxBytes);
-  if (!tail.truncated || await historyDrift(workflowDir(cwd, wfid))) return { events: await replayEvents(cwd, wfid, 0), truncated: false };
-  // The first line is almost certainly cut mid-record (and may start mid
-  // UTF-8 sequence) — drop it.
-  const lines = tail.text.split('\n').slice(1);
+  //
+  // Board copies and other live-only records that releases through 0.2.13
+  // wrote are left out: the tab gets a current copy when it connects, and the
+  // window is measured without them. A live file that held 3 MB of board
+  // copies after its last turn otherwise replayed copies and no conversation,
+  // because a live file that long is the whole window and the sealed segments
+  // holding the turns are never opened.
+  const dir = workflowDir(cwd, wfid);
+  const scan = seqScans.get(dir) ?? await scanSeqs(dir);
+  const tail = scan.liveOnly
+    ? await readLogTailOf(dir, maxBytes, (line) => !isLiveOnlyLine(line))
+    : await readLogTail(dir, maxBytes);
+  // A log whose numbers drift is read whole so they match every other
+  // reader's; so is a short log without copies. Copies are skipped on the raw
+  // line, never parsed or held.
+  if (scan.drift || (!tail.truncated && !scan.liveOnly)) {
+    return { events: await replayEvents(cwd, wfid, 0, { skipLiveOnly: true }), truncated: false };
+  }
+  // A cut tail almost certainly starts mid-record (and may start mid UTF-8
+  // sequence): its first line is dropped. A filtered tail that was not cut is
+  // the whole conversation and is used as it is, without a second read of the
+  // segments. Without drift every record keeps its written number.
+  const lines = tail.truncated ? tail.text.split('\n').slice(1) : tail.text.split('\n');
   const parsed: Array<{ type?: string; [k: string]: unknown }> = [];
   // Without drift, the first record of the tail that is higher than every one
   // before it in the tail keeps its number; repeated numbers after it are
@@ -695,9 +745,9 @@ export async function replayTailEvents(
     applyStep(entry, step(entry.seq));
     parsed.push(withEventTs(entry));
   }
-  const boundary = parsed.findIndex((e) => e.type === 'user_message_echo');
+  const boundary = tail.truncated ? parsed.findIndex((e) => e.type === 'user_message_echo') : -1;
   const events = (boundary >= 0 ? parsed.slice(boundary) : parsed) as unknown as ServerMessage[];
-  return { events, truncated: true };
+  return { events, truncated: tail.truncated };
 }
 
 // Stream events.jsonl and return only events whose `type` is in `types`,

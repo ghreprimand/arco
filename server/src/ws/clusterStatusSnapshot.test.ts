@@ -76,3 +76,37 @@ test('direct created replies and unrelated cluster broadcasts refresh status at 
     assert.deepEqual(received.filter((m) => m.type === 'cluster_created' || m.type === 'cluster_state').map((m) => m.state.members.find((member: any) => member.workflowId === id)?.status), ['busy', 'busy']);
   } finally { sessions.delete(ws); workflows.delete(id); await clusters.deleteCluster(cluster.clusterId); }
 });
+
+test('subscribing sends the task board to that browser and leaves the first member log alone', async () => {
+  const { workflowCwds } = await import('../server/state.js');
+  const { initWorkflowStore, flushWorkflowBuffer, getHeadSeq } = await import('../workflowStore.js');
+  const cwd = join(home, randomUUID()); mkdirSync(cwd);
+  const id = randomUUID(), other = randomUUID();
+  const elsewhere: any[] = [];
+  const observer = { readyState: 1, send: (raw: string) => elsewhere.push(JSON.parse(raw)) } as any;
+  workflows.set(id, { busy: false, config: { name: 'Fixture', workingDirectory: cwd }, primary: { provider: 'claude' }, observers: new Set([observer]) } as any);
+  workflowCwds.set(id, cwd);
+  await initWorkflowStore(cwd, id);
+  const cluster = await clusters.createCluster({ cwd, memberWorkflowIds: [id, other] });
+  const received: any[] = [];
+  const ws = { readyState: 1, send: (raw: string) => received.push(JSON.parse(raw)) } as any;
+  const session = { id: 'fixture', workflowIds: new Set(), clusterIds: new Set(), clusterObserved: new Map() } as any;
+  sessions.set(ws, session);
+  try {
+    for (let i = 0; i < 3; i++) await handleClusterSubscribe(ws, session, cluster.clusterId);
+    const boards = received.filter((m) => m.type === 'task_ledger_snapshot');
+    assert.equal(boards.length, 3);
+    assert.equal(boards[0].workflowId, id);
+    assert.equal('seq' in boards[0], false);
+    assert.equal(elsewhere.some((m) => m.type === 'task_ledger_snapshot'), false, 'another browser on that member gets no copy');
+    await flushWorkflowBuffer(cwd, id);
+    const log = await fs.readFile(join(cwd, '.arco', 'workflows', id, 'events.jsonl'), 'utf8').catch(() => '');
+    assert.equal(log.includes('task_ledger_snapshot'), false);
+    assert.equal(await getHeadSeq(cwd, id), log.trim() ? log.trim().split('\n').length : 0);
+  } finally {
+    sessions.delete(ws); workflows.delete(id); workflowCwds.delete(id);
+    const { releaseClusterPlansWatcher } = await import('../server/broadcast.js');
+    releaseClusterPlansWatcher(cluster.clusterId);
+    await clusters.deleteCluster(cluster.clusterId);
+  }
+});

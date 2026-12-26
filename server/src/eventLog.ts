@@ -465,6 +465,57 @@ export async function readLogTail(dir: string, maxBytes: number): Promise<{ text
   return clipTail(text, maxBytes, i >= 0);
 }
 
+// The last `maxBytes` of the records `keep` accepts, in the same shape as
+// readLogTail. For a log that holds large records a reader does not want (the
+// task-board copies written through 0.2.13): the plain tail of such a log can
+// be all copies and no conversation. The live file is read in full, line by
+// line, and at most `maxBytes` of kept lines stay in memory; segments are
+// prepended, newest first, while the kept lines are short of `maxBytes`.
+export async function readLogTailOf(dir: string, maxBytes: number, keep: (line: string) => boolean): Promise<{ text: string; truncated: boolean }> {
+  const file = path.join(dir, LIVE_LOG);
+  // Peeked before the live file is pinned and the segments are listed, as in
+  // readLogLines: a seal finishing meanwhile only raises this number.
+  const copies = new SealedCopies(await firstLiveSeq(file));
+  const fh = await openLive(file);
+  const window: string[] = [];
+  let bytes = 0, filled = false;
+  let segments: Segment[] = [];
+  const texts = new Map<string, string>();
+  try {
+    segments = await listSegments(dir);
+    copies.readThrough = await trustedThrough(segments);
+    for (const seg of segments) {
+      if (!copies.reaches(seg)) continue;
+      let text: string | null = null;
+      if (await segmentIsSound(seg)) {
+        try { text = await segmentText(seg); } catch (err) { if (!(err instanceof SegmentReadError)) throw err; }
+      }
+      if (text === null) copies.addGap(seg); else { copies.addText(text); texts.set(seg.name, text); }
+    }
+    if (fh) for await (const line of handleLines(fh, file)) {
+      if (copies.drop(line) || !keep(line)) continue;
+      window.push(line);
+      bytes += Buffer.byteLength(line) + 1;
+      // One line more than fits stays, so the cut below lands inside it.
+      while (window.length > 1 && bytes - (Buffer.byteLength(window[0]) + 1) >= maxBytes) {
+        bytes -= Buffer.byteLength(window.shift()!) + 1;
+        filled = true;
+      }
+    }
+  } finally { await fh?.close(); }
+  let text = window.length ? window.join('\n') + '\n' : '';
+  let i = segments.length - 1;
+  while (i >= 0 && bytes < maxBytes) {
+    if (!(await segmentIsSound(segments[i]))) { reportUnreadable(new SegmentReadError(segments[i].file, 'content does not match its name')); i--; continue; }
+    try {
+      const kept = (texts.get(segments[i].name) ?? await segmentText(segments[i])).split('\n').filter((line) => line && keep(line));
+      if (kept.length) { const part = kept.join('\n') + '\n'; text = part + text; bytes += Buffer.byteLength(part); }
+    } catch (err) { if (!(err instanceof SegmentReadError)) throw err; reportUnreadable(err); }
+    i--;
+  }
+  return clipTail(text, maxBytes, i >= 0 || filled);
+}
+
 function clipTail(text: string, maxBytes: number, more: boolean): { text: string; truncated: boolean } {
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.length > maxBytes) return { text: bytes.subarray(bytes.length - maxBytes).toString('utf8'), truncated: true };

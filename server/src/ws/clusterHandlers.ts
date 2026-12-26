@@ -224,14 +224,17 @@ export async function handleClusterSubscribe(ws: WebSocket, session: Session, cl
   if (payload.taskBoardMode !== 'none') {
     const tasks = await taskLedger.load(payload.cwd, payload.taskBoardKey).catch(() => null);
     const workflowId = memberIds[0] ?? payload.members[0]?.workflowId;
-    if (tasks && workflowId) {
-      send(ws, {
+    // To this socket only, and never through send(): send() writes every
+    // workflow-scoped message to that workflow's events.jsonl, which put a
+    // full copy of the board into the first member's log on each subscribe.
+    if (tasks && workflowId && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
         type: 'task_ledger_snapshot',
         workflowId,
         cwd: payload.cwd,
         ...(payload.taskBoardKey ? { boardKey: payload.taskBoardKey } : {}),
         tasks,
-      });
+      }));
     }
   }
   await sendProposalSnapshot(ws, clusterId);

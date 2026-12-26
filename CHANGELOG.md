@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Keep recent turns in a cluster conversation after a restart. Arco wrote a full copy of the cluster task board into the first member's saved conversation each time a browser opened the cluster, which could push every recent turn out of what a reconnecting browser is sent. The copy is no longer saved, copies already saved are skipped, and recent turns are read from compressed history when needed. Replaced cluster members left as separate tabs by earlier versions are removed from the tab bar.
+
 - Search the models ALLMODELS reports in Settings > Providers & models > ALLMODELS. MODEL LIST shows them with REFRESH; ADD keeps one as a favorite, and any other model name can still be typed and added. Model fields offer the reported models while no favorites are saved, and the context meter uses a model's reported context size. The list is optional: if it cannot be read, a warning shows and every model name still works.
 
 - Cluster members no longer come back as separate tabs after the Arco service restarts. A worker created for a cluster, a tab added to one and a member removed from one each stay out of the tab bar, and tab lists saved by earlier versions are corrected at the next start.

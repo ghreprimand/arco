@@ -717,7 +717,7 @@ Proposals are stored only while they are pending operator action (accept / apply
 ├── llamacpp.json                    # GGUF catalog (alias -> ggufPath + options)
 ├── known-cwds.json                  # crash-recovery registry
 ├── storage-policy.json              # { autoArchiveClosedDays, budgetGiB, budgetNotice, scratchWarningGiB } (storageOverview.ts); auto-archive off by default, scratch warning 1 GiB
-├── workspace.json                   # server-authoritative open tabs: { version, workflows: {wfid -> {config, parentWorkflowId?, openedAt}}, clusters: [id] } (workspace.ts; workspace-<port>.json off 3001)
+├── workspace.json                   # server-authoritative open tabs: { version, workflows: {wfid -> {config, parentWorkflowId?, openedAt, reopened?}}, clusters: [id] } (workspace.ts; workspace-<port>.json off 3001)
 ├── worker-pids.json                 # live worker PIDs + start times for orphan reaping
 ├── terminal-pids.json               # same shape, terminal PTYs (terminal/ptyPidRegistry.ts)
 ├── logs/arco.log[.1-.5]           # structured JSONL log, size-rotated (server/logger.ts; ARCO_LOG_MAX_BYTES, default 5 MB)

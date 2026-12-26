@@ -211,9 +211,16 @@ const cache = new Map<string, ClusterState>();
 // cross-cluster messaging; no nested clusters).
 const memberIndex = new Map<string, string>();
 
+// Replaced member id -> clusterId, from each cluster's `formerMembers`. A
+// replaced member has left its cluster and is not a tab of its own either
+// (see workspace.ts). Never consulted for routing.
+const formerIndex = new Map<string, string>();
+
 function rebuildIndexFor(state: ClusterState): void {
   cache.set(state.clusterId, state);
   for (const m of state.members) memberIndex.set(m, state.clusterId);
+  for (const [id, clusterId] of formerIndex) if (clusterId === state.clusterId) formerIndex.delete(id);
+  for (const id of Object.keys(state.formerMembers ?? {})) formerIndex.set(id, state.clusterId);
   publishActivity({ kind: 'cluster_changed', clusterId: state.clusterId, name: state.name });
 }
 
@@ -434,6 +441,7 @@ async function deleteClusterUnlocked(clusterId: string): Promise<void> {
   if (beforeDelete) await beforeDelete(state);
   cache.delete(clusterId);
   dropPlanCache(clusterId);
+  for (const [id, owner] of formerIndex) if (owner === clusterId) formerIndex.delete(id);
   for (const m of state.members) {
     memberFence.delete(m);
     if (memberIndex.get(m) === clusterId) memberIndex.delete(m);
@@ -449,6 +457,12 @@ async function deleteClusterUnlocked(clusterId: string): Promise<void> {
 
 export function getClusterIdForWorkflow(workflowId: string): string | undefined {
   return memberIndex.get(workflowId);
+}
+
+// True for a workflow that an existing cluster records as replaced and that
+// is in no cluster now.
+export function isFormerClusterMember(workflowId: string): boolean {
+  return formerIndex.has(workflowId) && !memberIndex.has(workflowId);
 }
 
 // Slice 6a — operator renamed a cluster. Empty/whitespace-only `name` clears

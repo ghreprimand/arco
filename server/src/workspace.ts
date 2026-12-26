@@ -24,6 +24,9 @@ interface StoredWorkflow {
   config: WorkflowConfig;
   parentWorkflowId?: string;
   openedAt: number;
+  // A replaced cluster member that was opened again on purpose (RESUME) and
+  // so is a tab of its own. Without the mark a replaced member is dropped.
+  reopened?: true;
 }
 
 interface WorkspaceFile {
@@ -75,11 +78,13 @@ export function loadWorkspace(): Promise<void> {
 }
 
 // A member of a live cluster belongs to its cluster tab and never has a tab
-// of its own. Drops entries an earlier version wrote for members.
+// of its own. Neither does a member that was replaced (the cluster's
+// `formerMembers`), unless it was opened again since. Drops entries an
+// earlier version wrote for both.
 function pruneClusterMembers(): boolean {
   let pruned = false;
-  for (const id of Object.keys(state.workflows)) {
-    if (!clusterStore.getClusterIdForWorkflow(id)) continue;
+  for (const [id, entry] of Object.entries(state.workflows)) {
+    if (!clusterStore.getClusterIdForWorkflow(id) && !(clusterStore.isFormerClusterMember(id) && !entry.reopened)) continue;
     delete state.workflows[id];
     pruned = true;
   }
@@ -147,7 +152,8 @@ export function workspaceOpenWorkflow(id: string, config: WorkflowConfig | undef
     return;
   }
   if (Object.keys(state.workflows).length >= MAX_ENTRIES) return;
-  state.workflows[id] = { config, openedAt: Date.now(), ...(parentWorkflowId ? { parentWorkflowId } : {}) };
+  state.workflows[id] = { config, openedAt: Date.now(), ...(parentWorkflowId ? { parentWorkflowId } : {}),
+    ...(clusterStore.isFormerClusterMember(id) ? { reopened: true as const } : {}) };
   changed();
 }
 
@@ -212,7 +218,7 @@ export async function syncWorkspace(
     let n = 0;
     for (const w of localWorkflows.slice(0, MAX_ENTRIES)) {
       if (!trackable(w.workflowId, w.config, w.parentWorkflowId) || state.workflows[w.workflowId]) continue;
-      if (clusterStore.getClusterIdForWorkflow(w.workflowId)) continue;
+      if (clusterStore.getClusterIdForWorkflow(w.workflowId) || clusterStore.isFormerClusterMember(w.workflowId)) continue;
       state.workflows[w.workflowId] = {
         config: w.config,
         openedAt: Date.now() + n++,

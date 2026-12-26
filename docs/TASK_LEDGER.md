@@ -114,7 +114,7 @@ from the workflow):
 
 | Message | Effect |
 |---|---|
-| `task_ledger_snapshot` | The full cwd-scoped list (`cwd`, `tasks[]`). Sent live after every mutation and on connect/rehydrate; never written to `events.jsonl` (since 0.1.4; older logs still hold copies and replay them). The client keys it by `cwd`. |
+| `task_ledger_snapshot` | The full cwd-scoped list (`cwd`, `tasks[]`). Sent live after every mutation and on connect/rehydrate; never written to `events.jsonl` (the log writer refuses it since 0.2.14; through 0.2.13 a cluster subscribe still wrote a copy to the first member's log, and those copies stay on disk and are skipped on replay). The client keys it by `cwd`. |
 | `task_ledger_event` | The durable per-mutation event (`op`, `id`, `task?`, `payload?`, `at`). This is what lands in `events.jsonl` and what `rebuildFromEvents()` folds. Live clients no-op on it (the snapshot follows). |
 
 An operator edit from a workflow's LEDGER sends one live snapshot to every open workflow observing

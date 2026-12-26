@@ -20,12 +20,13 @@ mkdirSync(project, { recursive: true });
 
 // What a restart finds: a cluster on disk, and a workspace.json that an
 // earlier version filled with one of its members beside a real tab.
-const clusterId = randomUUID(), member = randomUUID(), other = randomUUID(), own = randomUUID();
+const clusterId = randomUUID(), member = randomUUID(), other = randomUUID(), own = randomUUID(), replaced = randomUUID();
 const config = { name: 'Fixture', workingDirectory: project, primaryProvider: 'claude', primaryModel: 'sonnet', primaryEffort: 'medium' };
 mkdirSync(join(state, 'clusters', clusterId), { recursive: true });
-writeFileSync(join(state, 'clusters', clusterId, 'meta.json'), JSON.stringify({ clusterId, cwd: project, members: [member, other], createdAt: '2026-12-01T00:00:00Z' }));
+writeFileSync(join(state, 'clusters', clusterId, 'meta.json'), JSON.stringify({ clusterId, cwd: project, members: [member, other], createdAt: '2026-12-01T00:00:00Z',
+  formerMembers: { [replaced]: other } }));
 writeFileSync(join(state, 'workspace.json'), JSON.stringify({ version: 1, clusters: [clusterId], workflows: {
-  [member]: { config, openedAt: 1 }, [own]: { config, openedAt: 2 } } }));
+  [member]: { config, openedAt: 1 }, [own]: { config, openedAt: 2 }, [replaced]: { config, openedAt: 3 } } }));
 
 const workspace = await import('./workspace.js');
 const saved = async (): Promise<string[]> => {
@@ -43,6 +44,19 @@ test('the first snapshot after a restart waits for the clusters and drops a save
   const snap = await workspace.syncWorkspace(false, [], []);
   assert.deepEqual(snap.workflows.map((w) => w.workflowId), [own]);
   assert.deepEqual(snap.clusters, [{ clusterId, memberIds: [member, other] }]);
+  assert.deepEqual(await saved(), [own]);
+});
+
+test('a replaced member saved as a tab is dropped; one opened again on purpose stays', async () => {
+  // The first test already synced: the entry an earlier version left is gone.
+  assert.deepEqual(await saved(), [own]);
+  const { send } = await import('./server/broadcast.js');
+  const ws = { readyState: 3, OPEN: 1, send: () => {} } as never;
+  // RESUME from history announces it like any workflow.
+  send(ws, { type: 'workflow_created', workflowId: replaced, config } as never);
+  const snap = await workspace.syncWorkspace(false, [], []);
+  assert.deepEqual(snap.workflows.map((w) => w.workflowId), [own, replaced]);
+  workspace.workspaceCloseWorkflow(replaced);
   assert.deepEqual(await saved(), [own]);
 });
 
