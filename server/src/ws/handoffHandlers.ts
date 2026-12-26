@@ -31,6 +31,7 @@ import { lookupCtx } from '../providers/claude-native/modelParams.js';
 import { WebSocket } from 'ws';
 import * as clusterPlanBridge from '../clusterPlanBridge.js';
 import * as clusterStore from '../clusterStore.js';
+import { workspaceForgetMember } from '../workspace.js';
 import * as clusterEfficiency from '../clusterEfficiency.js';
 import { buildProgressDoctrine } from '../clusterProgress.js';
 import { buildClusterDirectorDoctrine, joinClusterDoctrines } from '../clusterDirector.js';
@@ -1045,6 +1046,8 @@ export async function handleSpawnFromHere(
   if (msg.joinClusterId) {
     try {
       await clusterStore.addMember(msg.joinClusterId, newWorkflowId);
+      // Its workflow_created opened a tab of its own before it joined.
+      workspaceForgetMember(newWorkflowId);
       const identity = cleanSpawnIdentity(msg.memberIdentity);
       if (identity.accessMode && identity.accessMode !== 'standard') await clusterStore.setMemberAccessMode(msg.joinClusterId, newWorkflowId, identity.accessMode);
       if (identity.role) await clusterStore.setMemberRole(msg.joinClusterId, newWorkflowId, identity.role);

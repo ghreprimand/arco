@@ -63,9 +63,27 @@ export function loadWorkspace(): Promise<void> {
           console.error('[arco] workspace.json unreadable — starting empty (will re-seed from browsers):', err);
         }
       }
+      // The snapshot leaves cluster members out by asking clusterStore, whose
+      // index is empty until the clusters are read. Without this wait a
+      // browser reconnecting right after a restart got every member of a
+      // cluster back as a tab of its own.
+      await clusterStore.ensureClustersLoaded();
+      if (pruneClusterMembers()) persist();
     })();
   }
   return loaded;
+}
+
+// A member of a live cluster belongs to its cluster tab and never has a tab
+// of its own. Drops entries an earlier version wrote for members.
+function pruneClusterMembers(): boolean {
+  let pruned = false;
+  for (const id of Object.keys(state.workflows)) {
+    if (!clusterStore.getClusterIdForWorkflow(id)) continue;
+    delete state.workflows[id];
+    pruned = true;
+  }
+  return pruned;
 }
 
 function liveConfig(id: string, stored: StoredWorkflow): WorkflowConfig {
@@ -120,6 +138,8 @@ function trackable(id: string, config: WorkflowConfig | undefined, parentWorkflo
 
 export function workspaceOpenWorkflow(id: string, config: WorkflowConfig | undefined, parentWorkflowId?: string): void {
   if (!trackable(id, config, parentWorkflowId)) return;
+  // A resumed cluster member is announced like any other workflow.
+  if (clusterStore.getClusterIdForWorkflow(id)) return;
   if (state.workflows[id]) {
     // Re-announce (resume / handoff re-send) — keep position, refresh config.
     state.workflows[id].config = config;
@@ -143,6 +163,15 @@ export function workspaceCloseWorkflow(id: string): void {
   if (!state.workflows[id]) return;
   delete state.workflows[id];
   changed();
+}
+
+// A workflow that joined a cluster stops being a tab of its own. The snapshot
+// already leaves members out, so browsers are not told again: a snapshot sent
+// before the cluster tab is open would make them drop the member's job.
+export function workspaceForgetMember(id: string): void {
+  if (!state.workflows[id]) return;
+  delete state.workflows[id];
+  persist();
 }
 
 export function workspaceOpenCluster(clusterId: string): void {
@@ -178,6 +207,7 @@ export async function syncWorkspace(
   localClusters: string[],
 ): Promise<WorkspaceSnapshotPayload> {
   await loadWorkspace();
+  if (seeded && pruneClusterMembers()) persist();
   if (!seeded) {
     let n = 0;
     for (const w of localWorkflows.slice(0, MAX_ENTRIES)) {

@@ -64,6 +64,14 @@ test('a seven-member cluster never shows a member as its own tab, then opens as 
   assert.ok(members.every((id) => s.jobs[id] && !s.jobs[id].pendingClusterMember), 'members are no longer pending once listed');
 });
 
+test('a member removed from a cluster leaves the browser with it', () => {
+  reset();
+  for (const id of ['a', 'b', 'gone']) deliver({ type: 'workflow_created', workflowId: id, config: config(id), clusterMemberPending: true });
+  deliver({ type: 'cluster_created', clusterId: 'c3', state: state('c3', ['a', 'b', 'gone']) });
+  deliver({ type: 'cluster_member_removed', clusterId: 'c3', workflowId: 'gone' });
+  assert.deepEqual(Object.keys(useAppStore.getState().jobs).sort(), ['a', 'b']);
+});
+
 test('ADD WORKERS and REPLACE keep the new member inside the cluster', () => {
   reset();
   deliver({ type: 'workflow_created', workflowId: 'own', config: config('own') });

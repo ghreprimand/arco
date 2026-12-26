@@ -14,7 +14,7 @@ import { formatResearchRoundResult, researchHeldNote, researchSendProposal, clea
 import { spawn } from 'child_process';
 import { disabledClusterProvider, localCapacityRefusal, memberProvider } from '../localCapacity.js';
 import { promises as fs } from 'fs';
-import { isClusterOpen } from '../workspace.js';
+import { isClusterOpen, workspaceForgetMember } from '../workspace.js';
 import { IncomingMessage, ServerResponse } from 'http';
 import * as clusterMailbox from '../clusterMailbox.js';
 import * as clusterPeerOps from '../clusterPeerOps.js';
@@ -376,6 +376,7 @@ export async function tryHandleClusterRoutes(
       // a cluster. Phase 1 has no nested-cluster shape — every workflow
       // is "primary" — but defend the invariant for forward-compat.
       const cluster = await clusterStore.createCluster({ cwd, memberWorkflowIds: memberIds });
+      for (const id of cluster.members) workspaceForgetMember(id);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ clusterId: cluster.clusterId, members: cluster.members, cwd: cluster.cwd, createdAt: cluster.createdAt }));
     } catch (err) {

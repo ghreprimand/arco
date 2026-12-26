@@ -243,7 +243,8 @@ export function send(ws: WebSocket, message: ServerMessage): void {
     // resume, spawn, handoff, bake-off and genesis all announce through here.
     // After the fan-out so the creating browser sees workflow_created before
     // workspace_changed. Incognito / malformed configs are filtered inside.
-    if (stamped.type === 'workflow_created') {
+    // A member minted for a cluster is not a tab of its own.
+    if (stamped.type === 'workflow_created' && stamped.clusterMemberPending !== true) {
       workspaceOpenWorkflow(wfid, stamped.config, stamped.parentWorkflowId);
     }
     return;

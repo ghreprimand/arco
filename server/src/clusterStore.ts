@@ -403,6 +403,20 @@ export async function loadAllClustersFromDisk(): Promise<ClusterState[]> {
   return out;
 }
 
+// One shared startup scan. Anything that must not run against an empty
+// member index (the workspace snapshot, above all) awaits this. A failed scan
+// is logged and forgotten, so the next caller tries again.
+let startupLoad: Promise<void> | null = null;
+export function ensureClustersLoaded(): Promise<void> {
+  if (!startupLoad) {
+    startupLoad = loadAllClustersFromDisk().then(() => undefined, (err) => {
+      startupLoad = null;
+      console.warn('[arco] cluster startup load failed:', err instanceof Error ? err.message : err);
+    });
+  }
+  return startupLoad;
+}
+
 export async function deleteCluster(clusterId: string): Promise<void> {
   await withClusterMetaLock(clusterId, () => deleteClusterUnlocked(clusterId));
 }

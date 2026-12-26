@@ -2354,11 +2354,13 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
           store.clearCluster(msg.clusterId);
           break;
         case 'cluster_member_added':
+          // The cluster_state pushed alongside carries the new member.
+          break;
         case 'cluster_member_removed':
-          // Phase 2 ships fixed-membership-at-create. The wire types exist
-          // for forward-compat (Phase 5 polish: model-proposes-sibling,
-          // member detach), but no emitter today. Server pushes a fresh
-          // cluster_state on real membership changes.
+          // The server tears the removed member's workflow down. Drop its
+          // job here too: the workspace update only does so when the member
+          // also had a tab of its own.
+          store.removeJob(msg.workflowId);
           break;
         case 'cluster_member_replaced':
           store.removeJob(msg.oldWorkflowId);

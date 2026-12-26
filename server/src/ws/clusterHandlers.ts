@@ -11,7 +11,7 @@ import { disabledClusterProvider, localCapacityRefusal, memberProvider } from '.
 // The four index.ts-local back-edges (handleUserMessage / handleRemoveWorkflow /
 // createBlankNativeWorkflow / assertAllMembersClaudeOrCodex) are injected once at
 // startup via initClusterHandlers to avoid a cycle with the entry point.
-import { isClusterOpen, workspaceAdoptFormerMembers, workspaceCloseCluster, workspaceOpenCluster } from '../workspace.js';
+import { isClusterOpen, workspaceAdoptFormerMembers, workspaceCloseCluster, workspaceForgetMember, workspaceOpenCluster } from '../workspace.js';
 import { assertSkillUnion } from '../clusterSkills.js';
 import {
   isClusterMemberProvider,
@@ -278,6 +278,8 @@ export async function handleClusterCreate(
     send(ws, { type: 'error', message: `cluster_create rejected: ${code}` });
     return;
   }
+  // The members were tabs of their own until now.
+  for (const id of cluster.members) workspaceForgetMember(id);
   // Auto-subscribe the creating WS so the new cluster tab opens with state
   // already available, no round-trip required.
   session.clusterIds.add(cluster.clusterId);
@@ -1444,6 +1446,8 @@ export async function handleClusterMemberAdd(ws: WebSocket, clusterId: string, w
     send(ws, { type: 'error', message: `cluster_member_add rejected: ${code}` });
     return;
   }
+  // The workflow was a tab of its own until now.
+  workspaceForgetMember(workflowId);
   // 2026-05-11 bug fix — every WS currently subscribed to this cluster
   // needs to start observing the new member's workflow so its
   // primary_tool_use / primary_thinking events reach those cluster tabs.
@@ -1668,6 +1672,8 @@ export async function handleClusterCreateWithFreshWorkers(
     rejected(code);
     return;
   }
+  // The source was a tab of its own until now.
+  workspaceForgetMember(msg.sourceWorkflowId);
   // Role, work size and focus are cluster metadata, saved once the cluster
   // exists (best-effort, as CREATE FROM SCRATCH does).
   for (let i = 0; i < n; i++) {
