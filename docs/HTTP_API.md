@@ -1003,8 +1003,19 @@ the catalog again. A failed refresh keeps the last list and sets `error`.
 The same shapes and actions as `/api/openrouter`, for the ALLMODELS key, base
 URL and favorite models. `pinned` is the favorite list. `set-models` accepts
 any name with no spaces. `test-key` sends one `GET <base>/models` with the
-bearer key; its `test` has no `label`. There is no `/api/allmodels/models`
-route, because Arco keeps no model list for this provider.
+bearer key; its `test` has no `label`.
+
+### `GET /api/allmodels/models`
+
+Returns `{ models: Array<{ id, name, numCtx?, vision, tools, reasoning }>,
+fetchedAt?, error? }`, the same shape as `/api/openrouter/models`, from a
+five-minute cache. `?refresh=1` reads the list again. The upstream request is
+one `GET <base>/models` with `Authorization: Bearer <key>` and no other
+credential header. The reply is always HTTP 200: an upstream 404 or 500, an
+empty list or a missing key sets `error` and keeps the last good list, or an
+empty one. `numCtx` is set only when the list reports a context size, and a
+capability the list does not state is reported as `true`. Nothing else
+depends on this route: turns never call `/models`.
 
 ### `POST /api/ollama-unload`
 
@@ -1781,7 +1792,7 @@ Returns the per-provider auth snapshot:
   ollama: AuthStatus,
   llamacpp: AuthStatus,
   openrouter: AuthStatus,           // loggedIn = a key is stored or in the environment; keySource says which, never the key
-  allmodels: AuthStatus,            // the same; installedModels is the saved favorites
+  allmodels: AuthStatus,            // the same; installedModels is the saved favorites, or the reported model list while there are none
   deepseek: AuthStatus,             // prepared Exact/Light availability; live residency from /api/deepseek
   strata: AuthStatus,               // standalone Strata; context + image modalities from /models
   lmstudio: AuthStatus,             // local runtime; loggedIn = LM Studio server reachable

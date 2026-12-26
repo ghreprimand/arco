@@ -199,7 +199,6 @@ test('the ALLMODELS settings route saves, tests with GET /models, keeps favorite
   try {
     await auth.clearOpenRouterKey('allmodels');
     assert.equal((await (await fetch(`${base}/api/allmodels`)).json()).source, 'none');
-    assert.equal((await fetch(`${base}/api/allmodels/models`)).status, 404, 'there is no catalog route');
     seen.length = 0;
     const bad = await post({ action: 'save-key', apiKey: ENV_KEY });
     assert.equal(bad.body.test.ok, false);
@@ -222,4 +221,88 @@ test('the ALLMODELS settings route saves, tests with GET /models, keeps favorite
     assert.equal((await post({ action: 'clear-key' })).body.status.source, 'none');
     assert.equal((await auth.resolveOpenRouterKey()).key, OTHER_KEY);
   } finally { await new Promise((resolve) => api.close(resolve)); }
+});
+
+test('the optional ALLMODELS model list feeds the pickers and the context size, and its failure blocks nothing', async () => {
+  const { tryHandleOpenRouterRoutes } = await import('../http/openrouterRoutes.js');
+  const { clearOpenRouterCatalogCache } = await import('./openrouter.js');
+  const { hostedApiClient } = await import('./hostedApi.js');
+  const { patchSettings } = await import('../settings.js');
+  const api = createServer((req, res) => { void tryHandleOpenRouterRoutes(req, res).then((handled) => { if (!handled) res.writeHead(404).end(); }); });
+  await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
+  const list = async (query = '') => {
+    const res = await fetch(`http://127.0.0.1:${(api.address() as { port: number }).port}/api/allmodels/models${query}`);
+    const text = await res.text();
+    assert.equal(text.includes(KEY), false, 'no reply carries the key');
+    return { status: res.status, body: JSON.parse(text) };
+  };
+  let upstreamStatus = 200;
+  reply = (_request, res) => {
+    res.writeHead(upstreamStatus, { 'Content-Type': 'application/json' }).end(JSON.stringify(upstreamStatus === 200 ? { data: [
+      { id: 'plain-model' },
+      { id: 'sized', name: 'Sized model', context_length: 32000, supported_parameters: [], architecture: { input_modalities: ['text'] } },
+      { id: 'served', max_model_len: 8192 },
+      { id: 'two words' }, { id: 'plain-model' }, { name: 'no id' },
+    ] } : { error: { message: 'down' } }));
+  };
+  try {
+    await patchSettings({ allmodels: {} } as never);
+    await auth.saveOpenRouterKey(KEY, Date.now(), 'allmodels');
+    clearOpenRouterCatalogCache();
+    seen.length = 0;
+
+    // Nothing is held yet: the probe a turn uses asks for nothing and is up.
+    assert.deepEqual([(await allmodels.probeAllModels()).up, (await allmodels.probeAllModels()).models, seen.length], [true, [], 0]);
+
+    const first = await list();
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body.models, [
+      { id: 'plain-model', name: 'plain-model', vision: true, tools: true, reasoning: true },
+      { id: 'sized', name: 'Sized model', numCtx: 32000, vision: false, tools: false, reasoning: false },
+      { id: 'served', name: 'served', numCtx: 8192, vision: true, tools: true, reasoning: true },
+    ]);
+    assert.deepEqual(seen.map((s) => `${s.method} ${s.path}`), ['GET /oai/models']);
+    assert.equal(seen[0].headers.authorization, `Bearer ${KEY}`);
+    assert.equal('http-referer' in seen[0].headers || 'x-title' in seen[0].headers, false, 'no OpenRouter headers');
+    await list();
+    assert.equal(seen.length, 1, 'the list is kept for five minutes');
+
+    // The pickers get the list; a turn gets only the reported context size.
+    const probe = await allmodels.probeAllModels();
+    assert.deepEqual([probe.up, probe.pinned, probe.models, probe.labels], [true, false, ['plain-model', 'sized', 'served'], { sized: 'Sized model' }]);
+    assert.deepEqual(probe.capabilities?.sized, { tools: true, vision: true, thinking: true, numCtx: 32000 }, 'a listed model is never switched to text-only');
+    assert.equal((await allmodels.allModelsModelCapabilities(MODEL)).numCtx, 128_000, 'an unlisted model keeps the default size');
+    assert.equal(await hostedApiClient('allmodels').modelLacksTools('sized'), false);
+    assert.equal(seen.length, 1, 'neither the probe nor the capabilities ask /models');
+
+    // A failed refresh keeps the last good list beside the error.
+    upstreamStatus = 500;
+    const failed = await list('?refresh=1');
+    assert.deepEqual([failed.status, failed.body.models.length], [200, 3]);
+    assert.match(failed.body.error, /ALLMODELS model list unavailable: \/models HTTP 500/);
+
+    // No list at all: the route still answers, and turns can still start.
+    for (const status of [404, 500]) {
+      upstreamStatus = status;
+      clearOpenRouterCatalogCache();
+      const none = await list('?refresh=1');
+      assert.deepEqual([none.status, none.body.models], [200, []]);
+      assert.match(none.body.error, new RegExp(`/models HTTP ${status}`));
+      assert.deepEqual([(await allmodels.probeAllModels()).up, (await allmodels.probeAllModels()).models], [true, []]);
+    }
+    await patchSettings({ allmodels: { models: [MODEL] } } as never);
+    assert.deepEqual([(await allmodels.probeAllModels()).pinned, (await allmodels.probeAllModels()).models], [true, [MODEL]], 'favorites are listed without /models');
+
+    // The key check keeps a list it was given, with no second request.
+    upstreamStatus = 200;
+    clearOpenRouterCatalogCache();
+    await patchSettings({ allmodels: {} } as never);
+    seen.length = 0;
+    assert.equal((await allmodels.testAllModelsKey()).ok, true);
+    assert.deepEqual([(await allmodels.probeAllModels()).models.length, seen.length], [3, 1]);
+  } finally {
+    await auth.clearOpenRouterKey('allmodels');
+    clearOpenRouterCatalogCache();
+    await new Promise((resolve) => api.close(resolve));
+  }
 });

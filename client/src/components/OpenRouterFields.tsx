@@ -15,8 +15,9 @@ const noteStyle: CSSProperties = { fontSize: '10px', color: 'var(--color-fg-mute
 // One searchable model field. It lists the pinned models, or the live catalog
 // while none is pinned, and also takes any slug typed in full, so a model
 // outside the list can be used without pinning it first. A value is passed up
-// only when it is a complete slug. ALLMODELS lists the saved favorites and
-// takes any name without spaces.
+// only when it is a complete slug. ALLMODELS lists the saved favorites, or
+// the models it reports while there are none, and takes any name without
+// spaces.
 export function OpenRouterModelInput({ value, onChange, style, autoFocus, provider = 'openrouter' }: {
   provider?: HostedApiProvider;
   value: string;

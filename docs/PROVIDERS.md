@@ -2449,17 +2449,41 @@ turns run side by side and FREE VRAM does not touch it.
 
 ### Models
 
-Arco keeps no model list for ALLMODELS and asks `/models` only for the key
-test. A model field takes any name with no spaces, up to 200 characters, and
-the name is sent to `/chat/completions` exactly as typed. A wrong name fails
-when the turn runs, with the endpoint's own message.
+A model field takes any name with no spaces, up to 200 characters, and the
+name is sent to `/chat/completions` exactly as typed. A wrong name fails when
+the turn runs, with the endpoint's own message.
+
+The model list is optional. Settings > Providers & models > ALLMODELS reads
+`GET <base>/models` (bearer key only) through `GET /api/allmodels/models`,
+keeps the answer for five minutes, and shows it as a searchable **MODEL
+LIST** with **REFRESH**. **TEST KEY** keeps the list its own request
+returned. The parser accepts a plain OpenAI list, `{ data: [{ id }] }`, and
+reads these optional fields: `name`, a context size from `context_length`,
+`max_model_len`, `max_context_len` or `top_provider.context_length`,
+`architecture.input_modalities` and `supported_parameters`. An entry whose
+`id` holds a space is skipped.
+
+Nothing waits for the list or depends on it:
+
+- A turn never requests `/models`. It reads the list already held, and only
+  for the context size.
+- The provider counts as ready whenever a key and a valid base URL are set,
+  including when `/models` answers 404 or 500 or returns nothing.
+- The sign-in status starts a due refresh in the background and reports the
+  list already held.
+- A name the list does not hold is accepted everywhere.
 
 `settings.allmodels.models` holds saved favorite names. Model fields list
-them, and a tab or member started without a choice gets the first one.
+them, and a tab or member started without a choice gets the first one. With
+no favorites, model fields list the reported models and nothing is chosen by
+default.
 
-Because no capabilities are known, every model is offered tools and sent
-attached images. Turn on **Text-only (no tools)** for a model that cannot call
-tools; nothing switches it on automatically.
+Every model is offered tools and sent attached images, whatever the list says
+about it. Turn on **Text-only (no tools)** for a model that cannot call
+tools; nothing switches it on automatically. The context meter and automatic
+compaction use the context size the list reports for the model, and 128,000
+tokens (`ARCO_ALLMODELS_CONTEXT_WINDOW`) when it reports none or does not
+hold the model.
 
 ### Requests
 

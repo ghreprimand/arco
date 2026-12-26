@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Search the models ALLMODELS reports in Settings > Providers & models > ALLMODELS. MODEL LIST shows them with REFRESH; ADD keeps one as a favorite, and any other model name can still be typed and added. Model fields offer the reported models while no favorites are saved, and the context meter uses a model's reported context size. The list is optional: if it cannot be read, a warning shows and every model name still works.
+
 - Cluster members no longer come back as separate tabs after the Arco service restarts. A worker created for a cluster, a tab added to one and a member removed from one each stay out of the tab bar, and tab lists saved by earlier versions are corrected at the next start.
 
 - Use ALLMODELS (allmodels.io) models in Arco with an API key. Save, test or clear the key in Settings > Providers & models > ALLMODELS or in Connections; it is kept in Arco's protected sign-in file and is never shown again. Type any model name in a model field and it is sent as typed, or save favorite names in Settings to pick them from a list. ALLMODELS works in Agent and Chat tabs, clusters, reviewers, Compare, Research, Handoff and Spawn, runs several turns at once, and has the same Temperature, Min P, Repetition penalty, Frequency penalty, Text-only, Lean context, COMPACT and automatic compaction as OpenRouter.

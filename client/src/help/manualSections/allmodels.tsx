@@ -31,21 +31,37 @@ export const allmodelsGuide: Section[] = [{
   </p>
   <Sub>Model names</Sub>
   <p>
-  Arco keeps no model list for ALLMODELS. Type the model name as ALLMODELS
-  lists it; it is sent exactly as typed. A wrong name fails when the turn
-  runs, and the turn shows what ALLMODELS answered.
+  Type the model name as ALLMODELS lists it; it is sent exactly as typed. A
+  wrong name fails when the turn runs, and the turn shows what ALLMODELS
+  answered.
   </p>
   <p>
-  Save the names you use under <strong>FAVORITE MODELS</strong> in Settings.
-  Model fields then offer them, and any other name can still be typed.
+  <strong>MODEL LIST</strong> in Settings shows the models ALLMODELS reports.
+  To keep a short list of the models you use:
+  </p>
+  <ol>
+  <li>Type part of a name in the search field.</li>
+  <li>Select <strong>ADD</strong> beside a model. It moves to <strong>FAVORITE MODELS</strong>.</li>
+  <li>For a model the list does not show, type its full name and select <strong>ADD</strong> beside the field, or press Enter.</li>
+  <li>Select <strong>REMOVE</strong> to take a favorite off the list.</li>
+  </ol>
+  <p>
+  Model fields offer the favorites. With no favorites they offer the reported
+  models. Any other name can still be typed.
+  </p>
+  <p>
+  The list is optional. <strong>REFRESH</strong> reads it again; Arco
+  otherwise keeps it for five minutes. If ALLMODELS does not answer with a
+  list, a warning shows under the search field and everything else works as
+  before: no turn waits for the list or checks a name against it.
   </p>
   <Sub>What differs from OpenRouter</Sub>
   <Table headers={['Subject', 'ALLMODELS']} rows={[
-  ['Model field', 'Any name with no spaces. There is no catalog to search.'],
+  ['Model field', 'Any name with no spaces, whether or not MODEL LIST shows it.'],
   ['EFFORT', 'None, Low, Medium, High or Max. None sends nothing.'],
-  ['Tools', 'Always offered. Turn on Text-only for a model that cannot call tools; Arco cannot tell by itself.'],
+  ['Tools', 'Always offered. Turn on Text-only for a model that cannot call tools; Arco never turns it on by itself.'],
   ['Images', 'Always sent when attached. A model that takes no images answers with an error.'],
-  ['Context meter', 'Measured against 128,000 tokens for every model. Use COMPACT sooner with a smaller model.'],
+  ['Context meter', 'Measured against the context size MODEL LIST reports for the model, or 128,000 tokens when it reports none. Use COMPACT sooner with a smaller model.'],
   ['Cached input and cost', 'Shown only when ALLMODELS reports them.'],
   ]} />
   <Sub>What is the same</Sub>

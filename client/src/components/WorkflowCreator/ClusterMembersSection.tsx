@@ -47,7 +47,6 @@ export function ClusterMembersSection({
   const cursorCatalog = useAppStore((s) => s.cursorCatalog);
   const authStatus = useAppStore((s) => s.authStatus);
   const isProviderEnabled = useAppStore((s) => s.isProviderEnabled);
-  const openrouterPinned = authStatus?.openrouter?.modelsPinned === true;
   const available = (p: ClusterMemberProvider) => memberProviderAvailable(p, authStatus, isProviderEnabled);
   const openConnections = () => useStartupStore.getState().openConnections();
   const modelsFor = (provider: ClusterMemberProvider): { value: ModelName; label: string; subline?: string }[] => {
@@ -266,7 +265,7 @@ export function ClusterMembersSection({
                         key={p}
                         onClick={() => {
                           if (p === m.provider) return;
-                          const nextModel: ModelName = isHostedApiProvider(p) ? (p === 'allmodels' || openrouterPinned ? modelsFor(p)[0]?.value ?? '' : '') as ModelName : modelsFor(p)[0]?.value
+                          const nextModel: ModelName = isHostedApiProvider(p) ? (authStatus?.[p]?.modelsPinned === true ? modelsFor(p)[0]?.value ?? '' : '') as ModelName : modelsFor(p)[0]?.value
                             ?? (p === 'codex' ? DEFAULT_CODEX_MODEL : p === 'claude' ? 'opus' : p === 'cursor' ? 'auto' as ModelName : '' as ModelName);
                           onUpdateMember(m.key, {
                             provider: p,

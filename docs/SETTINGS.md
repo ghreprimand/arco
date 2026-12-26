@@ -45,7 +45,7 @@ OpenRouter starts on when `OPENROUTER_API_KEY` is set or a key is already saved,
 `settings.openrouter` holds `baseUrl` (https, or http on this machine only) and `models` (the pinned
 model slugs); the API key is never a setting. See [OpenRouter](PROVIDERS.md#openrouter).
 ALLMODELS follows the same rules with `ALLMODELS_API_KEY` and `settings.allmodels`, whose `models`
-are saved favorite names. See [ALLMODELS](PROVIDERS.md#allmodels).
+are saved favorite names; its model list is optional. See [ALLMODELS](PROVIDERS.md#allmodels).
 An explicit successful check in Connections enables that provider. Existing
 settings and saved provider choices are preserved. Use **Enabled providers**
 in Settings to change availability at any time.

@@ -347,8 +347,9 @@ async function getOpenRouterAuthStatus(provider: HostedApiProvider = 'openrouter
   const [base, key] = await Promise.all([resolveOpenRouterBase(provider), openRouterKeyStatus(provider)]);
   const apiProvider = base.ok ? `${provider}:${base.baseUrl}` : provider;
   if (!base.ok) return { loggedIn: false, apiProvider, keySource: key.source, error: base.error };
-  // ALLMODELS: the saved favorites only; no request is made.
-  const probe: Awaited<ReturnType<typeof probeOpenRouter>> = provider === 'allmodels' ? await probeAllModels() : await probeOpenRouter();
+  // ALLMODELS: the favorites, or the model list already held. A refresh that
+  // is due runs in the background, so this status never waits for /models.
+  const probe: Awaited<ReturnType<typeof probeOpenRouter>> = provider === 'allmodels' ? await probeAllModels({ refresh: true }) : await probeOpenRouter();
   return {
     loggedIn: probe.up,
     apiProvider,

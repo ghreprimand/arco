@@ -1,7 +1,7 @@
-import { sanitizeHostedApiModels, sanitizeOpenRouterParams, type EffortLevel, type WorkerConfig } from '@arco/shared';
+import { isHostedApiModelSlug, sanitizeHostedApiModels, sanitizeOpenRouterParams, type EffortLevel, type OpenRouterCatalogModel, type WorkerConfig } from '@arco/shared';
 import { readSettings } from '../settings.js';
 import { OpenAIHttpWorkerProcess, type LmstudioModelCapabilities, type OpenAIHttpConnection } from './lmstudio.js';
-import { openRouterToolsDisabled } from './openrouter.js';
+import { cachedHostedCatalog, fetchHostedCatalog, openRouterToolsDisabled, rememberHostedCatalog, type HostedCatalogSource } from './openrouter.js';
 import { redactOpenRouterKey, resolveOpenRouterKey } from './openrouterAuth.js';
 import { getOpenRouterBase, resolveOpenRouterBase } from './openrouterBase.js';
 import { requestWithDeadline } from './requestDeadline.js';
@@ -13,16 +13,17 @@ import type { Provider } from './types.js';
 //   - the only credential header is `Authorization: Bearer <key>`;
 //   - the request body is a plain OpenAI chat completion: no session_id, no
 //     usage.include, no cache_control parts, and reasoning_effort for EFFORT;
-//   - the model name is sent exactly as typed. Arco keeps no model list for
-//     this provider and never asks /models before a turn.
+//   - the model name is sent exactly as typed. The model list is optional:
+//     it feeds the pickers and the context size, a turn never asks for it,
+//     and every name works whether or not the list holds it.
 
 export const ALLMODELS_KEY_HINT = 'Save an ALLMODELS API key in Settings > Providers & models > ALLMODELS.';
 const KEY_TEST_TIMEOUT_MS = 15_000;
 
-// Arco has no model list to read a context window from, so one size stands in
-// for every model: it is what the context meter and automatic compaction
-// measure against. A model with a smaller window needs COMPACT sooner than
-// the meter suggests; ARCO_ALLMODELS_CONTEXT_WINDOW sets another size.
+// The context window of a model the list does not size: it is what the
+// context meter and automatic compaction measure against. A model with a
+// smaller window needs COMPACT sooner than the meter suggests;
+// ARCO_ALLMODELS_CONTEXT_WINDOW sets another size.
 export const ALLMODELS_DEFAULT_CONTEXT_WINDOW = 128_000;
 export function allModelsContextWindow(): number {
   const n = parseInt(process.env.ARCO_ALLMODELS_CONTEXT_WINDOW ?? '', 10);
@@ -35,31 +36,98 @@ export async function allModelsHeaders(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${key}` };
 }
 
-// Nothing is known about a model, so nothing is ruled out: tools are offered,
-// images are sent and EFFORT is passed on. The endpoint refuses what the
-// model cannot do, and the turn shows its answer.
-export function allModelsCapabilities(): LmstudioModelCapabilities {
-  return { tools: true, vision: true, thinking: true, numCtx: allModelsContextWindow() };
+// ── Model list ──
+
+// A plain OpenAI list: { data: [{ id }] }, with a few optional fields other
+// OpenAI-compatible hosts add. A capability the list does not state counts
+// as present, and the context size is kept only when reported.
+export function parseAllModelsModels(json: unknown): OpenRouterCatalogModel[] {
+  const data = Array.isArray(json) ? json : (json as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const out: OpenRouterCatalogModel[] = [];
+  const seen = new Set<string>();
+  for (const entry of data) {
+    const m = entry as {
+      id?: unknown; name?: unknown; context_length?: unknown; max_model_len?: unknown; max_context_len?: unknown;
+      top_provider?: { context_length?: unknown } | null; architecture?: { input_modalities?: unknown } | null; supported_parameters?: unknown;
+    } | null;
+    if (!m || typeof m.id !== 'string' || !isHostedApiModelSlug('allmodels', m.id) || seen.has(m.id)) continue;
+    seen.add(m.id);
+    const numCtx = [m.context_length, m.max_model_len, m.max_context_len, m.top_provider?.context_length]
+      .find((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0);
+    const modalities = Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities : null;
+    const parameters = Array.isArray(m.supported_parameters) ? m.supported_parameters : null;
+    out.push({
+      id: m.id,
+      name: typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 200) : m.id,
+      ...(numCtx ? { numCtx } : {}),
+      vision: modalities ? modalities.includes('image') : true,
+      tools: parameters ? parameters.includes('tools') : true,
+      reasoning: parameters ? parameters.includes('reasoning') || parameters.includes('include_reasoning') || parameters.includes('reasoning_effort') : true,
+    });
+  }
+  return out;
+}
+
+// GET <base>/models with the bearer key and nothing else.
+const ALLMODELS_CATALOG: HostedCatalogSource = {
+  provider: 'allmodels', label: 'ALLMODELS', parse: parseAllModelsModels,
+  headers: (key): Record<string, string> => (key ? { Authorization: `Bearer ${key}` } : {}),
+};
+
+// Settings and its REFRESH button. A failure comes back as `error` beside
+// the last good list; nothing else depends on this request.
+export async function fetchAllModelsCatalog(opts: { force?: boolean; now?: number } = {}): Promise<{ models: OpenRouterCatalogModel[]; fetchedAt?: number; error?: string }> {
+  const { key } = await resolveOpenRouterKey('allmodels');
+  if (!key) return { models: [], error: `No ALLMODELS API key is configured. ${ALLMODELS_KEY_HINT}` };
+  return fetchHostedCatalog(ALLMODELS_CATALOG, opts);
+}
+
+// What a turn is told about its model. The list never rules anything out:
+// tools are offered, images are sent and EFFORT is passed on for every model,
+// so Text-only stays the operator's choice. The endpoint refuses what the
+// model cannot do, and the turn shows its answer. Only a reported context
+// size is taken from the list.
+export function allModelsCapabilities(listed?: Pick<OpenRouterCatalogModel, 'numCtx'>): LmstudioModelCapabilities {
+  return { tools: true, vision: true, thinking: true, numCtx: listed?.numCtx ?? allModelsContextWindow() };
+}
+
+// Reads the list already held and makes no request, so a turn never waits
+// for /models and never depends on it.
+export async function allModelsModelCapabilities(model: string): Promise<LmstudioModelCapabilities> {
+  return allModelsCapabilities((await cachedHostedCatalog('allmodels')).models.find((m) => m.id === model));
 }
 
 export async function allModelsFavoriteModels(): Promise<string[]> {
   return sanitizeHostedApiModels('allmodels', (await readSettings()).allmodels?.models);
 }
 
-// `up` means a turn can be attempted: a key and a usable base URL. The list
-// is the saved favorites only; no request is made.
-export async function probeAllModels(): Promise<{
-  up: boolean; models: string[]; pinned?: boolean;
+// `up` means a turn can be attempted: a key and a usable base URL, whatever
+// /models answers. The picker list is the saved favorites, or the model list
+// already held while there are none. No request is made here, because a turn
+// calls this too; `refresh` (the status poll) starts one in the background
+// when the list is due, and the next poll shows its result.
+export async function probeAllModels(opts: { refresh?: boolean } = {}): Promise<{
+  up: boolean; models: string[]; pinned?: boolean; labels?: Record<string, string>;
   capabilities?: Record<string, LmstudioModelCapabilities>; error?: string;
 }> {
   const base = await resolveOpenRouterBase('allmodels');
   if (!base.ok) return { up: false, models: [], error: base.error };
   const { key } = await resolveOpenRouterKey('allmodels');
-  const models = await allModelsFavoriteModels();
-  if (!key) return { up: false, models, pinned: true, error: `No ALLMODELS API key is configured. ${ALLMODELS_KEY_HINT}` };
+  const favorites = await allModelsFavoriteModels();
+  if (!key) return { up: false, models: favorites, pinned: favorites.length > 0, error: `No ALLMODELS API key is configured. ${ALLMODELS_KEY_HINT}` };
+  if (opts.refresh) void fetchAllModelsCatalog().catch(() => undefined);
+  const catalog = await cachedHostedCatalog('allmodels');
+  const byId = new Map(catalog.models.map((m) => [m.id, m]));
+  const models = favorites.length > 0 ? favorites : catalog.models.map((m) => m.id);
+  const labels: Record<string, string> = {};
   const capabilities: Record<string, LmstudioModelCapabilities> = {};
-  for (const id of models) capabilities[id] = allModelsCapabilities();
-  return { up: true, models, pinned: true, capabilities };
+  for (const id of models) {
+    const known = byId.get(id);
+    if (known && known.name !== id) labels[id] = known.name;
+    capabilities[id] = allModelsCapabilities(known);
+  }
+  return { up: true, models, pinned: favorites.length > 0, labels, capabilities };
 }
 
 // ── Request options ──
@@ -104,7 +172,8 @@ export function describeAllModelsHttpError(status: number, detail: string): stri
 
 // ── Key check ──
 
-// GET <base>/models with the bearer key and nothing else.
+// GET <base>/models with the bearer key and nothing else. A list in the
+// answer is kept, so the pickers have it without a second request.
 export async function testAllModelsKey(): Promise<{ ok: boolean; message: string }> {
   const base = await resolveOpenRouterBase('allmodels');
   if (!base.ok) return { ok: false, message: base.error };
@@ -112,7 +181,10 @@ export async function testAllModelsKey(): Promise<{ ok: boolean; message: string
   if (!key) return { ok: false, message: `No ALLMODELS API key is configured. ${ALLMODELS_KEY_HINT}` };
   try {
     const res = await requestWithDeadline(undefined, KEY_TEST_TIMEOUT_MS, (signal) => fetch(`${base.baseUrl}/models`, { headers: { Authorization: `Bearer ${key}` }, signal }));
-    if (res.ok) return { ok: true, message: 'ALLMODELS answered with this key.' };
+    if (res.ok) {
+      rememberHostedCatalog(ALLMODELS_CATALOG, base.baseUrl, await res.json().catch(() => null));
+      return { ok: true, message: 'ALLMODELS answered with this key.' };
+    }
     const detail = await res.text().catch(() => '');
     return { ok: false, message: redactOpenRouterKey(describeAllModelsHttpError(res.status, detail), key) };
   } catch (err) {
@@ -131,7 +203,7 @@ export const ALLMODELS_CONNECTION: OpenAIHttpConnection = {
   name: 'allmodels', label: 'ALLMODELS', base: () => getOpenRouterBase('allmodels'), probe: probeAllModels,
   chatWeb: true, toolResultPolicy: 'runtime', hosted: true, maxToolTurns: MAX_TOOL_TURNS,
   headers: allModelsHeaders,
-  modelCapabilities: async () => allModelsCapabilities(),
+  modelCapabilities: allModelsModelCapabilities,
   requestOptions: allModelsRequestOptions,
   toolsDisabled: openRouterToolsDisabled,
   describeHttpError: describeAllModelsHttpError,

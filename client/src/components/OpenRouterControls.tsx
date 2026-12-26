@@ -5,8 +5,9 @@ import { refreshAuthStatus } from '../utils/providerStatusCheck';
 // Settings > Providers & models > OpenRouter, and the same key controls in
 // Connections (`keyOnly`). The key field is write-only: the server never sends
 // a saved key back, so the field is always empty after a save.
-// `provider="allmodels"` shows the same block for ALLMODELS, which has no
-// catalog: its model list is the saved favorites, typed in by name.
+// `provider="allmodels"` shows the same block for ALLMODELS. Its model list
+// is optional: favorites can be added from it or typed in by name, and a
+// list that cannot be read only shows a warning.
 
 interface Reply { status?: OpenRouterStatus; test?: { ok: boolean; message: string; label?: string }; error?: string }
 const MAX_ROWS = 60;
@@ -21,7 +22,8 @@ const row: CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flex
 export function OpenRouterControls({ keyOnly = false, provider = 'openrouter' }: { keyOnly?: boolean; provider?: HostedApiProvider }) {
   const info = HOSTED_API[provider];
   const label = info.label;
-  const hasCatalog = provider === 'openrouter';
+  const free = provider === 'allmodels';
+  const words = free ? { add: 'Add', remove: 'Remove' } : { add: 'Pin', remove: 'Unpin' };
   const [status, setStatus] = useState<OpenRouterStatus | null>(null);
   const [catalog, setCatalog] = useState<OpenRouterCatalogResponse | null>(null);
   const [keyDraft, setKeyDraft] = useState('');
@@ -31,12 +33,16 @@ export function OpenRouterControls({ keyOnly = false, provider = 'openrouter' }:
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadCatalog = useCallback(async (refresh = false) => {
-    if (keyOnly || !hasCatalog) return;
+    if (keyOnly) return;
     try {
-      const res = await fetch(`/api/openrouter/models${refresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
-      if (res.ok) setCatalog(await res.json() as OpenRouterCatalogResponse);
+      const res = await fetch(`${info.apiPath}/models${refresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
+      if (res.ok) {
+        setCatalog(await res.json() as OpenRouterCatalogResponse);
+        // The model fields read the list from the shared status.
+        if (refresh) void refreshAuthStatus();
+      }
     } catch { /* keep the previous list */ }
-  }, [keyOnly, hasCatalog]);
+  }, [keyOnly, info.apiPath]);
   const loadStatus = useCallback(async () => {
     try {
       const res = await fetch(info.apiPath, { cache: 'no-store' });
@@ -70,7 +76,7 @@ export function OpenRouterControls({ keyOnly = false, provider = 'openrouter' }:
     if (reply) { setKeyDraft(''); void loadCatalog(true); }
   };
   const clearKey = async () => {
-    if (await post('CLEARING', { action: 'clear-key' })) setNote({ ok: true, text: status?.source === 'stored' ? `The saved key was removed from this machine. Revoke it at ${hasCatalog ? 'openrouter.ai' : 'allmodels.io'} if it should no longer work anywhere.` : 'No saved key.' });
+    if (await post('CLEARING', { action: 'clear-key' })) setNote({ ok: true, text: status?.source === 'stored' ? `The saved key was removed from this machine. Revoke it at ${free ? 'allmodels.io' : 'openrouter.ai'} if it should no longer work anywhere.` : 'No saved key.' });
   };
   const setPinned = (models: string[]) => post('SAVING', { action: 'set-models', models });
   const pinned = status?.pinned ?? [];
@@ -84,9 +90,10 @@ export function OpenRouterControls({ keyOnly = false, provider = 'openrouter' }:
   }, [catalog, q]);
   const custom = query.trim();
   const canAddCustom = isHostedApiModelSlug(provider, custom) && !pinned.includes(custom) && !byId.has(custom);
+  const addCustom = () => { void setPinned([...pinned, custom]); setQuery(''); };
   const badges = (m: OpenRouterCatalogModel | undefined) => m
     ? [m.tools ? 'tools' : 'no tools', m.vision ? 'vision' : '', m.reasoning ? 'reasoning' : '', m.numCtx ? `${Math.round(m.numCtx / 1000)}k` : ''].filter(Boolean).join(' · ')
-    : 'not in the current list';
+    : free ? '' : 'not in the current list';
 
   const sourceText = !status ? 'Checking...'
     : status.source === 'stored' ? `A key is saved on this machine${status.updatedAt ? ` (${new Date(status.updatedAt).toLocaleDateString()})` : ''}.`
@@ -100,7 +107,7 @@ export function OpenRouterControls({ keyOnly = false, provider = 'openrouter' }:
       <div style={row}>
         <input
           type="password" value={keyDraft} autoComplete="off" spellCheck={false} aria-label={`${label} API key`}
-          placeholder={status?.configured ? 'Paste a new key to replace it' : hasCatalog ? 'Paste an API key (sk-or-...)' : 'Paste an API key'}
+          placeholder={status?.configured ? 'Paste a new key to replace it' : free ? 'Paste an API key' : 'Paste an API key (sk-or-...)'}
           onChange={(e) => setKeyDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && keyDraft.trim()) void saveKey(); }}
           style={input} data-testid={`${provider}-key-input`}
@@ -125,58 +132,44 @@ export function OpenRouterControls({ keyOnly = false, provider = 'openrouter' }:
         {status?.baseUrlError && <div role="alert" style={{ color: 'var(--color-danger)' }}>{status.baseUrlError}</div>}
         <small style={muted}>Must be https://. Plain http:// is accepted only for 127.0.0.1, localhost or [::1], so the key is never sent unencrypted over a network.</small>
 
-        {!hasCatalog && <>
-          <label htmlFor="allmodels-favorite" className="display-font" style={heading}>FAVORITE MODELS ({pinned.length})</label>
-          {pinned.length === 0
-            ? <div style={muted}>No favorites: every model field takes a typed model name. Save the names you use to pick them from a list.</div>
-            : <ul aria-label="Favorite ALLMODELS models" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {pinned.map((id) => (
-                <li key={id} style={{ ...row, justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-                  <span style={{ minWidth: 0, overflowWrap: 'anywhere', color: 'var(--color-accent-primary)' }}>{id}</span>
-                  <button type="button" className="display-font" style={button} disabled={!!busy} aria-label={`Remove ${id}`} onClick={() => toggle(id)}>REMOVE</button>
-                </li>
-              ))}
-            </ul>}
-          <div style={row}>
-            <input id="allmodels-favorite" value={query} spellCheck={false} autoCapitalize="none" autoCorrect="off" placeholder="Type a model name to save it" onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && canAddCustom) { void setPinned([...pinned, custom]); setQuery(''); } }} style={input} data-testid="allmodels-favorite-input" />
-            <button type="button" className="display-font" style={button} disabled={!!busy || !canAddCustom} onClick={() => { void setPinned([...pinned, custom]); setQuery(''); }}>ADD</button>
-          </div>
-          <small style={muted}>A name is sent to ALLMODELS as typed. Arco does not check it against a model list, so a wrong name fails when a turn runs.</small>
-        </>}
-        {hasCatalog && <>
-        <div className="display-font" style={heading}>PINNED MODELS ({pinned.length})</div>
+        <div className="display-font" style={heading}>{free ? 'FAVORITE' : 'PINNED'} MODELS ({pinned.length})</div>
         {pinned.length === 0
-          ? <div style={muted}>Nothing pinned: model pickers list the whole OpenRouter catalog and accept any typed slug. Pin the models you use to get a short list.</div>
-          : <ul aria-label="Pinned OpenRouter models" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          ? <div style={muted}>{free
+            ? 'No favorites: model fields list what ALLMODELS reports and take any typed model name. Add the names you use to get a short list.'
+            : 'Nothing pinned: model pickers list the whole OpenRouter catalog and accept any typed slug. Pin the models you use to get a short list.'}</div>
+          : <ul aria-label={`${free ? 'Favorite' : 'Pinned'} ${label} models`} style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
             {pinned.map((id) => (
               <li key={id} style={{ ...row, justifyContent: 'space-between', flexWrap: 'nowrap' }}>
                 <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><span style={{ color: 'var(--color-accent-primary)' }}>{id}</span> <small style={muted}>{badges(byId.get(id))}</small></span>
-                <button type="button" className="display-font" style={button} disabled={!!busy} aria-label={`Unpin ${id}`} onClick={() => toggle(id)}>UNPIN</button>
+                <button type="button" className="display-font" style={button} disabled={!!busy} aria-label={`${words.remove} ${id}`} onClick={() => toggle(id)}>{words.remove.toUpperCase()}</button>
               </li>
             ))}
           </ul>}
 
-        <label htmlFor="openrouter-search" className="display-font" style={heading}>CATALOG{catalog?.models.length ? ` (${catalog.models.length})` : ''}</label>
+        <label htmlFor={`${provider}-search`} className="display-font" style={heading}>{free ? 'MODEL LIST' : 'CATALOG'}{catalog?.models.length ? ` (${catalog.models.length})` : ''}</label>
         <div style={row}>
-          <input id="openrouter-search" type="search" value={query} spellCheck={false} placeholder="Search by name or slug, or type author/model to add it" onChange={(e) => setQuery(e.target.value)} style={input} data-testid="openrouter-search" />
-          {canAddCustom && <button type="button" className="display-font" style={button} disabled={!!busy} onClick={() => { void setPinned([...pinned, custom]); setQuery(''); }}>PIN {custom}</button>}
+          <input id={`${provider}-search`} type="search" value={query} spellCheck={false} autoCapitalize="none" autoCorrect="off"
+            placeholder={free ? 'Search the list, or type any model name to add it' : 'Search by name or slug, or type author/model to add it'}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (free && e.key === 'Enter' && canAddCustom) addCustom(); }}
+            style={input} data-testid={`${provider}-search`} />
+          {canAddCustom && <button type="button" className="display-font" style={button} disabled={!!busy} onClick={addCustom}>{words.add.toUpperCase()} {custom}</button>}
           <button type="button" className="display-font" style={button} onClick={() => void loadCatalog(true)}>REFRESH</button>
         </div>
         {catalog?.error && <div role="alert" style={{ color: 'var(--color-warning)', overflowWrap: 'anywhere' }}>{catalog.error}</div>}
+        {free && <small style={muted}>The list is optional. A model name is sent to ALLMODELS as typed whether or not the list holds it, so a wrong name fails when a turn runs.</small>}
         {(q || (catalog?.models.length ?? 0) > 0) && (
-          <ul aria-label="OpenRouter catalog" data-testid="openrouter-catalog" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 260, overflowY: 'auto' }}>
+          <ul aria-label={free ? 'ALLMODELS model list' : 'OpenRouter catalog'} data-testid={`${provider}-catalog`} style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 260, overflowY: 'auto' }}>
             {matches.slice(0, MAX_ROWS).map((m) => (
               <li key={m.id} style={{ ...row, justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-                <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{m.name} <small style={muted}>{m.id} · {badges(m)}</small></span>
-                <button type="button" className="display-font" style={button} disabled={!!busy} aria-pressed={pinned.includes(m.id)} aria-label={`${pinned.includes(m.id) ? 'Unpin' : 'Pin'} ${m.id}`} onClick={() => toggle(m.id)}>{pinned.includes(m.id) ? 'UNPIN' : 'PIN'}</button>
+                <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{m.name} <small style={muted}>{m.name === m.id ? '' : `${m.id} · `}{badges(m)}</small></span>
+                <button type="button" className="display-font" style={button} disabled={!!busy} aria-pressed={pinned.includes(m.id)} aria-label={`${pinned.includes(m.id) ? words.remove : words.add} ${m.id}`} onClick={() => toggle(m.id)}>{(pinned.includes(m.id) ? words.remove : words.add).toUpperCase()}</button>
               </li>
             ))}
-            {matches.length === 0 && <li style={muted}>No model matches. A full slug (author/model) can still be pinned.</li>}
+            {matches.length === 0 && <li style={muted}>{free ? 'No listed model matches. Any model name with no spaces can still be added.' : 'No model matches. A full slug (author/model) can still be pinned.'}</li>}
             {matches.length > MAX_ROWS && <li style={muted}>Showing {MAX_ROWS} of {matches.length}. Type more to narrow the list.</li>}
           </ul>
         )}
-        </>}
       </>}
     </div>
   );

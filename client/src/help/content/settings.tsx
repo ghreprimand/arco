@@ -75,7 +75,8 @@ export const settingsHelp: Record<string, HelpEntry> = {
   'settings.allmodels': {
     title: 'ALLMODELS', manualSection: 'allmodels',
     body: <p>Save, test or clear the ALLMODELS API key. The key is kept in Arco's protected sign-in file and is never shown again.
-      Arco keeps no model list for ALLMODELS: type a model name in any model field and it is sent as typed. Save the names you use as favorites to pick them from a list.
+      Type a model name in any model field and it is sent as typed. MODEL LIST shows the models ALLMODELS reports: search it, ADD the ones you use as favorites, or type any other name and add it. REFRESH reads the list again.
+      The list is optional; if it cannot be read, a warning shows and every model name still works.
       The endpoint must be https://, or http:// on this machine only.</p>,
   },
   'settings.deepseek': {

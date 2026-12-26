@@ -27,8 +27,10 @@ export interface ModelCatalogs {
   openrouterModels?: string[];
   openrouterLabels?: Record<string, string>;
   openrouterPinned?: boolean;
-  // ALLMODELS: the saved favorite model names. Any other name can be typed.
+  // ALLMODELS: the saved favorite model names, or the reported model list
+  // while there are none. Any other name can be typed.
   allmodelsModels?: string[];
+  allmodelsPinned?: boolean;
 }
 
 const STATIC_CLAUDE_MODELS: ModelName[] = [...CLAUDE_MODELS] as ModelName[];
@@ -91,7 +93,7 @@ export function defaultModelForProvider(provider: ProviderName, c: ModelCatalogs
   if (provider === 'lmstudio') return (c.lmstudioModels[0] ?? '') as ModelName;
   // Only a pinned model is a default: the first entry of the whole catalog
   // is an arbitrary model at an arbitrary price.
-  if (provider === 'allmodels') return (c.allmodelsModels?.[0] ?? '') as ModelName;
+  if (provider === 'allmodels') return (c.allmodelsPinned ? c.allmodelsModels?.[0] ?? '' : '') as ModelName;
   if (provider === 'openrouter') return (c.openrouterPinned ? c.openrouterModels?.[0] ?? '' : '') as ModelName;
   return '' as ModelName;
 }
@@ -136,5 +138,6 @@ export function useModelCatalogs(overrides?: Partial<ModelCatalogs>): ModelCatal
     openrouterLabels: authStatus?.openrouter?.installedModelLabels,
     openrouterPinned: authStatus?.openrouter?.modelsPinned === true,
     allmodelsModels: authStatus?.allmodels?.installedModels ?? [],
+    allmodelsPinned: authStatus?.allmodels?.modelsPinned === true,
   }), [authStatus, claude, codex, cursor, oClaude, oCodex, oCursor]);
 }

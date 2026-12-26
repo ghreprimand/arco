@@ -1,4 +1,4 @@
-import { sanitizeOpenRouterModels, sanitizeOpenRouterParams, type EffortLevel, type OpenRouterCatalogModel, type WorkerConfig } from '@arco/shared';
+import { sanitizeOpenRouterModels, sanitizeOpenRouterParams, type EffortLevel, type HostedApiProvider, type OpenRouterCatalogModel, type WorkerConfig } from '@arco/shared';
 import { readSettings } from '../settings.js';
 import { OpenAIHttpWorkerProcess, type LmstudioModelCapabilities, type OpenAIHttpConnection } from './lmstudio.js';
 import { redactOpenRouterKey, resolveOpenRouterKey } from './openrouterAuth.js';
@@ -60,33 +60,50 @@ interface CatalogEntry { fetchedAt: number; models: OpenRouterCatalogModel[]; er
 const catalogs = new Map<string, CatalogEntry>();
 export function clearOpenRouterCatalogCache(): void { catalogs.clear(); }
 
-// The model list is public, but the key is sent when there is one so a
-// loopback proxy that requires it still answers. A failed refresh keeps the
-// last good list and reports the error beside it.
-export async function fetchOpenRouterCatalog(opts: { force?: boolean; now?: number } = {}): Promise<{ models: OpenRouterCatalogModel[]; fetchedAt?: number; error?: string }> {
-  const base = await resolveOpenRouterBase();
+// One hosted provider's model list: how its reply is read and which headers
+// its GET <base>/models carries. ALLMODELS has its own in allmodels.ts.
+export interface HostedCatalogSource {
+  provider: HostedApiProvider;
+  label: string;
+  parse: (json: unknown) => OpenRouterCatalogModel[];
+  headers: (key: string | null) => Record<string, string>;
+}
+type HostedCatalog = { models: OpenRouterCatalogModel[]; fetchedAt?: number; error?: string };
+const catalogKey = (provider: HostedApiProvider, baseUrl: string) => `${provider} ${baseUrl}`;
+const catalogOf = (entry: CatalogEntry): HostedCatalog =>
+  ({ models: entry.models, ...(entry.fetchedAt ? { fetchedAt: entry.fetchedAt } : {}), ...(entry.error ? { error: entry.error } : {}) });
+
+const OPENROUTER_CATALOG: HostedCatalogSource = {
+  provider: 'openrouter', label: 'OpenRouter', parse: parseOpenRouterModels,
+  // The model list is public, but the key is sent when there is one so a
+  // loopback proxy that requires it still answers.
+  headers: (key) => ({ 'HTTP-Referer': OPENROUTER_REFERER, 'X-Title': OPENROUTER_TITLE, ...(key ? { Authorization: `Bearer ${key}` } : {}) }),
+};
+
+// A failed refresh keeps the last good list and reports the error beside it.
+// Lists are kept for five minutes per provider and base URL.
+export async function fetchHostedCatalog(source: HostedCatalogSource, opts: { force?: boolean; now?: number } = {}): Promise<HostedCatalog> {
+  const base = await resolveOpenRouterBase(source.provider);
   if (!base.ok) return { models: [], error: base.error };
   const now = opts.now ?? Date.now();
-  let entry = catalogs.get(base.baseUrl);
-  if (!entry) { entry = { fetchedAt: 0, models: [] }; catalogs.set(base.baseUrl, entry); }
+  const id = catalogKey(source.provider, base.baseUrl);
+  let entry = catalogs.get(id);
+  if (!entry) { entry = { fetchedAt: 0, models: [] }; catalogs.set(id, entry); }
   const current = entry;
   if (!current.pending && (opts.force || !current.fetchedAt || now - current.fetchedAt >= CATALOG_TTL_MS)) {
     current.pending = (async () => {
-      const { key } = await resolveOpenRouterKey();
+      const { key } = await resolveOpenRouterKey(source.provider);
       try {
         const json = await requestWithDeadline(undefined, CATALOG_TIMEOUT_MS, async (signal) => {
-          const res = await fetch(`${base.baseUrl}/models`, {
-            signal,
-            headers: { 'HTTP-Referer': OPENROUTER_REFERER, 'X-Title': OPENROUTER_TITLE, ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-          });
+          const res = await fetch(`${base.baseUrl}/models`, { signal, headers: source.headers(key) });
           if (!res.ok) throw new Error(`/models HTTP ${res.status}`);
           return await res.json() as unknown;
         });
-        const models = parseOpenRouterModels(json);
+        const models = source.parse(json);
         if (models.length === 0) throw new Error('/models returned no models');
         current.models = models; current.error = undefined;
       } catch (err) {
-        current.error = redactOpenRouterKey(`OpenRouter model list unavailable: ${err instanceof Error ? err.message : String(err)}`, key);
+        current.error = redactOpenRouterKey(`${source.label} model list unavailable: ${err instanceof Error ? err.message : String(err)}`, key);
       }
       // A failure is also remembered for the TTL, so a dead endpoint is not
       // probed again by every status poll.
@@ -94,7 +111,24 @@ export async function fetchOpenRouterCatalog(opts: { force?: boolean; now?: numb
     })().finally(() => { current.pending = undefined; });
   }
   if (current.pending) await current.pending;
-  return { models: current.models, ...(current.fetchedAt ? { fetchedAt: current.fetchedAt } : {}), ...(current.error ? { error: current.error } : {}) };
+  return catalogOf(current);
+}
+
+// The list already held, without a request. Empty until one was fetched.
+export async function cachedHostedCatalog(provider: HostedApiProvider): Promise<HostedCatalog> {
+  const base = await resolveOpenRouterBase(provider);
+  const entry = base.ok ? catalogs.get(catalogKey(provider, base.baseUrl)) : undefined;
+  return entry ? catalogOf(entry) : { models: [] };
+}
+
+// Keeps a model list that another request already fetched (the key check).
+export function rememberHostedCatalog(source: HostedCatalogSource, baseUrl: string, json: unknown, now = Date.now()): void {
+  const models = source.parse(json);
+  if (models.length > 0) catalogs.set(catalogKey(source.provider, baseUrl), { fetchedAt: now, models });
+}
+
+export function fetchOpenRouterCatalog(opts: { force?: boolean; now?: number } = {}): Promise<HostedCatalog> {
+  return fetchHostedCatalog(OPENROUTER_CATALOG, opts);
 }
 
 function capabilitiesOf(model: OpenRouterCatalogModel | undefined): LmstudioModelCapabilities {

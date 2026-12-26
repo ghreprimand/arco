@@ -1,5 +1,5 @@
 import { HOSTED_API, type HostedApiProvider } from '@arco/shared';
-import { allModelsCapabilities, allModelsHeaders, describeAllModelsHttpError } from './allmodels.js';
+import { allModelsHeaders, allModelsModelCapabilities, describeAllModelsHttpError } from './allmodels.js';
 import type { LmstudioModelCapabilities } from './lmstudio.js';
 import { describeOpenRouterHttpError, openRouterHeaders, openRouterModelCapabilities, openRouterModelLacksTools } from './openrouter.js';
 
@@ -21,7 +21,8 @@ const CLIENTS: Record<HostedApiProvider, HostedApiClient> = {
     modelLacksTools: openRouterModelLacksTools, describeHttpError: describeOpenRouterHttpError,
   },
   allmodels: {
-    label: HOSTED_API.allmodels.label, headers: allModelsHeaders, modelCapabilities: async () => allModelsCapabilities(),
+    label: HOSTED_API.allmodels.label, headers: allModelsHeaders, modelCapabilities: allModelsModelCapabilities,
+    // Never switched to Text-only by a model list: that is the operator's choice.
     modelLacksTools: async () => false, describeHttpError: describeAllModelsHttpError,
   },
 };
