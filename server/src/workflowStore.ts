@@ -315,8 +315,13 @@ export function isLiveOnlyEventType(type: string): boolean {
 // A record line of one of those types, as releases through 0.2.13 wrote them.
 // Matched on the envelope the writer produces, without parsing the line.
 const LIVE_ONLY_LINE_RE = new RegExp(`^\\{"seq":\\d+,"ts":\\d+,(?:"parentEventSeq":\\d+,)?"type":"(?:${LIVE_ONLY_TYPES.join('|')})"`);
-function isLiveOnlyLine(line: string): boolean {
+export function isLiveOnlyLine(line: string): boolean {
   return LIVE_ONLY_LINE_RE.test(line);
+}
+// Whether a log holds any such record. Answered from the numbering scan the
+// store already made for this log when there is one.
+export async function holdsLiveOnlyRecords(dir: string): Promise<boolean> {
+  return (seqScans.get(dir) ?? await scanSeqs(dir)).liveOnly;
 }
 
 // Allocate a seq for `message`, queue an envelope for the next flush, and

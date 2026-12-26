@@ -298,6 +298,11 @@ codex exec resume <thread-id> "next prompt"
   rewound point. The abandoned branch is never deleted. It stays in{' '}
   <Code>events.jsonl</Code> on disk, and undoing a rewind is just another rewind.
   </p>
+  <p>
+  After a restart, a long rewound conversation resumes with its recent turns
+  word for word and a digest of the older ones, like any other long
+  conversation.
+  </p>
   <Note kind="warn">
   Rewind is Claude Native only for now. CLI and Codex resume is summarizer-backed, so
   a true byte-identical rewind would silently do nothing, so for them the

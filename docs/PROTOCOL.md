@@ -628,9 +628,13 @@ a large tool result with a semantic 1-liner digest (operator-armed via
 `efficiencyToolEvict`). Distinct from `tool_filtered` (which trims a single
 result in place via a configured pack): eviction is the aggregate largest-first
 spill that fires only when a batch's summed cost exceeds the turn budget.
-`rawArtifactPath` is **always** set (eviction only fires when it shrinks the
-result) - raw output is gzipped, same convention as `tool_filtered`, fully
-reversible.
+For the spill, `rawArtifactPath` is **always** set (eviction only fires when it
+shrinks the result) - raw output is gzipped, same convention as `tool_filtered`,
+fully reversible. Claude Native also emits this event, without the setting, when
+a result does not fit the next request and a receipt replaces it. Then the path
+names a plain text file the agent can read, and is absent for Read results,
+images, PDF pages, Chat, Incognito, agents without Read and members whose folder
+does not hold the workflow folder.
 
 ```ts
 {
@@ -640,7 +644,7 @@ reversible.
   toolName: string,
   originalBytes: number,
   filteredBytes: number,
-  rawArtifactPath?: string,       // always set; workspace-relative gzipped raw output
+  rawArtifactPath?: string,       // workspace-relative raw output; absent when it was not saved
 }
 ```
 

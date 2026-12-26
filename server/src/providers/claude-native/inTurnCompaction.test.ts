@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClaudeNativeWorker } from './worker.js';
@@ -670,4 +670,195 @@ test('mixed server tools hold a steer once and defer compaction until cross-mess
     assert.ok(JSON.stringify(s.requests[3]).includes('web_fetch_tool_result'));
     assert.ok(!s.events.some(e => /thinking_dropped|scrub/.test(String(e.action))));
   } finally { await s.done(); }
+});
+
+const wireTokens = (messages: MessageParam[]): number => Math.ceil(JSON.stringify(messages).length / 4);
+const tooLong = (tokens: number) => Object.assign(new Error(`prompt is too long: ${tokens} tokens > ${WINDOW} maximum`), { status: 400 });
+const history = (tokens: number): MessageParam[] => [{ role: 'user', content: 'x'.repeat(tokens * 4) }, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }];
+
+test('a round of results too large for the window is sent with receipts, with compaction off, and no tool runs twice', async () => {
+  const calls: Block[] = [{ type: 'tool_use', id: 'once', name: 'Bash', input: { command: 'echo ran >> ran.txt' } }];
+  for (let i = 0; i < 6; i++) calls.push({ type: 'tool_use', id: `r${i}`, name: 'Read', input: { file_path: `big${i}.txt` } });
+  const s = setup([reply(calls, 930_000), done(950_000)], { config: { claudeNativeInTurnCompactPercent: undefined }, countTokens: wireTokens });
+  try {
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(join(s.cwd, `big${i}.txt`), 'word '.repeat(60_000));
+      calls[i + 1] = { ...calls[i + 1], input: { file_path: join(s.cwd, `big${i}.txt`) } } as Block;
+    }
+    s.w.messages = history(930_000);
+    await s.w.runTurn('read them all');
+    assert.deepEqual(s.errors, []);
+    assert.equal(s.results.length, 1);
+    assert.equal(s.summaries.length, 0, 'compaction is off');
+    assert.equal(s.requests.length, 2);
+    const sent = s.requests[1];
+    assert.ok(wireTokens(sent) <= WINDOW);
+    assertPairsIntact(sent);
+    const short = JSON.stringify(sent).replace(/x{50,}|(word ){20,}/g, '..');
+    assert.match(short, /Arco receipt: Read .*?big\d\.txt ran, but its result/);
+    assert.ok(JSON.stringify(sent).includes('word word'), 'results that fit stay');
+    assert.ok(sent.some((m) => textOf(m) === 'read them all'), 'the operator message is untouched');
+    assert.equal(readFileSync(join(s.cwd, 'ran.txt'), 'utf8'), 'ran\n');
+  } finally { await s.done(); }
+});
+
+test('history too large for the next message is compacted before sending, the message stays verbatim and replay agrees', async () => {
+  const s = setup([done(20_000)], { countTokens: wireTokens });
+  try {
+    s.w.messages = history(1_200_000);
+    await s.w.runTurn('the next question');
+    assert.deepEqual(s.errors, []);
+    assert.ok(s.summaries.length > 0);
+    assert.equal(s.requests.length, 1);
+    assert.ok(textOf(s.requests[0].at(-1)).endsWith('the next question'));
+    const marker = s.events.find((e) => e.type === 'native_compacted')!;
+    const replayed = buildMessagesFromReplayEvents([
+      { seq: 1, type: 'user_message_echo', content: 'the next question' }, { ...marker, seq: 2 } as any,
+      { seq: 3, type: 'primary_text', phase: 'passthrough', text: 'all done' } as any, { seq: 4, type: 'primary_complete' },
+    ]);
+    assert.equal(JSON.stringify(replayed).split('the next question').length, 2, 'the message is replayed once');
+    assert.match(JSON.stringify(replayed), /Summary of the conversation so far/);
+  } finally { await s.done(); }
+});
+
+test('a request the provider rejects as too long is made smaller and sent once more, never twice, and never after output', async () => {
+  const reject = (tokens: number) => async function* (): AsyncGenerator<unknown> { yield* []; throw tooLong(tokens); };
+  // Small locally, so no count is made; the provider disagrees.
+  const ok = setup([reject(1_300_000), done(20_000)], { countTokens: 20_000 });
+  const twice = setup([reject(1_300_000), reject(1_200_000), done(1)], { countTokens: 20_000 });
+  const off = setup([reject(1_300_000), done(1)], { config: { claudeNativeInTurnCompactPercent: undefined } });
+  const late = setup([async function* () {
+    yield { type: 'message_start', message: { model: 'claude-opus-4-8', usage: { input_tokens: 1, output_tokens: 1 } } };
+    yield { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } };
+    yield { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'partial' } };
+    throw tooLong(1_300_000);
+  }, done(1)], { countTokens: 20_000 });
+  try {
+    for (const s of [ok, twice, off, late]) { s.w.messages = history(300_000); await s.w.runTurn('go'); }
+    assert.equal(ok.requests.length, 2);
+    assert.equal(ok.results.length, 1);
+    assert.deepEqual(ok.errors, []);
+    assert.equal(twice.requests.length, 2);
+    for (const s of [off, late]) assert.equal(s.requests.length, 1);
+    for (const s of [twice, off, late]) {
+      assert.equal(s.results.length, 0);
+      assert.equal(s.errors.length, 1);
+      assert.ok(s.notices.some((n) => n.includes('Click COMPACT')));
+    }
+  } finally { for (const s of [ok, twice, off, late]) await s.done(); }
+});
+
+test('a small request makes no token-count call before it is sent', async () => {
+  let atSend = -1; // the CTX figure is counted after the turn's last reply
+  const s: Setup = setup([tool('a', 5_000), () => { atSend = s.counts.length; return done(6_000)(); }], { countTokens: 6_000 });
+  try {
+    await s.w.runTurn('hello');
+    assert.equal(s.requests.length, 2);
+    assert.equal(atSend, 0);
+  } finally { await s.done(); }
+});
+
+// One reply made of raw content blocks; `fail` ends the stream with that error.
+const raw = (blocks: Array<Record<string, any>>, stop: string, prompt = 20_000, fail?: unknown) => async function* (): AsyncGenerator<unknown> {
+  yield { type: 'message_start', message: { model: 'claude-opus-4-8', usage: { input_tokens: prompt, output_tokens: 1 } } };
+  for (const [index, b] of structuredClone(blocks).entries()) {
+    const call = b.type === 'tool_use';
+    yield { type: 'content_block_start', index, content_block: call ? { ...b, input: {} } : b };
+    if (call) yield { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(b.input) } };
+    yield { type: 'content_block_stop', index };
+  }
+  if (fail) throw fail;
+  yield { type: 'message_delta', delta: { stop_reason: stop }, usage: { input_tokens: prompt, output_tokens: 20 } };
+  yield { type: 'message_stop' };
+};
+const fetchCall = (id: string) => ({ type: 'server_tool_use', id, name: 'web_fetch', input: { url: `https://example.com/${id}.pdf` } });
+const fetchedPdf = (id: string) => ({ type: 'web_fetch_tool_result', tool_use_id: id, content: { type: 'web_fetch_result', url: `https://example.com/${id}.pdf`, content: { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0xLjQK' } } } });
+
+test('web calls waiting on a local tool that overflow the next request are left out once, and the next question still works', async () => {
+  const mixed = raw([
+    { type: 'text', text: 'looking' }, fetchCall('f1'), fetchCall('f2'), { type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: 'topic' } },
+    { type: 'tool_use', id: 'once', name: 'Bash', input: { command: 'echo ran >> ran.txt' } },
+  ], 'tool_use');
+  // The provider runs the waiting calls inside the next request; the stream
+  // error carries its text only in the nested body.
+  const overflow = raw([fetchedPdf('f1'), fetchedPdf('f2')], '', 20_000, Object.assign(new Error('stream error'), {
+    error: { type: 'error', error: { type: 'invalid_request_error', message: `prompt is too long: 1748012 tokens > ${WINDOW} maximum` } },
+  }));
+  const ok = setup([mixed, overflow, done(20_000), done(21_000)], { countTokens: 20_000 });
+  const again = setup([mixed, overflow, overflow, done(21_000)], { countTokens: 20_000 });
+  try {
+    for (const s of [ok, again]) {
+      await s.w.runTurn('look it up');
+      assert.equal(s.requests.length, 3, 'sent once more, never twice');
+      const resent = s.requests[2];
+      assertPairsIntact(resent);
+      assert.ok(!/server_tool_use|web_fetch_tool_result/.test(JSON.stringify(resent)), 'the web calls are not issued again');
+      assert.match(textOf(resent.at(-1)), /web_fetch https:\/\/example\.com\/f1\.pdf; web_fetch .*f2\.pdf; web_search topic/);
+      assert.equal(readFileSync(join(s.cwd, 'ran.txt'), 'utf8'), 'ran\n', 'the local tool ran once');
+    }
+    assert.deepEqual(ok.errors, []);
+    assert.equal(ok.results.length, 1);
+    assert.equal(again.results.length, 0);
+    assert.equal(again.errors.length, 1);
+    assert.ok(again.notices.some((n) => n.includes('1,748,012') && n.includes('web pages or documents')));
+    for (const s of [ok, again]) {
+      await s.w.runTurn('an ordinary question');
+      assert.equal(s.requests.length, 4);
+      assertPairsIntact(s.requests[3]);
+      assert.ok(!JSON.stringify(s.requests[3]).includes('server_tool_use'));
+    }
+    assert.equal(again.results.length, 1, 'the next question is answered');
+  } finally { await ok.done(); await again.done(); }
+});
+
+test('a fetched PDF of unknown length is counted, replaced in place when too large, and sent when no count is available', async () => {
+  const paused = raw([fetchCall('f1'), fetchedPdf('f1')], 'pause_turn');
+  const hasPdf = (m: MessageParam[]) => JSON.stringify(m).includes('JVBERi0xLjQK');
+  const counted = setup([paused, done(20_000)], { countTokens: (m) => (hasPdf(m) ? 1_300_000 : 20_000) });
+  const uncounted = setup([paused, done(20_000)]);
+  const near = setup([paused, done(990_000)], { countTokens: 990_000, config: { claudeNativeInTurnCompactPercent: undefined } });
+  try {
+    for (const s of [counted, uncounted, near]) {
+      await s.w.runTurn('read the document');
+      assert.deepEqual(s.errors, []);
+      assert.equal(s.results.length, 1);
+      assert.equal(s.requests.length, 2);
+      assert.ok(JSON.stringify(s.requests[1]).includes('"tool_use_id":"f1"'), 'the call keeps its result');
+    }
+    assert.ok(!hasPdf(counted.requests[1]));
+    assert.match(JSON.stringify(counted.requests[1]), /this page was fetched, but it did not fit/);
+    assert.ok(hasPdf(uncounted.requests[1]), 'an estimate alone removes and refuses nothing here');
+    assert.ok(!near.notices.some((n) => n.includes('cannot be sent')), 'a request under the limit is not called too large');
+  } finally { for (const s of [counted, uncounted, near]) await s.done(); }
+});
+
+test('an oversized result is saved only where the agent can read it back, and never in Incognito', async () => {
+  const long = 'line of output\n'.repeat(2_000);
+  const leaveOut = async (config: Record<string, unknown>, name: string) => {
+    const s = setup([done(1)], { config });
+    const w = s.w as any;
+    w.messages = [{ role: 'user', content: 'go' }, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name, input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: long }] }];
+    assert.equal(await w.receiptOversizedResults(Infinity), 1);
+    const receipt = w.messages[2].content[0].content as string;
+    assert.match(receipt, /^\[Arco receipt: /);
+    return { s, w, receipt, path: /saved at (\S+);/.exec(receipt)?.[1] };
+  };
+  const agent = await leaveOut({}, 'Bash');
+  const others = [
+    await leaveOut({ incognito: true }, 'Bash'),
+    await leaveOut({ incognito: true, interactionMode: 'chat', chatWebAccess: true }, 'read_url'),
+    await leaveOut({ interactionMode: 'chat', chatWebAccess: true }, 'read_url'),
+    await leaveOut({ incognito: true, interactionMode: 'chat', voiceOperator: true }, 'browser_read'),
+  ];
+  try {
+    const read = await agent.w.dispatchTool({ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: agent.path, limit: 5 } });
+    assert.match(JSON.stringify(read), /line of output/, 'the advertised path opens with Read');
+    for (const { s, w, path } of others) {
+      if (w.config.incognito) assert.equal(await w.persistRawArtifact('t2', long), undefined);
+      assert.equal(path, undefined);
+      assert.ok(!('rawArtifactPath' in s.events.find((e) => e.type === 'tool_evicted')!));
+      assert.ok(!existsSync(join(s.cwd, '.arco')), 'nothing was written');
+    }
+  } finally { for (const { s } of [agent, ...others]) await s.done(); }
 });

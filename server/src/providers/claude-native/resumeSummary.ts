@@ -6,8 +6,9 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicWriteFile } from '../../atomicFile.js';
-import { openLogByteSource, readLogLines, type LogByteSource } from '../../eventLog.js';
+import { lineSeq, openLogByteSource, readLogLines, type LogByteSource } from '../../eventLog.js';
 import { jsonlLines } from '../../jsonlLines.js';
+import { holdsLiveOnlyRecords, isLiveOnlyLine } from '../../workflowStore.js';
 import { serverFoldSeed, type ServerCompactionBlock } from './serverFold.js';
 import { isShellToolName } from '@arco/shared';
 import { RECENT_HISTORY_MAX_BYTES } from '../../historyLimits.js';
@@ -119,9 +120,9 @@ type ReplayOptions = {
   recentTailBytes?: number;
   // docs/PERSISTENCE.md - when the workflow's head has been rewound, replay
   // walks the lineage from this seq instead of flat seq order. Branch-aware
-  // replay needs the FULL event list to resolve the parent walk across any
-  // tail/older boundary, so when set we bypass the byte-range summary path and
-  // read the whole file (sub-phase 4 hardens the rotated-off-disk case).
+  // replay needs the FULL list of links to resolve the parent walk across any
+  // tail/older boundary, so when set the whole log is streamed and the recent
+  // tail is chosen after the walk (see replayStreamed).
   leafSeq?: number;
   attachmentMarkers?: Map<string, string>;
 };
@@ -681,6 +682,117 @@ async function writeSummaryCache(cwd: string, path: string, cache: SummaryCache)
   }
 }
 
+// The digest of the events before the tail. Chat keeps a reference to every
+// earlier attachment, so its files can be restored.
+function summarizeOlder(olderEvents: ReplayEvent[], tailEvents: ReplayEvent[], attachmentMarkers?: Map<string, string>): SummaryBuild {
+  const built = summarizeClaudeNativePriorTurns(olderEvents, tailEvents, !!attachmentMarkers);
+  if (attachmentMarkers) {
+    const lastOlderSeq = olderEvents.reduce((max, event) => Math.max(max, event.seq ?? 0), 0);
+    const allEvents = [...olderEvents, ...tailEvents];
+    const earlier = projectDeliveredInputs(allEvents, allEvents, undefined, true)
+      .filter(event => event.type === 'user_message_echo' && typeof event.seq === 'number' && event.seq <= lastOlderSeq);
+    const tokens = earlier.flatMap(event => (event.attachments ?? []).map(path => {
+      const marker = `[[arco-attachment-${randomUUID()}]]`; attachmentMarkers.set(marker, path); return marker;
+    }));
+    if (tokens.length) built.summary += `\n\nEarlier attachments:\n${tokens.join('\n')}`;
+  }
+  return built;
+}
+
+const startsTurn = (event: ReplayEvent): boolean =>
+  (event.type === 'primary_turn_started' && ((event.inputClientMessageIds?.length ?? 0) > 0 || (event.ollamaInputSeqs?.length ?? 0) > 0))
+  || (event.type === 'user_message_echo' && !event.deliveryTracked && !event.ollamaReplayInput && !event.kind);
+
+// Bytes of the text an event adds to the rebuilt messages. Tool output,
+// thinking and board copies add none, however large their records are.
+function replayTextBytes(event: ReplayEvent): number {
+  const size = (value: unknown): number => value === undefined ? 0 : Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value), 'utf8');
+  switch (event.type) {
+    case 'user_message_echo': return size(event.content);
+    case 'primary_text': return size(event.text);
+    case 'file_context': return Math.min(4096, size(event.receipt));
+    case 'primary_tool_use': return event.mediaReceipt ? size(event.mediaReceipt) + size(event.input) : 0;
+    case 'native_compacted':
+    case 'context_folded': return size(event.summary) + size(event.keptTail) + size(event.keptMessages) + size(event.keptRequest);
+    default: return 0;
+  }
+}
+
+// Where the exact tail begins: the earliest turn whose text, with everything
+// after it, fits `budget`; the newest turn always stays whole. 0 when all of it
+// fits, or when a compaction or handoff inside the budget already replaces
+// everything before it (the message builder resets there).
+function recentTailStart(events: ReplayEvent[], budget: number): number {
+  const revoked = revokedHandoffIds(events);
+  let bytes = 0;
+  let start = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    bytes += replayTextBytes(event);
+    if (bytes > budget && start >= 0) return start;
+    if (((event.type === 'native_compacted' || event.type === 'context_folded') && typeof event.summary === 'string')
+      || (event.type === 'handoff_artifact_ready' && !event.error && !event.cancelled && !revoked.has(event.handoffId ?? ''))) return 0;
+    if (startsTurn(event)) start = i;
+  }
+  return bytes > budget && start >= 0 ? start : 0;
+}
+
+// Resume from a log the byte-range path cannot measure: a rewound conversation
+// (only the active branch counts, and finding it needs every link) and a log
+// holding the board copies releases through 0.2.13 wrote (they would fill the
+// tail and leave no conversation in it). One streamed pass; board copies are
+// recognised on the raw line and never parsed, but keep their place in the
+// parent chain. The result is the same shape as elsewhere: recent turns exact,
+// older ones as the bounded digest. Nothing on disk changes.
+async function replayStreamed(dir: string, eventBytes: number, opts: ReplayOptions): Promise<ResumeReplayResult> {
+  const branch = typeof opts.leafSeq === 'number';
+  const all: ReplayEvent[] = [];
+  let keptBytes = 0;
+  for await (const line of readLogLines(dir)) {
+    if (isLiveOnlyLine(line)) {
+      if (!branch) continue;
+      const seq = lineSeq(line);
+      const parent = /^\{"seq":\d+,"ts":\d+,"parentEventSeq":(\d+),/.exec(line);
+      if (seq !== null) all.push({ seq, ...(parent ? { parentEventSeq: Number(parent[1]) } : {}) });
+      continue;
+    }
+    keptBytes += Buffer.byteLength(line, 'utf8') + 1;
+    if (keptBytes > NATIVE_RECONSTRUCTION_MAX_BYTES) throw new NativeReconstructionLimitError(keptBytes);
+    const event = parseJsonl(line)[0];
+    if (!event) continue;
+    // Tool output is not replayed, apart from the short media receipts.
+    if (event.type === 'primary_tool_use' && event.output && !event.output.startsWith('image: ') && !event.output.startsWith('document: ')) delete event.output;
+    all.push(event);
+  }
+  let events = all;
+  let reconstructed = false;
+  if (branch) {
+    // Start at the physical tail: the newest event is always on the active
+    // branch and the latest leaf_move is on its ancestry path, so turns after
+    // a rewind are included without advancing leafSeq per turn.
+    const tailSeq = all.reduce((max, event) => Math.max(max, event.seq ?? 0), 0);
+    const { inScope, truncated } = walkBranchSeqs(all, tailSeq || opts.leafSeq!);
+    events = all.filter(event => typeof event.seq === 'number' && inScope.has(event.seq));
+    reconstructed = truncated;
+  }
+  const exactBytes = opts.exactReplayBytes ?? RESUME_EXACT_REPLAY_BYTES;
+  const start = recentTailStart(events, exactBytes) === 0 ? 0 : recentTailStart(events, opts.recentTailBytes ?? RESUME_RECENT_TAIL_BYTES);
+  const flags = reconstructed ? { reconstructed: true } : {};
+  // Input records can sit off the branch slice they were delivered on, so the
+  // builder also gets the whole list to resolve them from.
+  if (start === 0) {
+    return { messages: buildMessagesFromReplayEvents(events, [], undefined, undefined, all, opts.attachmentMarkers), mode: 'exact', eventBytes, ...flags };
+  }
+  const older = events.slice(0, start), tail = events.slice(start);
+  const built = summarizeOlder(older, tail, opts.attachmentMarkers);
+  return {
+    messages: buildMessagesFromReplayEvents(tail, summarySeedMessages(built.summary), undefined, undefined, all, opts.attachmentMarkers),
+    mode: 'summary_tail', eventBytes,
+    summaryThroughSeq: built.throughSeq ?? undefined, summaryBytes: built.summary.length, tailEvents: tail.length,
+    ...(built.summaryNotice ? { summaryNotice: built.summaryNotice } : {}), ...flags,
+  };
+}
+
 export async function replayMessagesWithResumePolicy(
   cwd: string,
   workflowId: string,
@@ -701,24 +813,13 @@ async function replayFromSource(cwd: string, workflowId: string, source: LogSour
 
   // docs/PERSISTENCE.md - branch-aware replay. `meta.leafSeq` being set
   // signals "branch mode": the head was rewound at least once, so flat replay
-  // would pull in abandoned spans. The lineage walk needs the FULL event list
-  // to follow parentEventSeq / leaf_move redirects across any tail boundary, so
-  // we bypass the byte-range summary path and read the whole file. (Sub-phase 4
-  // hardens the case where the branch's ancestry has rotated off the cap.)
-  //
-  // The walk STARTS from the physical tail (newest event), not from the stored
-  // leafSeq value: each rewind appends a fresh leaf_move at the tail and every
-  // post-rewind turn appends after it, so the newest event is always on the
-  // active branch and the most-recent redirect is always on its ancestry path.
-  // This is what lets post-rewind turns be included WITHOUT advancing leafSeq
-  // on every turn.
+  // would pull in abandoned spans.
   if (typeof opts.leafSeq === 'number') {
+    if (stat.size > NATIVE_RECONSTRUCTION_MAX_BYTES) throw new NativeReconstructionLimitError(stat.size);
+    if (typeof maxSeq !== 'number') return replayStreamed(workflowDir(cwd, workflowId), stat.size, opts);
+    // A history cutoff names an exact earlier prefix of the branch.
     const events = await readSourceEvents(source, stat.size);
-    let tailSeq: number | undefined;
-    for (const e of events) {
-      if (typeof e.seq === 'number' && (tailSeq === undefined || e.seq > tailSeq)) tailSeq = e.seq;
-    }
-    const walkStart = tailSeq ?? opts.leafSeq;
+    const walkStart = events.reduce((max, event) => Math.max(max, event.seq ?? 0), 0) || opts.leafSeq;
     const { truncated } = walkBranchSeqs(events, walkStart);
     return {
       messages: buildMessagesFromReplayEvents(events, [], maxSeq, walkStart, [], opts.attachmentMarkers),
@@ -755,6 +856,8 @@ async function replayFromSource(cwd: string, workflowId: string, source: LogSour
     };
   }
 
+  if (await holdsLiveOnlyRecords(workflowDir(cwd, workflowId))) return replayStreamed(workflowDir(cwd, workflowId), stat.size, opts);
+
   const desiredTailStartByte = Math.max(0, stat.size - recentTailBytes);
   const tailStart = await findTailReplayStart(source, desiredTailStartByte);
   const tailStartByte = tailStart.start;
@@ -765,17 +868,7 @@ async function replayFromSource(cwd: string, workflowId: string, source: LogSour
   let cache = opts.attachmentMarkers ? null : await readSummaryCache(cachePath, workflowId, stat.size, tailStartByte);
   if (!cache) {
     const olderEvents = await readSourceEvents(source, tailStartByte, !tailStart.completeLine);
-    const built = summarizeClaudeNativePriorTurns(olderEvents, tailEvents, !!opts.attachmentMarkers);
-    if (opts.attachmentMarkers) {
-      const lastOlderSeq = olderEvents.reduce((max, event) => Math.max(max, event.seq ?? 0), 0);
-      const allEvents = [...olderEvents, ...tailEvents];
-      const earlier = projectDeliveredInputs(allEvents, allEvents, undefined, true)
-        .filter(event => event.type === 'user_message_echo' && typeof event.seq === 'number' && event.seq <= lastOlderSeq);
-      const tokens = earlier.flatMap(event => (event.attachments ?? []).map(path => {
-        const marker = `[[arco-attachment-${randomUUID()}]]`; opts.attachmentMarkers!.set(marker, path); return marker;
-      }));
-      if (tokens.length) built.summary += `\n\nEarlier attachments:\n${tokens.join('\n')}`;
-    }
+    const built = summarizeOlder(olderEvents, tailEvents, opts.attachmentMarkers);
     cache = {
       version: SUMMARY_CACHE_VERSION,
       kind: SUMMARY_CACHE_KIND,

@@ -7,6 +7,10 @@ test('Native advertises a portable URL reader while retaining server web fetch',
   assert.ok(fetch);assert.ok('input_schema' in fetch);assert.ok(tools.some(t=>t.name==='web_fetch' && 'type' in t && t.type==='web_fetch_20260309'));
   assert.ok(tools.some(t=>t.name==='web_search'),'server search stays available');
  }
+ // Text from one page is capped by the model's window.
+ for(const [window,cap] of [[200_000,25_000],[1_000_000,100_000]]) {
+  assert.ok(buildClaudeServerTools(undefined,window).some(t=>t.name==='web_fetch' && 'max_content_tokens' in t && t.max_content_tokens===cap));
+ }
 });
 
 import {after} from 'node:test';

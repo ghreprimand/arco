@@ -10,7 +10,7 @@ import { retainNewestMedia } from './mediaRetention.js';
 import { PLAN_TOOL_NAMES, PLAN_TOOL_DEFINITIONS, executePlanTool } from '../../planTools.js';
 import { fetchFileContent } from '../../fileFetch.js';
 import { nativeAttachmentContent, nativeFileOutcome, restoreChatAttachments } from './fileContent.js';
-import { admitImageResult, imageReceipts, type ImageReadResult, type ToolResultContent } from './imageRead.js';
+import { admitImageResult, imageReceipts, toolResultText, type ImageReadResult, type ToolResultContent } from './imageRead.js';
 import { shortTextRequestParams } from './modelParams.js';
 import { nativeOAuthBaseUrl } from './apiEndpoint.js';
 import { createHash } from 'node:crypto';
@@ -61,6 +61,7 @@ import { getPeerToolDefinitions, isPeerTool, executePeerTool } from './peerTools
 import { registryToolDefs, parseRegistryToolName, isRegistryToolAllowed, isRegistryToolReadOnly } from './registryTools.js';
 import { connectServer, type McpSession } from '../../mcp/client.js';
 import { getSandboxToolDefinitions, isSandboxTool, executeSandboxTool } from './sandboxTools.js';
+import { dropPendingServerCalls, endsWithServerResult, estimateRequestTokens, oversizedResultReceipt, promptTooLong, REQUEST_FIT_SHARE, type EstimateKind } from './requestFit.js';
 import { buildMessagesFromReplayEvents, replayMessagesWithResumePolicy, compactSummarySeed, NativeReconstructionLimitError, type ClaudeResumeMessage } from './resumeSummary.js';
 import { readMeta, setResolvedModelId } from '../../workflowMeta.js';
 import { workflowDir, WFID_PATTERN } from '../../workflowMeta.js';
@@ -86,7 +87,6 @@ import {
 } from './modelParams.js';
 import {
   isRecord,
-  CLAUDE_CODE_SERVER_TOOLS,
   buildChatWebTools,
   buildClaudeServerTools,
   webToolMaxUses,
@@ -203,6 +203,10 @@ const COMPACT_SUMMARY_MAX_TOKENS = 8192;
 const COMPACT_SUMMARY_REQUEST_OVERHEAD_TOKENS = 16_000;
 // The user note after an in-turn compaction (see inTurnCompactedHistory).
 const IN_TURN_COMPACT_NOTE = 'Note from Arco: the context was compacted automatically in the middle of this turn. The summary above replaces the earlier history. Continue the task you were doing; your latest tool calls and their results follow.';
+// The note when the history was compacted before a new request instead.
+const PRE_TURN_COMPACT_NOTE = 'Note from Arco: the earlier history no longer fit the context window with this request, so it was compacted automatically. The summary above replaces it.';
+// Results smaller than this stay when a round has to shrink.
+const RECEIPT_MIN_TOKENS = 500;
 // How long dispose waits for hook and shell processes to end. A shell gets
 // SIGTERM and, 2 s later, SIGKILL; the Windows tree kill lists the tree first
 // (up to 5 s) and then runs taskkill.
@@ -459,6 +463,13 @@ export class ClaudeNativeWorker extends EventEmitter {
   // (`text_discard`) — otherwise the adapter's _output persisted it followed
   // by the full retry (duplicated text in primary_text).
   private attemptStreamedChars = 0;
+  // Whether the model wrote anything in the current attempt, text or not.
+  // Results of web calls it made earlier arrive first and do not count.
+  private attemptProducedOutput = false;
+  // Whether the current attempt used web or code tools the provider runs.
+  private attemptUsedServerTools = false;
+  // One smaller resend per turn after the provider rejects a request as too long.
+  private resentAfterRejection = false;
   // Per-turn cancel latch. cancel() only aborts inFlight/toolAbort, which are
   // null while ensureStarted() / MCP reconcile / UserPromptSubmit run; the
   // first streamOneRound then made a fresh, un-aborted controller, so a turn
@@ -628,16 +639,19 @@ export class ClaudeNativeWorker extends EventEmitter {
   // so the operator can recover what the model didn't see. Returns the
   // workspace-relative path (suitable for the `tool_filtered.rawArtifactPath`
   // wire field). Mkdir-recursive so first-call-of-the-workflow doesn't ENOENT.
-  private async persistRawArtifact(toolUseId: string, raw: string): Promise<string> {
+  // `plain` writes the text uncompressed, for a file the model reads itself.
+  // Incognito saves nothing and gets no path.
+  private async persistRawArtifact(toolUseId: string, raw: string, plain = false): Promise<string | undefined> {
+    if (this.config.incognito) return undefined;
     const cwd = this.config.persistenceCwd ?? this.config.cwd ?? process.cwd();
     ensureProjectStateIgnore(cwd);
     const dir = join(cwd, '.arco', 'workflows', this.workflowId, 'artifacts', 'raw-tools');
     await fs.mkdir(dir, { recursive: true });
     const turnId = this.currentTurnId.toString(36);
     const safeToolUseId = toolUseId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
-    const filename = `${turnId}-${safeToolUseId}.txt.gz`;
+    const filename = `${turnId}-${safeToolUseId}.txt${plain ? '' : '.gz'}`;
     const absPath = join(dir, filename);
-    await fs.writeFile(absPath, gzipSync(Buffer.from(raw, 'utf8')));
+    await fs.writeFile(absPath, plain ? raw : gzipSync(Buffer.from(raw, 'utf8')));
     return `.arco/workflows/${this.workflowId}/artifacts/raw-tools/${filename}`;
   }
 
@@ -942,7 +956,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       pruned = this.pruneOrphanToolUse();
       this.scrubEmptyTextContent();
       this.stripTrailingThinkingBlocks();
-      const keptTail = projectKeptTail(this.messages, COMPACT_KEEP_LAST_MESSAGES);
+      const keptTail = this.boundedKeptTail();
       const split = compactSplit(this.messages, keptTail);
       prefix = projectCompactSummaryMessages(split.summarize) as MessageParam[];
       tailForSeed = split.tail;
@@ -1351,6 +1365,18 @@ export class ClaudeNativeWorker extends EventEmitter {
     }
   }
 
+  // The latest messages a compaction keeps word for word: the usual number,
+  // fewer when they alone would take more than a fifth of the window. What is
+  // not kept is in the summary.
+  private boundedKeptTail(): ReturnType<typeof projectKeptTail> {
+    const room = (lookupCtx(this.capModel()) ?? 200_000) / 5;
+    for (let keep = COMPACT_KEEP_LAST_MESSAGES; keep > 0; keep -= 2) {
+      const tail = projectKeptTail(this.messages, keep);
+      if (estimateSummaryTokens(tail.map((m) => (typeof m.content === 'string' ? m.content : m.content.map((b) => b.text).join(''))).join('')) <= room) return tail;
+    }
+    return [];
+  }
+
   private async compactInTurnLocked(percent: number, threshold: number): Promise<{ ok: boolean; error?: string; noteIndex?: number }> {
     // The in-progress round: the last assistant message (its tool_use blocks
     // and their thinking) and the user message with the tool results. It is
@@ -1359,6 +1385,10 @@ export class ClaudeNativeWorker extends EventEmitter {
     for (let i = this.messages.length - 1; i >= 0; i--) {
       if (this.messages[i].role === 'assistant') { roundStart = i; break; }
     }
+    // Before the turn's first request nothing is in progress yet: everything
+    // before the operator's message is summarized and the message stays as sent.
+    const beforeFirstRequest = roundStart < this.turnMessageStart;
+    if (beforeFirstRequest) roundStart = this.turnMessageStart;
     if (roundStart <= 0) return { ok: false, error: 'nothing before the current request to compact' };
     const originalMessages = this.messages;
     const inProgressRound = originalMessages.slice(roundStart);
@@ -1372,7 +1402,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       this.pruneOrphanToolUse();
       this.scrubEmptyTextContent();
       this.stripTrailingThinkingBlocks();
-      const keptTail = projectKeptTail(this.messages, COMPACT_KEEP_LAST_MESSAGES);
+      const keptTail = this.boundedKeptTail();
       const split = compactSplit(this.messages, keptTail);
       prefix = projectCompactSummaryMessages(split.summarize) as MessageParam[];
       tailForSeed = split.tail;
@@ -1402,9 +1432,18 @@ export class ClaudeNativeWorker extends EventEmitter {
     }
     const seed = compactSummarySeed(summary, tailForSeed);
     const keptRequest = this.turnOpeningRequest ?? undefined;
-    this.messages = inTurnCompactedHistory(seed, IN_TURN_COMPACT_NOTE, inProgressRound, keptRequest);
+    const note = beforeFirstRequest ? PRE_TURN_COMPACT_NOTE : IN_TURN_COMPACT_NOTE;
+    if (beforeFirstRequest) {
+      const [request, ...rest] = inProgressRound;
+      const content = typeof request.content === 'string' ? [{ type: 'text' as const, text: request.content }] : request.content;
+      this.messages = [...seed as unknown as MessageParam[], { ...request, content: [{ type: 'text', text: note }, ...content] } as MessageParam, ...rest];
+    } else {
+      this.messages = inTurnCompactedHistory(seed, note, inProgressRound, keptRequest);
+    }
     // Persisted only when the history gained it (replay composes the same text).
-    const requestKept = keptRequest !== undefined && inTurnContinueText(IN_TURN_COMPACT_NOTE, keptRequest, tailForSeed) !== IN_TURN_COMPACT_NOTE;
+    // Before the first request the message itself is still in place, but its
+    // saved echo sits ahead of this marker, so replay needs the copy.
+    const requestKept = keptRequest !== undefined && (beforeFirstRequest || inTurnContinueText(note, keptRequest, tailForSeed) !== note);
     this.resetPrefixFreeze('compact');
     this.toolCallCountSinceCompact = 0;
     this.readSet.clear();
@@ -1414,12 +1453,12 @@ export class ClaudeNativeWorker extends EventEmitter {
     this.workflowEventBroadcast({
       type: 'native_compacted',
       workflowId: this.workflowId,
-      summary: inTurnReplaySummary(summary, inProgressRound),
+      summary: beforeFirstRequest ? summary : inTurnReplaySummary(summary, inProgressRound),
       foldedTurns,
       ...(tailForSeed.length > 0 ? { keptTail: imageReceipts(tailForSeed) } : {}),
       ...reason,
       inTurn: true,
-      continueNote: IN_TURN_COMPACT_NOTE,
+      continueNote: note,
       ...(requestKept ? { keptRequest: keptRequest.text } : {}),
       ...(typeof after === 'number' && after > 0 ? { promptTokensAfter: after } : {}),
       ...(win ? { contextWindow: win } : {}),
@@ -1427,7 +1466,185 @@ export class ClaudeNativeWorker extends EventEmitter {
     this.workflowEventBroadcast({ type: 'primary_tool_counter', workflowId: this.workflowId, toolCallsSinceCompact: 0 });
     const afterPercent = typeof after === 'number' && after > 0 && win ? ` (context now ${Math.min(100, Math.round((after / win) * 100))}%)` : '';
     this.emit('system_notice', `Compacted, continuing${afterPercent}`);
-    return { ok: true, noteIndex: this.messages.length - inProgressRound.length - 1 };
+    return { ok: true, noteIndex: this.messages.length - inProgressRound.length - (beforeFirstRequest ? 0 : 1) };
+  }
+
+  // The size the provider reported for the last accepted request (or counted
+  // since), and how much of the history it covers. Only what was added after
+  // it has to be estimated. Unusable once the history is rebuilt.
+  private measuredPrompt: { messages: MessageParam[]; upTo: number; last: MessageParam; tokens: number } | null = null;
+
+  private noteMeasuredPrompt(tokens: number | undefined): void {
+    const last = this.messages[this.messages.length - 1];
+    this.measuredPrompt = tokens !== undefined && last ? { messages: this.messages, upTo: this.messages.length, last, tokens } : null;
+  }
+
+  // Estimated size of the request as it would be sent now: system text and any
+  // change to it not delivered yet, tools, history and pending tool results.
+  private estimateNextRequest(kind: EstimateKind): number {
+    const prefix = this.peekPrefix();
+    const fresh = this.buildSystemBlocks() as SystemBlock[];
+    const undelivered = this.deliveredSystem ? diffSystemBlocks(this.deliveredSystem, fresh).added : [];
+    const known = this.measuredPrompt;
+    if (known && known.messages === this.messages && this.messages[known.upTo - 1] === known.last) {
+      return known.tokens + estimateRequestTokens(undelivered, kind) + estimateRequestTokens(this.messages.slice(known.upTo), kind);
+    }
+    return estimateRequestTokens([prefix.system.map((b) => b.text), undelivered, prefix.tools, this.messages], kind);
+  }
+
+  // Tokens the next request needs. A generous local estimate under `target` is
+  // enough; only a request near the window is counted by the provider. When
+  // the count fails the typical estimate decides what to shrink, but it is
+  // not proof (`counted`), so it never stops a request by itself.
+  private async measureNextRequest(target: number): Promise<{ tokens: number; counted: boolean }> {
+    const high = this.estimateNextRequest('high');
+    if (high <= target) return { tokens: high, counted: false };
+    const counted = await this.countCurrentContextTokens();
+    if (counted !== undefined) this.noteMeasuredPrompt(counted);
+    return { tokens: this.estimateNextRequest('typical'), counted: counted !== undefined };
+  }
+
+  // Leave out the largest results of the round that was not sent yet until
+  // about `excess` tokens are gone. Each gets a receipt in its place, so every
+  // tool_use keeps its tool_result and nothing is run again.
+  private async receiptOversizedResults(excess: number): Promise<number> {
+    let from = this.messages.length;
+    while (from > 0 && this.messages[from - 1].role !== 'assistant') from--;
+    const calls = new Map<string, ToolUseBlock>();
+    const asked = this.messages[from - 1]?.content;
+    if (Array.isArray(asked)) for (const b of asked) if (b.type === 'tool_use') calls.set((b as ToolUseBlock).id, b as ToolUseBlock);
+    type Result = { type: 'tool_result'; tool_use_id: string; content: ToolResultContent };
+    const results = this.messages.slice(from).flatMap((m) => (m.role === 'user' && Array.isArray(m.content) ? m.content : []))
+      .filter((b) => b.type === 'tool_result' && calls.has((b as unknown as Result).tool_use_id))
+      .map((b) => ({ block: b as unknown as Result, tokens: estimateRequestTokens((b as unknown as Result).content, 'typical') }))
+      .filter((r) => r.tokens > RECEIPT_MIN_TOKENS)
+      .sort((a, b) => b.tokens - a.tokens);
+    let left = excess;
+    let replaced = 0;
+    // A paused reply can end with web pages the model has not read yet. Their
+    // text or PDF is replaced in place; the call and its result stay paired.
+    const paused = this.messages[this.messages.length - 1];
+    if (paused?.role === 'assistant' && Array.isArray(paused.content)) {
+      for (const b of paused.content as unknown as Array<{ type: string; content?: { type?: string; content?: unknown } }>) {
+        const page = b.type === 'web_fetch_tool_result' && b.content?.type === 'web_fetch_result' ? b.content : undefined;
+        const tokens = page ? estimateRequestTokens(page.content, 'typical') : 0;
+        if (!page || left <= 0 || tokens <= RECEIPT_MIN_TOKENS) continue;
+        page.content = { type: 'document', source: { type: 'text', media_type: 'text/plain', data: '[Arco receipt: this page was fetched, but it did not fit the context window and was left out. If it is needed, read only a part of it.]' } };
+        left -= tokens;
+        replaced++;
+      }
+    }
+    const canRead = this.peekPrefix().tools.some((t) => (t as { name?: string }).name === 'Read');
+    for (const { block, tokens } of results) {
+      if (left <= 0) break;
+      const call = calls.get(block.tool_use_id)!;
+      const media = Array.isArray(block.content) && block.content.some((b) => b.type !== 'text');
+      const originalBytes = Buffer.byteLength(typeof block.content === 'string' ? block.content : JSON.stringify(block.content), 'utf8');
+      let saved: string | undefined;
+      // Saved only where the model can open it: it has Read, and the workflow
+      // folder is inside its own working folder.
+      if (canRead && !media && call.name !== 'Read' && (this.config.persistenceCwd ?? this.config.cwd) === this.config.cwd) {
+        try { saved = await this.persistRawArtifact(block.tool_use_id, toolResultText(block.content), true); }
+        catch (err) { console.warn(`[claude-native:${this.workflowId.slice(0, 8)}] oversized result could not be saved:`, err); }
+      }
+      block.content = oversizedResultReceipt(call.name, call.input, block.content, saved);
+      this.workflowEventBroadcast({
+        type: 'tool_evicted', workflowId: this.workflowId, toolUseId: block.tool_use_id, toolName: call.name,
+        originalBytes, filteredBytes: Buffer.byteLength(block.content, 'utf8'), ...(saved ? { rawArtifactPath: saved } : {}),
+      });
+      left -= tokens;
+      replaced++;
+    }
+    if (replaced > 0) {
+      this.measuredPrompt = null;
+      // A file whose content was left out has not been read.
+      this.readSet.clear();
+      this.partialReadSet.clear();
+    }
+    return replaced;
+  }
+
+  // `web`: the provider's own web results took the request over the window.
+  private explainOversizedRequest(tokens: number | undefined, limit: number, web = false): void {
+    const size = tokens !== undefined && tokens > limit
+      ? `needs about ${Math.round(tokens).toLocaleString('en-US')} tokens and the model accepts ${limit.toLocaleString('en-US')}`
+      : 'is larger than the model accepts';
+    if (web) {
+      this.emit('system_notice', `This request ${size}, because of the web pages or documents fetched for it. The conversation is kept. Send your message again and ask for fewer or smaller sources, or for certain pages of a PDF. If it is still too large, click COMPACT first.`);
+    } else {
+      this.emit('system_notice', `This request ${size}, so it cannot be sent. The conversation is kept. Click COMPACT, then send your message again. If it still does not fit, send less text or fewer files at a time.`);
+    }
+    this.emit('error', `claude-native: the request ${size}`);
+  }
+
+  // Runs before every request, and once more when the provider rejects one as
+  // too long (`rejected`). A request that does not fit is made smaller without
+  // touching what the operator wrote: older history is compacted when
+  // automatic compaction is on for this turn, and the largest results of the
+  // unsent round become receipts. Whichever alone frees enough goes first.
+  // 'stopped' means it still does not fit; the reason has been shown.
+  private async fitNextRequest(rejected?: { tokens?: number; limit?: number }): Promise<'fits' | 'cancelled' | 'stopped'> {
+    const limit = rejected?.limit ?? lookupCtx(this.capModel());
+    if (!limit) return rejected ? 'stopped' : 'fits';
+    // With Claude API compaction the provider drops what its compaction block
+    // covers, so the size of the whole history says nothing.
+    if (!rejected && (this.config.claudeNativeCompact === true || historyHasThresholdCompactionBlock(this.messages))) return 'fits';
+    const target = Math.floor(limit * REQUEST_FIT_SHARE);
+    let { tokens, counted } = rejected ? { tokens: Math.max(rejected.tokens ?? 0, limit + 1), counted: true } : await this.measureNextRequest(target);
+    if (this.cancelRequested) return 'cancelled';
+    if (tokens <= target) return 'fits';
+    // The provider's figure against Arco's own, for sizes read after a change.
+    const scale = Math.max(1, tokens / Math.max(1, this.estimateNextRequest('typical')));
+    const threshold = this.config.claudeNativeInTurnCompactPercent;
+    const mayCompact = typeof threshold === 'number' && threshold > 0 && this.config.claudeNativeCompact !== true
+      && this.config.interactionMode !== 'chat' && !this.compactInProgress && keptRequestFits(this.turnOpeningRequest)
+      && pendingServerTools(this.messages, this.turnMessageStart).length === 0;
+    // What a compaction would summarize: everything before the round in
+    // progress, or before the operator's message when no round ran yet.
+    let lastAssistant = this.messages.length - 1;
+    while (lastAssistant >= 0 && this.messages[lastAssistant].role !== 'assistant') lastAssistant--;
+    const older = estimateRequestTokens(this.messages.slice(0, Math.max(0, lastAssistant, lastAssistant < this.turnMessageStart ? this.turnMessageStart : 0)), 'typical') * scale;
+    const compact = async (): Promise<boolean> => {
+      if (!mayCompact) return false;
+      this.compactInProgress = true;
+      this.compactOperationEpoch = this.compactCancelEpoch;
+      try {
+        const outcome = await this.compactInTurnLocked(Math.min(100, Math.round((tokens / limit) * 100)), threshold);
+        if (!outcome.ok) {
+          if (!this.cancelRequested) this.emit('system_notice', `[AUTO-COMPACT] Automatic compaction before this request failed: ${outcome.error ?? 'unknown error'}. History left unchanged.`);
+          return false;
+        }
+        this.inTurnCompact = { fired: true, warned: false };
+        if (outcome.noteIndex !== undefined) this.turnMessageStart = outcome.noteIndex;
+        return true;
+      } finally {
+        this.compactInProgress = false;
+        this.compactOperationEpoch = undefined;
+      }
+    };
+    let receipts = 0;
+    const leaveOut = async (all: boolean): Promise<boolean> => {
+      const n = await this.receiptOversizedResults(all ? Infinity : ((tokens - target) / scale) * 1.1);
+      receipts += n;
+      return n > 0;
+    };
+    // A compaction keeps up to a fifth of the window word for word.
+    const steps = older - limit / 5 > tokens - target
+      ? [compact, () => leaveOut(false), () => leaveOut(true)]
+      : [() => leaveOut(false), () => leaveOut(true), compact];
+    for (const step of steps) {
+      const changed = await step();
+      if (this.cancelRequested) return 'cancelled';
+      if (!changed) continue;
+      ({ tokens, counted } = await this.measureNextRequest(target));
+      if (this.cancelRequested) return 'cancelled';
+      if (tokens <= target) break;
+    }
+    if (receipts > 0) this.emit('system_notice', `${receipts} tool result${receipts === 1 ? '' : 's'} did not fit the context window and ${receipts === 1 ? 'was' : 'were'} left out of the request. The agent was told ${receipts === 1 ? 'it' : 'they'} ran and how to read the content in smaller parts.`);
+    // Inside the last 2% or without a count, the provider decides.
+    if (tokens <= limit || !counted) return 'fits';
+    this.explainOversizedRequest(tokens, limit);
+    return 'stopped';
   }
 
   private assertCompactionActive(epoch: number): void {
@@ -1927,7 +2144,7 @@ export class ClaudeNativeWorker extends EventEmitter {
     // no posture filter (there is nothing left for it to filter).
     if (this.config.interactionMode === 'chat') {
       if (this.config.voiceOperator) return computerToolDefinitions().map(({ function: f }) => ({ name: f.name, description: f.description, input_schema: f.parameters })) as ClaudeNativeToolDef[];
-      return this.config.chatWebAccess ? buildChatWebTools(this.config.webSearchMaxUses) : [];
+      return this.config.chatWebAccess ? buildChatWebTools(this.config.webSearchMaxUses, lookupCtx(this.capModel())) : [];
     }
     const inCluster = this.config.clusterId !== undefined;
     const isolated = isIsolatedAccessMode(this.config.clusterAccessMode);
@@ -1961,9 +2178,7 @@ export class ClaudeNativeWorker extends EventEmitter {
     // docs/ARCHITECTURE.md - Deep Research threads its `maxRounds`
     // through as `webSearchMaxUses` so the web_search / web_fetch budget is a
     // MECHANICAL hard ceiling, not just a prompt-stated cap. Unset uses the default of 15.
-    const serverTools = this.config.webSearchMaxUses !== undefined
-      ? buildClaudeServerTools(this.config.webSearchMaxUses)
-      : CLAUDE_CODE_SERVER_TOOLS;
+    const serverTools = buildClaudeServerTools(this.config.webSearchMaxUses, lookupCtx(this.capModel()));
     const all = [...base, ...extras, ...serverTools].filter(tool =>
       !isolated || this.config.clusterWebAccess !== false || !['web_search', 'web_fetch', 'read_url', 'code_execution'].includes(tool.name));
     // §4.1 — posture filter. 'full'/unset is a no-op (returns `all`). A bundle
@@ -2697,6 +2912,8 @@ export class ClaudeNativeWorker extends EventEmitter {
   // wrote no text between tool calls would otherwise keep the request only
   // inside the summary.
   private turnOpeningRequest: KeptRequest | null = null;
+  // Where the running turn's own messages start; a compaction moves it.
+  private turnMessageStart = 0;
 
   private retiredImagesThisTurn = 0;
   private retiredDocumentsThisTurn = 0;
@@ -2824,6 +3041,7 @@ export class ClaudeNativeWorker extends EventEmitter {
     if (this.cancelledDuringStartup()) return;
 
     this.readSet = new Set();
+    this.resentAfterRejection = false;
     this.forcedAuthRefreshThisTurn = false; // A1 — one forced refresh per turn
     this.partialReadSet.clear(); // H62 — partial-read tracking re-arms each turn
     // The strip-and-retry recovery for a preserved-thinking 400 re-arms per
@@ -2954,16 +3172,18 @@ export class ClaudeNativeWorker extends EventEmitter {
     // docs/PROVIDERS.md - index where this turn's appended messages
     // start, so the end-of-turn telemetry walk only counts blocks added on
     // this turn (not the entire session).
-    let turnMessageStart = this.messages.length - 1;
+    this.turnMessageStart = this.messages.length - 1;
 
     let iterations = 0;
     let pendingTaskSteers: SteerItem[] = [];
     let stopHookContinuations = 0;
     while (iterations++ < MAX_TOOL_TURNS) {
-      const round = await this.streamOneRound();
+      const fit = await this.fitNextRequest();
+      if (fit === 'cancelled') this.emit('error', 'Worker killed');
+      const round = fit === 'fits' ? await this.streamOneRound() : null;
       if (!round) {
         // hard error; already emitted
-        this.scrubServerToolEvidenceOnAbort(turnMessageStart);
+        this.scrubServerToolEvidenceOnAbort(this.turnMessageStart);
         this.inFlight = null;
         this.toolAbort = null;
         return;
@@ -3009,6 +3229,8 @@ export class ClaudeNativeWorker extends EventEmitter {
       // Push the assistant turn to history (preserves thinking signatures
       // for verifiable reasoning continuity).
       this.messages.push({ role: 'assistant', content: round.contentBlocks });
+      const sentPrompt = round.usage && !endsWithServerResult(round.contentBlocks) ? roundPromptTokens(round).tokens : undefined;
+      this.noteMeasuredPrompt(sentPrompt === undefined ? undefined : sentPrompt + (round.usage?.output_tokens ?? 0));
 
       // Decide whether to continue the client-tool loop by the WORK Arco
       // itself must do — not by stop_reason alone. Opus 4.8 can return
@@ -3061,7 +3283,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       } catch (err) {
         if (this.taskTurn.signal.aborted || this.inFlight?.signal.aborted) {
           this.emit('error', 'Worker killed');
-          this.scrubServerToolEvidenceOnAbort(turnMessageStart);
+          this.scrubServerToolEvidenceOnAbort(this.turnMessageStart);
           this.inFlight = null;
           this.toolAbort = null;
           return;
@@ -3092,7 +3314,7 @@ export class ClaudeNativeWorker extends EventEmitter {
         if (this.checkToolLoop(block, result)) loopStopRequested = true;
         if (this.inFlight?.signal.aborted) {
           this.emit('error', 'Worker killed');
-          this.scrubServerToolEvidenceOnAbort(turnMessageStart);
+          this.scrubServerToolEvidenceOnAbort(this.turnMessageStart);
           this.inFlight = null;
           this.toolAbort = null;
           return;
@@ -3110,7 +3332,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       }
       if (this.inFlight?.signal.aborted) {
         this.emit('error', 'Worker killed');
-        this.scrubServerToolEvidenceOnAbort(turnMessageStart);
+        this.scrubServerToolEvidenceOnAbort(this.turnMessageStart);
         this.inFlight = null;
         this.toolAbort = null;
         return;
@@ -3144,7 +3366,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       // sends the next turn. Default 'warn' mode never sets this.
       if (loopStopRequested) {
         this.emit('error', 'tool-loop guard stopped the turn — a tool looped without progress (ARCO_TOOL_LOOP_GUARD=stop)');
-        this.scrubServerToolEvidenceOnAbort(turnMessageStart);
+        this.scrubServerToolEvidenceOnAbort(this.turnMessageStart);
         this.inFlight = null;
         this.toolAbort = null;
         return;
@@ -3153,7 +3375,7 @@ export class ClaudeNativeWorker extends EventEmitter {
       // Client results alone do not close a mixed server/client turn. Match
       // server results across assistant messages before adding ordinary user
       // input or replacing history; either would end an unresolved turn.
-      const pendingServer = pendingServerTools(this.messages, turnMessageStart);
+      const pendingServer = pendingServerTools(this.messages, this.turnMessageStart);
       if (pendingServer.length > 0) {
         const work = pendingServer.every((name) => name === 'web_search') ? 'web search finishes'
           : pendingServer.every((name) => name === 'web_fetch') ? 'web fetch finishes' : 'server tools finish';
@@ -3172,13 +3394,13 @@ export class ClaudeNativeWorker extends EventEmitter {
         const compacted = await this.maybeCompactInTurn(round);
         if (compacted === 'cancelled') {
           this.emit('error', 'Worker killed');
-          this.scrubServerToolEvidenceOnAbort(turnMessageStart);
+          this.scrubServerToolEvidenceOnAbort(this.turnMessageStart);
           this.inFlight = null;
           this.toolAbort = null;
           return;
         }
         // The rebuilt history starts this turn's own messages at the note.
-        if (typeof compacted === 'number') turnMessageStart = compacted;
+        if (typeof compacted === 'number') this.turnMessageStart = compacted;
       }
 
       // Phase 5 hook — same placement as ollama.ts. Drained items become
@@ -3219,7 +3441,7 @@ export class ClaudeNativeWorker extends EventEmitter {
         reason: `tool-loop hit the ${MAX_TOOL_TURNS}-iteration ceiling without an end_turn — ending the turn (raise ARCO_CLAUDE_NATIVE_MAX_TOOL_TURNS only if this is a genuine large workload).`,
       });
       this.emit('error', `tool-loop exceeded ${MAX_TOOL_TURNS} iterations without an end_turn`);
-      this.scrubServerToolEvidenceOnAbort(turnMessageStart);
+      this.scrubServerToolEvidenceOnAbort(this.turnMessageStart);
       this.inFlight = null;
       this.toolAbort = null;
       return;
@@ -3272,7 +3494,7 @@ export class ClaudeNativeWorker extends EventEmitter {
     let thinkingBytes = 0;
     let toolResultBytes = 0;
     let serverToolResultBytes = 0;
-    for (let i = Math.max(0, turnMessageStart); i < this.messages.length; i++) {
+    for (let i = Math.max(0, this.turnMessageStart); i < this.messages.length; i++) {
       const msg = this.messages[i];
       const content = (msg as { content?: unknown }).content;
       if (!Array.isArray(content)) continue;
@@ -3308,7 +3530,7 @@ export class ClaudeNativeWorker extends EventEmitter {
     // assistant message alone — see pruneServerToolEvidenceAfterTurn; editing
     // that one message is what wedged two tabs on 2026-09-05.
     if (!enforcesPreservedThinking(this.capModel())) {
-      const prunedServerEvidence = pruneServerToolEvidenceAfterTurn(this.messages as Array<{ role?: string; content?: unknown }>, turnMessageStart);
+      const prunedServerEvidence = pruneServerToolEvidenceAfterTurn(this.messages as Array<{ role?: string; content?: unknown }>, this.turnMessageStart);
       if (prunedServerEvidence.blocks > 0) {
         console.log(
           `[claude-native:${this.workflowId.slice(0, 8)}] pruned ${prunedServerEvidence.blocks} server-tool evidence block(s) ` +
@@ -3444,6 +3666,8 @@ export class ClaudeNativeWorker extends EventEmitter {
       }
       this.inFlight = new AbortController();
       this.attemptStreamedChars = 0;
+      this.attemptProducedOutput = false;
+      this.attemptUsedServerTools = false;
       try {
         const effort = this.config.effort ?? 'high';
         const thinkingDisplay = this.config.claudeNativeThinkingDisplay ?? 'omitted';
@@ -3532,6 +3756,31 @@ export class ClaudeNativeWorker extends EventEmitter {
         this.sentThrough = Math.max(this.sentThrough, wireCount);
         return round;
       } catch (err) {
+        // The provider found the request too long after all. Make it smaller
+        // and send it once more, only when nothing of a reply has arrived.
+        const status = (err as { status?: number }).status ?? 0;
+        const tooLong = !this.cancelRequested && (status === 400 || status === 0) ? promptTooLong(err) : null;
+        if (tooLong) {
+          const limit = tooLong.limit ?? lookupCtx(this.capModel()) ?? 0;
+          const webWaiting = pendingServerTools(this.messages, this.turnMessageStart).length > 0;
+          if (this.resentAfterRejection || this.attemptProducedOutput || !limit || attempt >= MAX_RETRY_ATTEMPTS - 1) {
+            this.explainOversizedRequest(tooLong.tokens, limit, webWaiting || this.attemptUsedServerTools);
+            return null;
+          }
+          this.resentAfterRejection = true;
+          const left = dropPendingServerCalls(this.messages, this.turnMessageStart);
+          if (left > 0) {
+            this.measuredPrompt = null;
+            this.emit('system_notice', `${left} web request${left === 1 ? '' : 's'} returned more than the context window can hold and ${left === 1 ? 'was' : 'were'} left out. The agent was told, and the turn continues.`);
+          }
+          // The web results were what did not fit; without them the request is
+          // measured like any other.
+          const fit = await this.fitNextRequest(left > 0 ? undefined : { ...tooLong, limit });
+          if (fit === 'cancelled') this.emit('error', 'Worker killed');
+          if (fit !== 'fits') return null;
+          attempt++;
+          continue;
+        }
         const handled = await this.handleApiError(err, attempt);
         if (handled === 'retry' && attempt < MAX_RETRY_ATTEMPTS - 1) {
           if (this.attemptStreamedChars > 0) {
@@ -3630,6 +3879,9 @@ export class ClaudeNativeWorker extends EventEmitter {
           const idx = ev.index ?? 0;
           const cb = ev.content_block;
           if (!cb) break;
+          const serverResult = isServerToolResultType(cb.type);
+          if (serverResult || cb.type === 'server_tool_use') this.attemptUsedServerTools = true;
+          if (!serverResult) this.attemptProducedOutput = true;
           if (cb.type === 'text') {
             blocks[idx] = { type: 'text', text: '' };
           } else if (cb.type === 'thinking') {

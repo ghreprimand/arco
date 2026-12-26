@@ -932,6 +932,25 @@ export const configuration: Section[] = [
   then Compacted, continuing; CTX updates at once.
   </p>
   <p>
+  Claude Native also checks each request before sending it, with new tool
+  results, images and PDF pages included. If it would not fit the model, Arco
+  compacts older history when auto-compaction is on, and leaves out the largest
+  new tool results. The agent is told those tools ran and how to read the
+  content in smaller parts, and chat says how many were left out.
+  </p>
+  <p>
+  Your message
+  is never shortened. If the request still does not fit, it is not sent: click
+  COMPACT, then send your message again.
+  </p>
+  <p>
+  Web pages and PDFs the agent fetches are read by Claude&apos;s servers, so
+  their size is known only after the request is sent. If they do not fit, Arco
+  leaves them out, tells the agent, and continues the turn once. If chat says
+  the pages or documents were too large, send your message again and ask for
+  fewer sources or for certain pages of a PDF.
+  </p>
+  <p>
   The measured size is the real prompt of the last request. A request that ran
   web search, web fetch or code execution is sampled several times, and its
   summed usage is not a context size; Arco uses the last pass or counts the

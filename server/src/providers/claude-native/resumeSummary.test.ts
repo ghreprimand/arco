@@ -364,3 +364,48 @@ test('Native reconstruction above its size bound notices once without reading th
     assert.equal(await fs.readFile(file, 'utf8'), original);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test('a cold resume measures the active branch and the conversation, not abandoned turns or old board copies', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'arco-resume-active-'));
+  try {
+    const write = async (id: string, rewound: boolean, turns: number, board: boolean) => {
+      const rows: string[] = []; let seq = 0;
+      const add = (body: object) => { rows.push(JSON.stringify({ seq: ++seq, ts: seq, ...(seq > 1 ? { parentEventSeq: seq - 1 } : {}), ...body }) + '\n'); };
+      for (let i = 0; i < turns; i++) {
+        add({ type: 'user_message_echo', content: `question ${i}.` });
+        if (board) add({ type: 'task_ledger_snapshot', workflowId: id, tasks: ['b'.repeat(2_000)] });
+        add({ type: 'primary_text', phase: 'passthrough', text: `answer ${i}. ${'y'.repeat(400)}` });
+        add({ type: 'primary_complete' });
+      }
+      if (rewound) {
+        const target = seq;
+        add({ type: 'user_message_echo', content: 'abandoned question' });
+        add({ type: 'primary_text', phase: 'passthrough', text: 'abandoned answer' });
+        add({ type: 'leaf_move', targetSeq: target });
+        add({ type: 'user_message_echo', content: 'after the rewind' });
+        add({ type: 'primary_text', phase: 'passthrough', text: 'latest answer' });
+        add({ type: 'primary_complete' });
+      }
+      const dir = join(cwd, '.arco', 'workflows', id);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(join(dir, 'events.jsonl'), rows.join(''));
+      const result = await replayMessagesWithResumePolicy(cwd, id, undefined, { exactReplayBytes: 16_384, recentTailBytes: 16_384, ...(rewound ? { leafSeq: seq } : {}) });
+      assert.equal(await fs.readFile(join(dir, 'events.jsonl'), 'utf8'), rows.join(''), 'the log is unchanged');
+      return { ...result, text: JSON.stringify(result.messages) };
+    };
+    // Three times the recent-turn budget, rewound once, with and without board copies.
+    for (const board of [false, true]) {
+      const long = await write(`rewound-${board}`, true, 120, board);
+      assert.equal(long.mode, 'summary_tail');
+      assert.ok(long.messages.length < 100, `only recent turns are exact: ${long.messages.length} messages`);
+      assert.ok(long.text.includes('question 119.') && long.text.includes('after the rewind') && long.text.includes('latest answer'));
+      assert.ok(!long.text.includes('abandoned'), 'the rewound span stays out');
+      assert.equal(long.reconstructed, undefined);
+    }
+    // Board copies alone exceed the budget; the conversation fits it, so every turn is exact.
+    const small = await write('board', false, 20, true);
+    assert.equal(small.mode, 'exact');
+    assert.equal(small.messages.length, 40);
+    assert.ok(!small.text.includes('bbbb'));
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

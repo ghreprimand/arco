@@ -109,7 +109,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export type ClaudeNativeToolDef =
   | ReturnType<typeof getNativeToolDefinitions>[number]
   | { type: 'web_search_20260209'; name: 'web_search'; allowed_callers: ['direct']; max_uses?: number }
-  | { type: 'web_fetch_20260309'; name: 'web_fetch'; allowed_callers: ['direct']; max_uses?: number }
+  | { type: 'web_fetch_20260309'; name: 'web_fetch'; allowed_callers: ['direct']; max_uses?: number; max_content_tokens?: number }
   | { type: 'code_execution_20260120' | 'code_execution_20250825'; name: 'code_execution' };
 
 // Default web-search / web-fetch budget for ordinary turns. Operators can
@@ -125,13 +125,18 @@ export function webToolMaxUses(value?: number): number {
     ? value : DEFAULT_WEB_TOOL_MAX_USES;
 }
 
-export const CLAUDE_CODE_SERVER_TOOLS: ClaudeNativeToolDef[] = buildClaudeServerTools();
+// Most text one web_fetch may put into the context: an eighth of the window,
+// at most 100,000 tokens. The provider applies it, approximately, and only to
+// text; a fetched PDF is never cut by it.
+export function webFetchMaxContentTokens(contextWindow = 200_000): number {
+  return Math.min(100_000, Math.floor(contextWindow / 8));
+}
 
 // Build the Anthropic server-tool defs. `webSearchMaxUses`, when provided,
 // overrides the web_search / web_fetch `max_uses` budget (Deep Research uses
 // this to enforce its round cap mechanically server-side, not just by prompt).
 // Unset uses the default of 15.
-export function buildClaudeServerTools(webSearchMaxUses?: number): ClaudeNativeToolDef[] {
+export function buildClaudeServerTools(webSearchMaxUses?: number, contextWindow?: number): ClaudeNativeToolDef[] {
   const maxUses = webToolMaxUses(webSearchMaxUses);
   return [
     {
@@ -146,7 +151,7 @@ export function buildClaudeServerTools(webSearchMaxUses?: number): ClaudeNativeT
       }, required: ['url'] },
     },
     { type: 'web_search_20260209', name: 'web_search', allowed_callers: ['direct'], max_uses: maxUses },
-    { type: 'web_fetch_20260309', name: 'web_fetch', allowed_callers: ['direct'], max_uses: maxUses },
+    { type: 'web_fetch_20260309', name: 'web_fetch', allowed_callers: ['direct'], max_uses: maxUses, max_content_tokens: webFetchMaxContentTokens(contextWindow) },
     { type: 'code_execution_20260120', name: 'code_execution' },
   ];
 }
@@ -155,8 +160,8 @@ export function buildClaudeServerTools(webSearchMaxUses?: number): ClaudeNativeT
 // reader only, so `code_execution` (which
 // would hand a projectless chat a sandboxed interpreter the operator never
 // armed) stays out of the set.
-export function buildChatWebTools(webSearchMaxUses?: number): ClaudeNativeToolDef[] {
-  return buildClaudeServerTools(webSearchMaxUses).filter(
+export function buildChatWebTools(webSearchMaxUses?: number, contextWindow?: number): ClaudeNativeToolDef[] {
+  return buildClaudeServerTools(webSearchMaxUses, contextWindow).filter(
     (t) => t.name === 'web_search' || t.name === 'web_fetch' || t.name === 'read_url',
   );
 }
