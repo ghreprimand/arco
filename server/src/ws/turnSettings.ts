@@ -4,6 +4,7 @@
 // every other transport. Pinned by turnSettings.test.ts; handleUserMessage in
 // turnEngine.ts reads the settings files and passes them in.
 
+import { isHostedApiProvider } from '@arco/shared';
 import { effectiveCodexTransport, resolveAutoCompactionPolicy, resolveOutputStyle, sanitizeOpenRouterParams, type AutoCompactionPolicy, type WorkflowConfig } from '@arco/shared';
 
 // Claude Native compacts inside a long turn at this share of the context
@@ -93,6 +94,6 @@ export function resolveTurnSettings({ provider, config, cascade, isolatedMember,
     // Only the Ollama request builder reads the param preset.
     ollamaParams: provider === 'ollama' ? config.ollamaParams : undefined,
     // Sampling options and text-only mode, sanitized again at the request.
-    openrouterParams: provider === 'openrouter' ? sanitizeOpenRouterParams(config.openrouterParams) : undefined,
+    openrouterParams: isHostedApiProvider(provider) ? sanitizeOpenRouterParams(config.openrouterParams) : undefined,
   };
 }

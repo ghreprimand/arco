@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { ensureProjectStateIgnore } from '../projectStateIgnore.js';
 // Deep Research primitive - docs/ARCHITECTURE.md
 //
@@ -119,7 +120,7 @@ function toolsFor(provider: ProviderName): string[] | undefined {
   if (provider === 'claude') return READ_ONLY_CLAUDE_TOOLS;
   if (provider === 'ollama') return READ_ONLY_OLLAMA_TOOLS;
   if (provider === 'llamacpp') return READ_ONLY_LLAMACPP_TOOLS;
-  if (provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || provider === 'openrouter') return READ_ONLY_LMSTUDIO_TOOLS;
+  if (provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || isHostedApiProvider(provider)) return READ_ONLY_LMSTUDIO_TOOLS;
   return undefined;
 }
 

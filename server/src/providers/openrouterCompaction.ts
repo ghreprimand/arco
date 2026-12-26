@@ -1,7 +1,7 @@
-import type { ServerMessage } from '@arco/shared';
+import type { HostedApiProvider, ServerMessage } from '@arco/shared';
 import { renderTranscript } from '../primitives/exportContext.js';
 import { parseRenderedTranscript } from './ollama.js';
-import { openRouterHeaders, openRouterModelCapabilities, describeOpenRouterHttpError } from './openrouter.js';
+import { hostedApiClient } from './hostedApi.js';
 import { redactOpenRouterKey, resolveOpenRouterKey } from './openrouterAuth.js';
 import { getOpenRouterBase } from './openrouterBase.js';
 import {
@@ -10,7 +10,7 @@ import {
 } from './openrouterHistory.js';
 import { requestWithDeadline } from './requestDeadline.js';
 
-// One compaction of an idle OpenRouter conversation: a single request with no
+// One compaction of an idle OpenRouter or ALLMODELS conversation: a single request with no
 // tools asks the tab's own model to summarize the history, and the summary is
 // saved as a boundary. Nothing in the visible transcript changes.
 
@@ -40,6 +40,8 @@ export type OpenRouterCompactionResult =
 export interface OpenRouterCompactionArgs {
   cwd: string;
   workflowId: string;
+  // Which hosted API the summary request goes to. Default OpenRouter.
+  provider?: HostedApiProvider;
   model: string;
   events: Array<ServerMessage & { seq?: number }>;
   // True for a Chat tab: its transcript is rendered the way its turns see it.
@@ -68,10 +70,12 @@ export async function compactOpenRouterHistory(args: OpenRouterCompactionArgs): 
   const beforeChars = [...seed, ...turns].reduce((sum, message) => sum + message.content.length, 0);
 
   let base: string, headers: Record<string, string>;
-  try { base = await getOpenRouterBase(); headers = await openRouterHeaders(); }
+  const provider = args.provider ?? 'openrouter';
+  const client = hostedApiClient(provider);
+  try { base = await getOpenRouterBase(provider); headers = await client.headers(); }
   catch (err) { return { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
-  const { key } = await resolveOpenRouterKey();
-  const window = (await openRouterModelCapabilities(model)).numCtx;
+  const { key } = await resolveOpenRouterKey(provider);
+  const window = (await client.modelCapabilities(model)).numCtx;
 
   // The request must fit the model: the oldest turns after any earlier summary
   // are left out when it would not, and the summarizer is told so.
@@ -98,9 +102,9 @@ export async function compactOpenRouterHistory(args: OpenRouterCompactionArgs): 
       body: JSON.stringify({ model, messages, stream: false, max_tokens: SUMMARY_MAX_TOKENS }),
       signal: abort,
     }));
-    if (!res.ok) return { ok: false, reason: redactOpenRouterKey(describeOpenRouterHttpError(res.status, await res.text().catch(() => '')), key) };
+    if (!res.ok) return { ok: false, reason: redactOpenRouterKey(client.describeHttpError(res.status, await res.text().catch(() => '')), key) };
     const json = await res.json() as { choices?: Array<{ message?: { content?: unknown } }>; error?: { message?: unknown } };
-    if (json.error) return { ok: false, reason: redactOpenRouterKey(`OpenRouter stopped the summary: ${String(json.error.message ?? 'unknown error').slice(0, 300)}`, key) };
+    if (json.error) return { ok: false, reason: redactOpenRouterKey(`${client.label} stopped the summary: ${String(json.error.message ?? 'unknown error').slice(0, 300)}`, key) };
     const content = json.choices?.[0]?.message?.content;
     summary = typeof content === 'string' ? content.trim()
       : Array.isArray(content) ? content.map((part) => typeof (part as { text?: unknown })?.text === 'string' ? (part as { text: string }).text : '').join('').trim() : '';

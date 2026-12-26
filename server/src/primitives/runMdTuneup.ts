@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { projectFiles, scanBudget } from '../projectScan.js';
 import { ensureProjectStateIgnore } from '../projectStateIgnore.js';
 // Agent-instruction-file tune-up primitive — see shared/src/protocol/mdTuneup.ts
@@ -143,7 +144,7 @@ export interface MdTuneupHandle {
 const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob'];
 
 function toolsFor(provider: ProviderName): string[] | undefined {
-  if (provider === 'claude' || provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || provider === 'openrouter') {
+  if (provider === 'claude' || provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || isHostedApiProvider(provider)) {
     return READ_ONLY_TOOLS;
   }
   return undefined;

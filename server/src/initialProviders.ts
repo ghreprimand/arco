@@ -22,10 +22,11 @@ export async function detectInitialProviders(
   check: (provider: AuthLoginTarget) => Promise<{ loggedIn: boolean }> = getConnectionStatus,
   binary: (name: string) => Promise<boolean> = binaryOnPath,
 ): Promise<ArcoSettings['enabledProviders']> {
-  // OpenRouter is on from the first run only when a key is already present
-  // (OPENROUTER_API_KEY, or a key saved by an earlier install).
-  const ids = ['claude', 'codex', 'cursor', 'ollama', 'lmstudio', 'llamacpp', 'openrouter'] as const;
+  // OpenRouter and ALLMODELS are on from the first run only when a key is
+  // already present (OPENROUTER_API_KEY or ALLMODELS_API_KEY, or a key saved
+  // by an earlier install).
+  const ids = ['claude', 'codex', 'cursor', 'ollama', 'lmstudio', 'llamacpp', 'openrouter', 'allmodels'] as const;
   const statuses = await Promise.all(ids.map(id => check(id).then(status => status.loggedIn).catch(() => false)));
   const binaries = await Promise.all(['ollama', 'lms', 'llama-server'].map(name => binary(name).catch(() => false)));
-  return { claude: statuses[0], codex: statuses[1], cursor: statuses[2], ollama: statuses[3] || binaries[0], lmstudio: statuses[4] || binaries[1], llamacpp: statuses[5] || binaries[2], strata: false, deepseek: false, 'antigravity-cli': false, openrouter: statuses[6] };
+  return { claude: statuses[0], codex: statuses[1], cursor: statuses[2], ollama: statuses[3] || binaries[0], lmstudio: statuses[4] || binaries[1], llamacpp: statuses[5] || binaries[2], strata: false, deepseek: false, 'antigravity-cli': false, openrouter: statuses[6], allmodels: statuses[7] };
 }

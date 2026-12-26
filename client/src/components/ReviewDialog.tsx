@@ -1,5 +1,6 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { OpenRouterModelInput } from './OpenRouterFields';
-import { isOpenRouterModelSlug } from '@arco/shared';
+import { isHostedApiModelSlug } from '@arco/shared';
 import { memberReviewScopeSupported, MEMBER_REVIEW_SCOPE_REASON } from '../utils/memberReviewScope';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { DEFAULT_CODEX_MODEL } from '@arco/shared';
@@ -176,7 +177,7 @@ export function ReviewDialog({ primary, onConfirm, onCancel, prefilledPlanRef, p
   // mid-edit (model from old provider's pills lingers).
   useEffect(() => {
     const available = modelsForProvider(provider, catalogs);
-    if (provider === 'openrouter' && isOpenRouterModelSlug(String(model))) return;
+    if (isHostedApiProvider(provider) && isHostedApiModelSlug(provider, String(model))) return;
     if (available.length === 0) return;
     if (!available.includes(model)) {
       setModel(defaultModelForProvider(provider, catalogs));
@@ -195,7 +196,7 @@ export function ReviewDialog({ primary, onConfirm, onCancel, prefilledPlanRef, p
       setProviderAccountRef(codexAccounts[0]?.id);
     }
   }, [provider, providerAccountRef, codexAccounts, primary.provider, primary.providerAccountRef]);
-  const availableProviders = (['claude', 'codex', 'cursor',   'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'] as ProviderName[]).filter((p) => {
+  const availableProviders = (['claude', 'codex', 'cursor',   'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter', 'allmodels'] as ProviderName[]).filter((p) => {
     if (!isProviderEnabled(p)) return false;
 
     // Ollama is "logged in" if the daemon is reachable AND has at least one
@@ -331,8 +332,8 @@ export function ReviewDialog({ primary, onConfirm, onCancel, prefilledPlanRef, p
         )}
 
         <Field label="MODEL" helpKey="review.model">
-          {provider === 'openrouter' ? (
-            <OpenRouterModelInput value={String(model)} onChange={(id) => setModel(id as ModelName)} />
+          {isHostedApiProvider(provider) ? (
+            <OpenRouterModelInput provider={provider} value={String(model)} onChange={(id) => setModel(id as ModelName)} />
           ) : provider === 'cursor' && cursorCatalog?.models?.length ? (
             // Cursor: family × effort × flags (effort baked into the id) — ~150 ids
             // is too many for a pill row. Same picker as SpawnDialog / composer.

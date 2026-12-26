@@ -168,6 +168,15 @@ export const PROVIDER_THEMES: Record<ProviderName, Theme> = {
     secondary: '#9499c2', secondaryRgb: [148, 153, 194], secondaryDim: '#6a6e92', secondaryBright: '#b9bce0',
     danger: '#d9544d', warning: '#cfa54a', warningDim: '#8a6e30', success: '#7fae8f',
   }),
+  // ALLMODELS: dark teal-grey with a sea-green accent.
+  allmodels: buildProviderTheme({
+    id: 'provider-allmodels', name: 'ALLMODELS', description: 'ALLMODELS: teal-grey and sea green',
+    bg: '#12181a', panel: 'rgba(26, 34, 37, 0.95)', input: 'rgba(17, 23, 25, 0.97)', elevated: 'rgba(35, 46, 50, 0.96)',
+    fg: '#e0ebe9', fgRgb: [224, 235, 233], fgMuted: 0.52,
+    primary: '#5cc8b8', primaryRgb: [92, 200, 184], primaryDim: '#3d8a7f', primaryTint: '#16302d',
+    secondary: '#8fb3ae', secondaryRgb: [143, 179, 174], secondaryDim: '#62807c', secondaryBright: '#b4d3ce',
+    danger: '#d9544d', warning: '#cfa54a', warningDim: '#8a6e30', success: '#7fae8f',
+  }),
   // Cursor (ACP) — near-monochrome graphite (Cursor's black/white brand) lifted
   // by a cool steel-cyan accent so it reads distinct from the other providers.
   cursor: buildProviderTheme({

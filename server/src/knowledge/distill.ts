@@ -14,6 +14,7 @@
 // the rejected self-writing memory — operator-initiated + bounded + the only
 // persist path is a human Save ⇒ clears the four-question test.
 
+import { isHostedApiProvider } from '@arco/shared';
 import { WorkerManager } from '../workers/WorkerManager.js';
 import {
   KNOWLEDGE_DISTILL_CONTEXT_LIMIT,
@@ -46,7 +47,7 @@ export interface DistillHandle {
 // Read-only local tool sets — NO Write/Edit/Bash. Identical posture to
 // runDocEdit / the recall summarizer.
 function toolsFor(provider: ProviderName): string[] | undefined {
-  if (provider === 'claude' || provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || provider === 'openrouter') {
+  if (provider === 'claude' || provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || (provider === 'strata' || provider === 'deepseek') || isHostedApiProvider(provider)) {
     return ['Read', 'Grep', 'Glob'];
   }
   return undefined;

@@ -33,7 +33,7 @@ const PROVIDERS = new Set<ProviderName>([
 
   'ollama',
   'llamacpp',
-  'lmstudio', 'strata', 'deepseek', 'openrouter',
+  'lmstudio', 'strata', 'deepseek', 'openrouter', 'allmodels',
 
   'cursor',
 ]);

@@ -14,7 +14,7 @@ import { DirectoryBrowser } from './media/DirectoryPicker';
 
 const field: CSSProperties = { width: '100%', minWidth: 0, display: 'block' };
 const button: CSSProperties = { padding: '5px 10px', cursor: 'pointer', fontSize: '11px', letterSpacing: '1px' };
-const labels: Record<ProviderName, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', ollama: 'Ollama', llamacpp: 'llama.cpp', lmstudio: 'LM Studio', strata: 'Strata', deepseek: 'DeepSeek', openrouter: 'OpenRouter', 'antigravity-cli': 'Antigravity CLI' };
+const labels: Record<ProviderName, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', ollama: 'Ollama', llamacpp: 'llama.cpp', lmstudio: 'LM Studio', strata: 'Strata', deepseek: 'DeepSeek', openrouter: 'OpenRouter', allmodels: 'ALLMODELS', 'antigravity-cli': 'Antigravity CLI' };
 
 export function TranscriptWorkerDialog({ workflowId, onCancel, onMembers }: { workflowId: string; onCancel: () => void; onMembers?: () => void }) {
   const job = useAppStore(s => s.jobs[workflowId]);

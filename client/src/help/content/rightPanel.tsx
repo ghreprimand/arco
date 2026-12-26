@@ -608,7 +608,8 @@ export const rightPanelHelp: Record<string, HelpEntry> = {
       and Frequency penalty (-2 to 2). A blank field is not sent. Text-only offers the model no tools and refuses any tool call.
       A model that OpenRouter lists without tool support runs text-only without the switch, and the turn says so.
       In a cluster, a text-only member gets its mail in the prompt and its reply goes back to the sender.
-      Lean context leaves out the knowledge base, the skills list, the plan note, the shared cluster plan and the open-work list; turning Text-only on turns it on, and it can be turned off again.</p>,
+      Lean context leaves out the knowledge base, the skills list, the plan note, the shared cluster plan and the open-work list; turning Text-only on turns it on, and it can be turned off again.
+      An ALLMODELS tab has the same options; Arco has no model list for it, so Text-only is always your choice there.</p>,
   },
   'rightpanel.config.ollama-params': {
     title: 'Advanced params (Ollama)',

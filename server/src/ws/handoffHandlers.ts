@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { geminiClusterInstructions } from '../geminiMembers.js';
 import { allowedWorkflowEfforts, normalizedWorkflowEffort } from '../effortValidation.js';
 import * as directorContinue from '../directorContinue.js';
@@ -652,10 +653,10 @@ export async function handleHandoffRequest(
       ),
     );
   }
-  const prewarmIsLocal = wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || wf.primary.provider === 'openrouter';
+  const prewarmIsLocal = wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || isHostedApiProvider(wf.primary.provider);
   const prewarmLocalBaseline = wf.primary.provider === 'ollama'
     ? OLLAMA_PRIMARY_SYSTEM_PROMPT
-    : wf.primary.provider === 'openrouter'
+    : isHostedApiProvider(wf.primary.provider)
       ? (sanitizeOpenRouterParams(wf.config.openrouterParams)?.disableTools ? OPENROUTER_TEXT_ONLY_SYSTEM_PROMPT : OPENROUTER_PRIMARY_SYSTEM_PROMPT)
     : (wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek'))
       ? LLAMACPP_PRIMARY_SYSTEM_PROMPT
@@ -724,7 +725,7 @@ export async function handleHandoffRequest(
       systemPrompt: prewarmSystemPrompt,
       ...(handoffAccount ? { providerAccountRef: handoffAccount.profile.id, codexHome: handoffAccount.codexHome } : {}),
       ...(wf.primary.provider === 'claude' ? { claudeTransport, providerAccountRef: wf.config.providerAccountRef } : {}),
-      ...(wf.primary.provider === 'openrouter' ? { openrouterParams: sanitizeOpenRouterParams(wf.config.openrouterParams) } : {}),
+      ...(isHostedApiProvider(wf.primary.provider) ? { openrouterParams: sanitizeOpenRouterParams(wf.config.openrouterParams) } : {}),
       clusterId: prewarmClusterId,
       clusterTaskBoardAttached: prewarmClusterTaskBoardAttached,
       clusterPlan: prewarmClusterPlan,

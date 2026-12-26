@@ -294,6 +294,8 @@ export interface ArcoSettings {
   // `baseUrl` accepts only https:// or loopback http://. `models` are the
   // pinned model slugs shown in the pickers, in the saved order.
   openrouter?: { baseUrl?: string; models?: string[] };
+  // ALLMODELS: the same shape. `models` are saved favorite model names.
+  allmodels?: { baseUrl?: string; models?: string[] };
   lmstudio?: {
     baseUrl?: string;
   };

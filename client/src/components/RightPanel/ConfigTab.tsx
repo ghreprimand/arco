@@ -1,3 +1,4 @@
+import { HOSTED_API, isHostedApiProvider } from '@arco/shared';
 import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
 import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
 import { selectedClaudeTransport } from '../../utils/claudeAuth';
@@ -130,7 +131,7 @@ export function ConfigTab({
   })();
   const modelLabel = (id: ModelName): string => {
     const idStr = String(id);
-    if ((provider === 'strata' || provider === 'deepseek' || provider === 'openrouter')) return authStatus?.[provider]?.installedModelLabels?.[idStr] ?? idStr;
+    if ((provider === 'strata' || provider === 'deepseek' || isHostedApiProvider(provider))) return authStatus?.[provider]?.installedModelLabels?.[idStr] ?? idStr;
     if (provider === 'claude') {
       const live = claudeNativeCatalog?.models?.find((m) => m.id === idStr);
       if (live?.displayName) return live.displayName.replace(/^Claude\s+/, '');
@@ -211,8 +212,8 @@ export function ConfigTab({
                   selectStyle={selectStyle}
                   layout="stack"
                 />
-              ) : canEdit && provider === 'openrouter' ? (
-                <OpenRouterModelInput value={String(c.primaryModel)} onChange={(id) => onUpdatePrimary?.({ model: id as ModelName })} />
+              ) : canEdit && isHostedApiProvider(provider) ? (
+                <OpenRouterModelInput provider={provider} value={String(c.primaryModel)} onChange={(id) => onUpdatePrimary?.({ model: id as ModelName })} />
               ) : canEdit && modelOptions.length > 0 ? (
                 // When the tab's model isn't in the
                 // option list (a family alias like `opus`, or a pinned id the
@@ -319,10 +320,10 @@ export function ConfigTab({
         <OllamaParamsSection job={job} onUpdatePrimary={onUpdatePrimary!} />
       )}
 
-      {provider === 'openrouter' && canEdit && (
+      {isHostedApiProvider(provider) && canEdit && (
         <div style={{ marginTop: '18px' }} data-help="rightpanel.config.openrouter-params">
-          <div className="display-font" style={{ fontSize: '10px', letterSpacing: '2px', color: 'var(--color-accent-secondary-dim)', marginBottom: '8px' }}>OPENROUTER REQUEST OPTIONS</div>
-          <OpenRouterParamsFields compact value={job.config.openrouterParams} onChange={(openrouterParams) => onUpdatePrimary?.({ openrouterParams })} />
+          <div className="display-font" style={{ fontSize: '10px', letterSpacing: '2px', color: 'var(--color-accent-secondary-dim)', marginBottom: '8px' }}>{HOSTED_API[provider].label.toUpperCase()} REQUEST OPTIONS</div>
+          <OpenRouterParamsFields provider={provider} compact value={job.config.openrouterParams} onChange={(openrouterParams) => onUpdatePrimary?.({ openrouterParams })} />
           <div style={{ fontSize: '10px', color: 'var(--color-fg-muted)', lineHeight: 1.5, marginTop: '8px' }}>
             Applies from the next turn. A blank field is not sent, so the model's own default applies. Changing a value does not clear the provider's prompt cache.
           </div>
@@ -612,12 +613,12 @@ function AutoCompactionSection({ job, onUpdatePrimary }: {
   }
   const supported = (provider === 'claude' && (job.config.claudeTransport ?? settings?.claude?.transport) === 'native')
     || (provider === 'codex' && (job.config.codexTransport ?? settings?.codex?.transport) === 'appserver')
-    || ((provider === 'ollama' || provider === 'antigravity-cli' || provider === 'openrouter') && job.config.kind !== 'chat');
+    || ((provider === 'ollama' || provider === 'antigravity-cli' || isHostedApiProvider(provider)) && job.config.kind !== 'chat');
   return <section data-help="rightpanel.config.auto-compaction" style={{ marginTop: 18, fontSize: 11, color: 'var(--color-fg)' }}>
     <div className="display-font">AUTO-COMPACTION</div>
     <p>Compaction summarizes older context in place. Fold creates a deterministic digest; handoff starts a fresh session. Codex needs an existing app-server thread. Ollama Agent manual compaction starts when the tab is idle and uses the effective context window; completed executions are summarized durably. Legacy or partial history without a safe boundary defers compaction. Auto-handoff below counts these compactions and hands off after the number set there; manual handoff remains available. Unknown usage does not trigger this policy.</p>
     {provider === 'antigravity-cli' && supported && <p>Arco sends /compact after a Gemini turn reaches the selected threshold. Off leaves Gemini&apos;s own compaction enabled.</p>}
-    {provider === 'openrouter' && supported && <p>After a turn reaches the threshold, Arco asks this tab&apos;s model for one summary and later turns send it in place of the older history. The request is billed like any other.</p>}
+    {isHostedApiProvider(provider) && supported && <p>After a turn reaches the threshold, Arco asks this tab&apos;s model for one summary and later turns send it in place of the older history. The request is billed like any other.</p>}
     {!supported && <p>Automatic compaction is unavailable for this provider or transport. Handoff remains available.</p>}
     <label className="arco-field-label">Policy <select title="Provider: Claude CLI, Codex and Gemini compact themselves; Claude Native and Ollama compact automatically near the limit." className="arco-field" aria-label="Worker auto-compaction" value={own ? own.enabled ? 'on' : 'off' : 'inherit'} onChange={(e) => onUpdatePrimary({ autoCompaction: e.target.value === 'inherit' ? null : { enabled: e.target.value === 'on', thresholdPercent: effective?.thresholdPercent ?? 80 } })}>
       <option value="inherit">{cluster ? 'No worker override' : 'Provider'}</option>

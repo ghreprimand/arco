@@ -170,7 +170,7 @@ const STALL_TIMEOUT_MS = (() => {
 
 // Strata shares the OpenAI wire loop while keeping discovery and policy separate.
 export interface OpenAIHttpConnection {
-  name: 'lmstudio' | 'strata' | 'deepseek' | 'openrouter';
+  name: 'lmstudio' | 'strata' | 'deepseek' | 'openrouter' | 'allmodels';
   label: string;
   base: () => Promise<string>;
   probe: typeof probeLmstudio;
@@ -179,7 +179,7 @@ export interface OpenAIHttpConnection {
   // Large-context connections can retain that result without a second trim.
   toolResultPolicy?: 'runtime' | 'compact';
   prepare?: (base: string, model: string, signal: AbortSignal, notice: (text: string) => void) => Promise<void>;
-  // ── Hosted connections (OpenRouter). All optional; a local connection sets none. ──
+  // ── Hosted connections (OpenRouter, ALLMODELS). All optional; a local connection sets none. ──
   // A hosted API: read reasoning, cached-token counts, cost and error events
   // from the stream, and report the model's context window.
   hosted?: boolean;
@@ -564,7 +564,8 @@ export class OpenAIHttpWorkerProcess extends EventEmitter implements ProviderPro
     if ((this.connection.name === 'strata' || this.connection.name === 'deepseek') && rawReasoning) assistantMessage.reasoning_content = rawReasoning;
     // Only a message that continues into a tool round needs its reasoning
     // sent back; a final answer ends the turn.
-    if (hosted && assembled.length > 0 && reasoningDetails.length > 0) assistantMessage.reasoning_details = reasoningDetails;
+    // reasoning_details is OpenRouter's field; no other API is sent it.
+    if (this.connection.name === 'openrouter' && assembled.length > 0 && reasoningDetails.length > 0) assistantMessage.reasoning_details = reasoningDetails;
 
     return { assistantMessage, finishReason, usage: { inputTokens, outputTokens, ...(cachedTokens !== undefined ? { cachedTokens } : {}), ...(cost !== undefined ? { cost } : {}) }, stalled, genSpeed };
   }

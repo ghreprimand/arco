@@ -15,9 +15,9 @@ export interface ClusterSkillPin extends ArcoSkillRef { role?: string }
 // Gemini members can receive ordinary AUTO-PICKUP wakes. Mail from Gemini
 // waits for the operator's NUDGE on the recipient
 // (docs/PROTOCOL_CLUSTER.md "Gemini members").
-export type ClusterMemberProvider = 'claude' | 'codex' | 'ollama' | 'llamacpp' | 'cursor' | 'antigravity-cli' | 'openrouter';
+export type ClusterMemberProvider = 'claude' | 'codex' | 'ollama' | 'llamacpp' | 'cursor' | 'antigravity-cli' | 'openrouter' | 'allmodels';
 
-export const CLUSTER_MEMBER_PROVIDERS = ['claude', 'codex', 'ollama', 'llamacpp', 'cursor', 'antigravity-cli', 'openrouter'] as const satisfies readonly ClusterMemberProvider[];
+export const CLUSTER_MEMBER_PROVIDERS = ['claude', 'codex', 'ollama', 'llamacpp', 'cursor', 'antigravity-cli', 'openrouter', 'allmodels'] as const satisfies readonly ClusterMemberProvider[];
 
 // Member turns that only the operator's NUDGE or typed message may start.
 export function isOperatorSendOnlyProvider(v: unknown): boolean {

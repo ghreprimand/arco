@@ -4,7 +4,7 @@ import { scanBeforeDeadline } from './scanDeadline.js';
 import { parsePreviewPorts } from './previewProxy.js';
 import { hostTemporaryPortStart } from './previewPortConfiguration.js';
 import { ensureProjectStateIgnore } from './projectStateIgnore.js';
-import { sanitizeOpenRouterModels, validateOpenRouterBaseUrl } from '@arco/shared';
+import { HOSTED_API, sanitizeHostedApiModels, validateHostedApiBaseUrl, type HostedApiProvider } from '@arco/shared';
 import { clampAutoHandoffCompactions, normalizeOutputStyle, retiredProviderReason, sanitizeLocalClusterCapacity, sanitizeUtilityAgent, researchTimeLimitMinutes } from '@arco/shared';
 // Three-layer operator-settings cascade.
 //
@@ -37,7 +37,7 @@ const GLOBAL_SETTINGS_PATH = path.join(GLOBAL_SETTINGS_DIR, GLOBAL_SETTINGS_BASE
 const PROJECT_SETTINGS_DIRNAME = '.arco';
 const PROJECT_SETTINGS_BASENAME = 'settings.json';
 
-const ALL_PROVIDERS: ProviderName[] = ['claude',  'ollama', 'codex',  'llamacpp', 'lmstudio', 'strata', 'deepseek', 'cursor', 'antigravity-cli', 'openrouter'];
+const ALL_PROVIDERS: ProviderName[] = ['claude',  'ollama', 'codex',  'llamacpp', 'lmstudio', 'strata', 'deepseek', 'cursor', 'antigravity-cli', 'openrouter', 'allmodels'];
 const EFFORT_LEVELS: EffortLevel[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 function defaults(): ArcoSettings {
@@ -47,7 +47,7 @@ function defaults(): ArcoSettings {
     codex: { transport: 'appserver' },
     claude: { transport: 'native' },
     uiScale: DEFAULT_UI_SCALE,
-    enabledProviders: { claude: true,  ollama: true, codex: true,  llamacpp: true, lmstudio: true, strata: true, deepseek: true, cursor: true, 'antigravity-cli': false, openrouter: true },
+    enabledProviders: { claude: true,  ollama: true, codex: true,  llamacpp: true, lmstudio: true, strata: true, deepseek: true, cursor: true, 'antigravity-cli': false, openrouter: true, allmodels: true },
   };
 }
 
@@ -543,15 +543,15 @@ function sanitizeBaseUrlOrRef(raw: string, urlRe: RegExp): string | undefined {
 // The base URL is a literal https:// or loopback http:// URL (never a command
 // or environment reference); an invalid one is dropped. The API key is not a
 // setting and is ignored here if someone hand-edits it in.
-function sanitizeOpenRouterConfig(raw: unknown): { baseUrl?: string; models?: string[] } | undefined {
+function sanitizeOpenRouterConfig(raw: unknown, provider: HostedApiProvider = 'openrouter'): { baseUrl?: string; models?: string[] } | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
   const out: { baseUrl?: string; models?: string[] } = {};
   if (typeof r.baseUrl === 'string' && r.baseUrl.trim()) {
-    const base = validateOpenRouterBaseUrl(r.baseUrl);
+    const base = validateHostedApiBaseUrl(r.baseUrl, HOSTED_API[provider].label);
     if (base.ok) out.baseUrl = base.baseUrl;
   }
-  const models = sanitizeOpenRouterModels(r.models);
+  const models = sanitizeHostedApiModels(provider, r.models);
   if (models.length > 0) out.models = models;
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -748,6 +748,8 @@ function mergeWithDefaults(partial: Record<string, unknown>, resolveRoot: (p: st
   if (deepseek) result.deepseek = deepseek;
   const openrouter = sanitizeOpenRouterConfig(partial.openrouter);
   if (openrouter) result.openrouter = openrouter;
+  const allmodels = sanitizeOpenRouterConfig(partial.allmodels, 'allmodels');
+  if (allmodels) result.allmodels = allmodels;
   const tabOrder = sanitizeTabOrder(partial.tabOrder);
   if (tabOrder) result.tabOrder = tabOrder;
   const pinnedServices = sanitizePinnedServices(partial.pinnedServices);
@@ -1166,6 +1168,10 @@ async function patchSettingsUnlocked(patch: Partial<ArcoSettings>): Promise<Arco
     const openrouter = sanitizeOpenRouterConfig(patch.openrouter);
     if (openrouter) merged.openrouter = openrouter;
   } else if (current.openrouter) merged.openrouter = current.openrouter;
+  if ('allmodels' in patch) {
+    const allmodels = sanitizeOpenRouterConfig(patch.allmodels, 'allmodels');
+    if (allmodels) merged.allmodels = allmodels;
+  } else if (current.allmodels) merged.allmodels = current.allmodels;
   if ('strata' in patch) {
     merged.strata = sanitizeLmstudioConfig(patch.strata) ?? {};
   } else if (current.strata) merged.strata = current.strata;

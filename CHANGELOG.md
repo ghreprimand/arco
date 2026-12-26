@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Use ALLMODELS (allmodels.io) models in Arco with an API key. Save, test or clear the key in Settings > Providers & models > ALLMODELS or in Connections; it is kept in Arco's protected sign-in file and is never shown again. Type any model name in a model field and it is sent as typed, or save favorite names in Settings to pick them from a list. ALLMODELS works in Agent and Chat tabs, clusters, reviewers, Compare, Research, Handoff and Spawn, runs several turns at once, and has the same Temperature, Min P, Repetition penalty, Frequency penalty, Text-only, Lean context, COMPACT and automatic compaction as OpenRouter.
+
 - Keep Ollama Agent compaction working in long conversations. Repeated COMPACT and auto-compaction now roll earlier recaps and older operator messages into one bounded recap instead of refusing at 16 KB, keep fewer recent messages when they fill the window, summarize a history that already exceeds the window in chunks, and retry automatic compaction after another completed turn.
 
 - Use OpenRouter models in Arco with an API key. Save, test or clear the key in Settings > Providers & models > OPENROUTER or in Connections; it is kept in Arco's protected sign-in file and is never shown again. Search the OpenRouter catalog, pin the models you use, or type any model slug. OpenRouter works in Agent tabs, Chat tabs with WEB, clusters, reviews, Compare, Research, Handoff and Spawn, and several tabs or members run at the same time. It is not available for the utility agent, the Smart AUTO-PICKUP evaluator, Voice Computer mode or ISOLATED members.

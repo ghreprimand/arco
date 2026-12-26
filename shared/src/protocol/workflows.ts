@@ -34,7 +34,7 @@ export function resolveProviderAutoCompaction(worker: AutoCompactionPolicy | und
   if (explicit) return explicit;
   if (provider === 'ollama' && savedOllamaPolicy) return undefined;
   // OpenRouter compacts between turns with one summary request to the tab's model.
-  if (provider === 'ollama' || provider === 'openrouter' || (provider === 'claude' && transport === 'native' && !serverCompact)) return { enabled: true, thresholdPercent: 90 };
+  if (provider === 'ollama' || provider === 'openrouter' || provider === 'allmodels' || (provider === 'claude' && transport === 'native' && !serverCompact)) return { enabled: true, thresholdPercent: 90 };
   return undefined;
 }
 
@@ -126,6 +126,8 @@ export function autoHandoffAvailability(input: {
       return input.compaction?.enabled || (input.compaction === undefined && input.ollamaSavedEnabled !== false) ? { available: true, counts: 'Counts Arco\'s Ollama compactions.' } : needs();
     case 'openrouter':
       return input.compaction?.enabled ? { available: true, counts: 'Counts Arco\'s OpenRouter compactions (automatic and COMPACT).' } : needs();
+    case 'allmodels':
+      return input.compaction?.enabled ? { available: true, counts: 'Counts Arco\'s ALLMODELS compactions (automatic and COMPACT).' } : needs();
     case 'cursor':
       return { available: false, reason: 'Cursor compresses its context without reporting it, so Arco cannot count compactions.' };
     default:

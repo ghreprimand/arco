@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
-import { OPENROUTER_PARAM_RANGES, OPENROUTER_SAMPLING_KEYS, isOpenRouterModelSlug, sanitizeOpenRouterParams, type OpenRouterParams } from '@arco/shared';
+import { HOSTED_API, OPENROUTER_PARAM_RANGES, OPENROUTER_SAMPLING_KEYS, isHostedApiModelSlug, sanitizeOpenRouterParams, type HostedApiProvider, type OpenRouterParams } from '@arco/shared';
 import { useAppStore } from '../stores/appStore';
 
 // OpenRouter controls shared by the creator, CONFIG and every model picker.
+// ALLMODELS uses the same controls; `provider` picks the wording, the status
+// that is read and the rule for a model name. It defaults to OpenRouter.
 
 const fieldStyle: CSSProperties = {
   background: 'var(--color-bg-input)', border: '1px solid var(--color-border-hairline)', borderRadius: '3px',
@@ -13,14 +15,18 @@ const noteStyle: CSSProperties = { fontSize: '10px', color: 'var(--color-fg-mute
 // One searchable model field. It lists the pinned models, or the live catalog
 // while none is pinned, and also takes any slug typed in full, so a model
 // outside the list can be used without pinning it first. A value is passed up
-// only when it is a complete slug.
-export function OpenRouterModelInput({ value, onChange, style, autoFocus }: {
+// only when it is a complete slug. ALLMODELS lists the saved favorites and
+// takes any name without spaces.
+export function OpenRouterModelInput({ value, onChange, style, autoFocus, provider = 'openrouter' }: {
+  provider?: HostedApiProvider;
   value: string;
   onChange: (slug: string) => void;
   style?: CSSProperties;
   autoFocus?: boolean;
 }) {
-  const status = useAppStore((s) => s.authStatus?.openrouter);
+  const status = useAppStore((s) => s.authStatus?.[provider]);
+  const label = HOSTED_API[provider].label;
+  const free = provider === 'allmodels';
   const listId = useId();
   const [draft, setDraft] = useState(value);
   useEffect(() => { setDraft(value); }, [value]);
@@ -28,18 +34,18 @@ export function OpenRouterModelInput({ value, onChange, style, autoFocus }: {
   const labels = status?.installedModelLabels ?? {};
   const caps = status?.installedModelCapabilities ?? {};
   const trimmed = draft.trim();
-  const invalid = trimmed.length > 0 && !isOpenRouterModelSlug(trimmed);
+  const invalid = trimmed.length > 0 && !isHostedApiModelSlug(provider, trimmed);
   const commit = (next: string) => {
     const slug = next.trim();
-    if (isOpenRouterModelSlug(slug) && slug !== value) onChange(slug);
+    if (isHostedApiModelSlug(provider, slug) && slug !== value) onChange(slug);
   };
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 auto' }} data-testid="openrouter-model-input">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 auto' }} data-testid={`${provider}-model-input`}>
       <input
         type="text" value={draft} list={listId} autoFocus={autoFocus}
         spellCheck={false} autoCapitalize="none" autoCorrect="off"
-        aria-label="OpenRouter model" aria-invalid={invalid}
-        placeholder={models.length > 0 ? 'Search models or type author/model' : 'author/model'}
+        aria-label={`${label} model`} aria-invalid={invalid}
+        placeholder={free ? 'Type a model name' : models.length > 0 ? 'Search models or type author/model' : 'author/model'}
         onChange={(e) => { setDraft(e.target.value); if (models.includes(e.target.value)) commit(e.target.value); }}
         onBlur={() => commit(draft)}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(draft); } }}
@@ -52,8 +58,9 @@ export function OpenRouterModelInput({ value, onChange, style, autoFocus }: {
           return <option key={id} value={id}>{[labels[id], meta].filter(Boolean).join(': ')}</option>;
         })}
       </datalist>
-      {invalid && <span style={{ ...noteStyle, color: 'var(--color-warning)' }}>Use the form author/model, for example anthropic/claude-sonnet-4.5.</span>}
-      {!invalid && models.length === 0 && <span style={noteStyle}>No model list yet. Type a slug, or save a key in Settings &gt; Providers &amp; models &gt; OpenRouter.</span>}
+      {invalid && <span style={{ ...noteStyle, color: 'var(--color-warning)' }}>{free ? 'A model name is one word with no spaces.' : 'Use the form author/model, for example anthropic/claude-sonnet-4.5.'}</span>}
+      {!invalid && free && !trimmed && <span style={noteStyle}>Type the model name as ALLMODELS lists it. It is sent as typed.</span>}
+      {!invalid && !free && models.length === 0 && <span style={noteStyle}>No model list yet. Type a slug, or save a key in Settings &gt; Providers &amp; models &gt; OpenRouter.</span>}
     </div>
   );
 }
@@ -65,12 +72,14 @@ export function OpenRouterModelInput({ value, onChange, style, autoFocus }: {
 // a value typed just before the submit click is not lost. Without it (CONFIG,
 // where a change is saved at once) a value is passed up when the field loses
 // focus, and when the fields are removed from the screen.
-export function OpenRouterParamsFields({ value, onChange, compact, live }: {
+export function OpenRouterParamsFields({ value, onChange, compact, live, provider = 'openrouter' }: {
+  provider?: HostedApiProvider;
   value: OpenRouterParams | undefined;
   onChange: (next: OpenRouterParams) => void;
   compact?: boolean;
   live?: boolean;
 }) {
+  const label = HOSTED_API[provider].label;
   const text = (params: OpenRouterParams | undefined) => Object.fromEntries(OPENROUTER_SAMPLING_KEYS.map((key) => [key, params?.[key] === undefined ? '' : String(params[key])])) as Record<string, string>;
   type Switches = { disableTools: boolean; leanContext: boolean };
   const switches = (params: OpenRouterParams | undefined): Switches => ({ disableTools: params?.disableTools === true, leanContext: params?.leanContext === true });
@@ -98,7 +107,7 @@ export function OpenRouterParamsFields({ value, onChange, compact, live }: {
     if (JSON.stringify(next) !== saved) onChange(next);
   };
   return (
-    <div data-testid="openrouter-params" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+    <div data-testid={`${provider}-params`} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
       <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(auto-fit, minmax(120px, 1fr))' : 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
         {OPENROUTER_SAMPLING_KEYS.map((key) => {
           const range = OPENROUTER_PARAM_RANGES[key];
@@ -107,7 +116,7 @@ export function OpenRouterParamsFields({ value, onChange, compact, live }: {
               <span className="display-font" style={{ fontSize: '9px', letterSpacing: '1px', color: 'var(--color-fg-muted)' }}>{range.label.toUpperCase()}</span>
               <input
                 type="text" inputMode="decimal" value={draft[key]} placeholder={`unset (${range.min} to ${range.max})`}
-                aria-label={`OpenRouter ${range.label}`}
+                aria-label={`${label} ${range.label}`}
                 onChange={(e) => {
                   const next = { ...draft, [key]: e.target.value };
                   setDraft(next);
@@ -122,15 +131,15 @@ export function OpenRouterParamsFields({ value, onChange, compact, live }: {
         })}
       </div>
       <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', minHeight: '24px' }}>
-        <input type="checkbox" aria-label="OpenRouter Text-only" checked={value?.disableTools === true}
+        <input type="checkbox" aria-label={`${label} Text-only`} checked={value?.disableTools === true}
           onChange={(e) => commit(draft, { disableTools: e.target.checked, leanContext: e.target.checked ? true : value?.leanContext === true })} style={{ marginTop: '2px' }} />
         <span style={noteStyle}>
-          <span style={{ color: 'var(--color-fg)' }}>Text-only (no tools).</span> For writing models that cannot call tools. A model that OpenRouter lists without tool support runs this way by itself. Arco offers no tools and refuses any tool call, so the agent cannot read files, run commands or use the cluster tools. In a cluster, Arco puts its mail in the prompt and sends its reply back to the sender.
+          <span style={{ color: 'var(--color-fg)' }}>Text-only (no tools).</span> For writing models that cannot call tools.{provider === 'openrouter' ? ' A model that OpenRouter lists without tool support runs this way by itself.' : ''} Arco offers no tools and refuses any tool call, so the agent cannot read files, run commands or use the cluster tools. In a cluster, Arco puts its mail in the prompt and sends its reply back to the sender.
         </span>
       </label>
       {/* Turning Text-only on turns this on too; after that each is changed alone. */}
       <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', minHeight: '24px' }}>
-        <input type="checkbox" aria-label="OpenRouter Lean context" checked={value?.leanContext === true}
+        <input type="checkbox" aria-label={`${label} Lean context`} checked={value?.leanContext === true}
           onChange={(e) => commit(draft, { disableTools: value?.disableTools === true, leanContext: e.target.checked })} style={{ marginTop: '2px' }} />
         <span style={noteStyle}>
           <span style={{ color: 'var(--color-fg)' }}>Lean context (skip repo instructions, shared plan, and board dump).</span> Arco leaves out the project knowledge base, the skills list, the plan note, the shared cluster plan and the Director's open-work list. The role, the cluster rules and the tools stay. Turning Text-only on turns this on; it can be turned off again.

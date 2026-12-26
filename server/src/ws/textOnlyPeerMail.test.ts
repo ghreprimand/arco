@@ -37,7 +37,7 @@ engine.initTurnEngine({ previewAutoDetect: { noteAgentText() {}, notePotentialDe
 
 const LONG_REPLY = 'LONG_DRAFT '.repeat(2000);
 
-test('a text-only OpenRouter member gets its mail in the prompt and its reply goes back to the sender', async (t) => {
+for (const provider of ['openrouter', 'allmodels'] as const) test(`a text-only ${provider} member gets its mail in the prompt and its reply goes back to the sender`, async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [] }));
   const id = randomUUID(), peer = randomUUID(), cwd = join(root, id);
   mkdirSync(cwd, { recursive: true });
@@ -51,8 +51,8 @@ test('a text-only OpenRouter member gets its mail in the prompt and its reply go
     emit({ type: 'worker_text', text: reply }); emit({ type: 'worker_complete', costUsd: 0, durationMs: 1 });
     return { id: spec.id, text: reply, costUsd: 0, durationMs: 1 };
   }, getWorkerPid: () => undefined };
-  const wf = { config: { name: 'Writer', workingDirectory: cwd, primaryProvider: 'openrouter', primaryModel: 'vendor/writer', primaryEffort: 'low', openrouterParams: { disableTools: true }, autoCompaction: { enabled: false }, autoHandoff: { enabled: false, afterCompactions: 5 } },
-    primary: { provider: 'openrouter', model: 'vendor/writer', effort: 'low', skipPermissions: false }, manager, busy: false, observers: new Set([ws]), queue: { steering: [], followUp: [] }, autoHandoff: { enabled: false, afterCompactions: 5, compactions: 0, fired: false }, lastContextPercent: 0 } as any;
+  const wf = { config: { name: 'Writer', workingDirectory: cwd, primaryProvider: provider, primaryModel: 'vendor/writer', primaryEffort: 'low', openrouterParams: { disableTools: true }, autoCompaction: { enabled: false }, autoHandoff: { enabled: false, afterCompactions: 5 } },
+    primary: { provider, model: 'vendor/writer', effort: 'low', skipPermissions: false }, manager, busy: false, observers: new Set([ws]), queue: { steering: [], followUp: [] }, autoHandoff: { enabled: false, afterCompactions: 5, compactions: 0, fired: false }, lastContextPercent: 0 } as any;
   workflows.set(id, wf); workflowCwds.set(id, cwd); await initWorkflowStore(cwd, id);
   const cluster = await store.createCluster({ cwd, memberWorkflowIds: [id, peer], progressTracking: 'both' });
   const plan = await createPlan(cwd, { title: 'Fixture cluster plan', body: '- [ ] PLAN_MARKER' });

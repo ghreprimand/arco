@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { useAppStore } from '../../stores/appStore';
 import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
 import { selectedClaudeTransport } from '../../utils/claudeAuth';
@@ -176,8 +177,8 @@ export function FreshMemberForm({ templateConfig, clusterDefault, testId, direct
               cursor: 'pointer',
             }}
           />
-        ) : provider === 'openrouter' ? (
-          <OpenRouterModelInput value={model} onChange={setModel} />
+        ) : isHostedApiProvider(provider) ? (
+          <OpenRouterModelInput provider={provider} value={model} onChange={setModel} />
         ) : (
           <select
             data-help="cluster.fresh.model"

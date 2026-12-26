@@ -1,5 +1,6 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { OpenRouterModelInput } from './OpenRouterFields';
-import { isOpenRouterModelSlug } from '@arco/shared';
+import { isHostedApiModelSlug } from '@arco/shared';
 import { ClaudeNativeAccountPicker } from './ClaudeNativeAccountPicker';
 import { useClaudeNativeCatalogFor } from '../hooks/useClaudeNativeCatalog';
 import { selectedClaudeTransport } from '../utils/claudeAuth';
@@ -119,7 +120,7 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
     }
   }, [provider, providerAccountRef, codexAccounts, parentConfig.primaryProvider, parentConfig.providerAccountRef]);
 
-  const availableProviders = (['claude', 'codex', 'cursor',   'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'] as ProviderName[]).filter((p) => {
+  const availableProviders = (['claude', 'codex', 'cursor',   'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter', 'allmodels'] as ProviderName[]).filter((p) => {
     if (!isProviderEnabled(p)) return false;
 
     return Boolean(authStatus?.[p]?.loggedIn);
@@ -132,7 +133,7 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
   // catalog arriving mid-render (alias becomes invalid), provider switch
   // mid-edit. Same as ReviewDialog.
   useEffect(() => {
-    if (provider === 'openrouter' && isOpenRouterModelSlug(String(model))) return;
+    if (isHostedApiProvider(provider) && isHostedApiModelSlug(provider, String(model))) return;
     if (modelChoices.length === 0) return;
     if (!modelChoices.includes(model)) {
       setModel(defaultModelForProvider(provider, catalogs));
@@ -266,8 +267,8 @@ export function SpawnDialog({ parentConfig, parentPlanTitle, initialDirection, i
 
         {(
           <Field label="MODEL" helpKey="spawn.model">
-            {provider === 'openrouter' ? (
-              <OpenRouterModelInput value={String(model)} onChange={(id) => setModel(id as ModelName)} />
+            {isHostedApiProvider(provider) ? (
+              <OpenRouterModelInput provider={provider} value={String(model)} onChange={(id) => setModel(id as ModelName)} />
             ) : provider === 'cursor' && cursorCatalog?.models?.length ? (
               // Cursor: family × effort × flags (effort baked into the id).
               <CursorModelSelect

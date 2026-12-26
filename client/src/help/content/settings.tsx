@@ -72,6 +72,12 @@ export const settingsHelp: Record<string, HelpEntry> = {
       Pin models from the catalog, or type a full slug, to give model pickers a short list; with nothing pinned they list the whole catalog.
       The endpoint must be https://, or http:// on this machine only.</p>,
   },
+  'settings.allmodels': {
+    title: 'ALLMODELS', manualSection: 'allmodels',
+    body: <p>Save, test or clear the ALLMODELS API key. The key is kept in Arco's protected sign-in file and is never shown again.
+      Arco keeps no model list for ALLMODELS: type a model name in any model field and it is sent as typed. Save the names you use as favorites to pick them from a list.
+      The endpoint must be https://, or http:// on this machine only.</p>,
+  },
   'settings.deepseek': {
     title: 'Xolotl · DeepSeek profiles', manualSection: 'deepseek',
     body: <p>Load Exact or Light through the guarded launcher at port 8150.

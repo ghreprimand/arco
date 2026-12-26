@@ -5,6 +5,7 @@
 // public-project blocks are added after this, in turnEngine.ts. The order of
 // the parts is what the model sees; pinned by turnPrompt.test.ts.
 
+import { isHostedApiProvider } from '@arco/shared';
 import { chatSystemPrompt } from '../chatMode.js';
 import { withPreviewNudge } from '../server/prompts.js';
 import { VOICE_OPERATOR_PROMPT } from '../voice/operatorPrompt.js';
@@ -29,7 +30,7 @@ export interface BasePromptParts {
 // Local HTTP transports take stable instructions in the provider's system
 // prompt field; Claude and Codex fold them into the appended prompt.
 export function usesSystemPromptField(provider: string): boolean {
-  return provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || provider === 'strata' || provider === 'deepseek' || provider === 'openrouter';
+  return provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || provider === 'strata' || provider === 'deepseek' || isHostedApiProvider(provider);
 }
 
 export function composeBasePrompts(p: BasePromptParts): { systemPrompt: string | undefined; appendSystemPrompt: string | undefined } {

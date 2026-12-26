@@ -1,5 +1,6 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { OpenRouterModelInput } from './OpenRouterFields';
-import { isOpenRouterModelSlug } from '@arco/shared';
+import { isHostedApiModelSlug } from '@arco/shared';
 import { useClaudeNativeCatalogFor } from '../hooks/useClaudeNativeCatalog';
 import { useEffect, useState, type CSSProperties } from 'react';
 import type { WorkflowConfig, ProviderName, ModelName, EffortLevel } from '@arco/shared';
@@ -71,7 +72,7 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
     effort !== currentConfig.primaryEffort ||
     accountChanged;
 
-  const availableProviders = (['claude', 'codex', 'cursor', 'antigravity-cli', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'] as ProviderName[]).filter((p) => {
+  const availableProviders = (['claude', 'codex', 'cursor', 'antigravity-cli', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter', 'allmodels'] as ProviderName[]).filter((p) => {
 
     if (!isProviderEnabled(p)) return false;
     if (p === 'antigravity-cli') return !!authStatus?.[p]?.installedModels?.length;
@@ -89,7 +90,7 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
   // mid-edit. Same as ReviewDialog.
   useEffect(() => {
     const available = modelsForProvider(provider, catalogs);
-    if (provider === 'openrouter' && isOpenRouterModelSlug(String(model))) return;
+    if (isHostedApiProvider(provider) && isHostedApiModelSlug(provider, String(model))) return;
     if (available.length === 0) return;
     if (!available.includes(model)) {
       setModel(defaultModelForProvider(provider, catalogs));
@@ -100,7 +101,7 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
   // same rationale as the primary clamp above (catalog timing, provider switch).
   useEffect(() => {
     const available = modelsForProvider(sumProvider, catalogs);
-    if (sumProvider === 'openrouter' && isOpenRouterModelSlug(String(sumModel))) return;
+    if (isHostedApiProvider(sumProvider) && isHostedApiModelSlug(sumProvider, String(sumModel))) return;
     if (available.length === 0) return;
     if (!available.includes(sumModel)) {
       setSumModel(defaultModelForProvider(sumProvider, catalogs));
@@ -224,8 +225,8 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
             </Field>
 
             <Field label="MODEL" helpKey="handoff.summarizer.model">
-              {sumProvider === 'openrouter' ? (
-                <OpenRouterModelInput value={String(sumModel)} onChange={(id) => setSumModel(id as ModelName)} />
+              {isHostedApiProvider(sumProvider) ? (
+                <OpenRouterModelInput provider={sumProvider} value={String(sumModel)} onChange={(id) => setSumModel(id as ModelName)} />
               ) : sumProvider === 'cursor' && cursorCatalog?.models?.length ? (
                 // Cursor: family × effort × flags (effort baked into the id) — ~150 ids
                 // is too many for a pill row. Same picker as SpawnDialog / composer.
@@ -332,8 +333,8 @@ export function HandoffDialog({ currentConfig, onConfirm, onCancel }: Props) {
         )}
 
         <Field label="MODEL" helpKey="handoff.model">
-          {provider === 'openrouter' ? (
-            <OpenRouterModelInput value={String(model)} onChange={(id) => setModel(id as ModelName)} />
+          {isHostedApiProvider(provider) ? (
+            <OpenRouterModelInput provider={provider} value={String(model)} onChange={(id) => setModel(id as ModelName)} />
           ) : provider === 'cursor' && cursorCatalog?.models?.length ? (
             // Cursor: family × effort × flags (effort baked into the id) — ~150 ids
             // is too many for a pill row. Same picker as SpawnDialog / composer.

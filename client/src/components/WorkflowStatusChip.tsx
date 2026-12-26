@@ -4,7 +4,7 @@ import { useAppStore } from '../stores/appStore';
 import type { ProviderName } from '@arco/shared';
 import { useKeepInWindow } from '../layout/keepInWindow';
 
-const PROVIDER_ORDER: ProviderName[] = ['claude',  'codex', 'cursor', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'];
+const PROVIDER_ORDER: ProviderName[] = ['claude',  'codex', 'cursor', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter', 'allmodels'];
 const PROVIDER_LABEL: Record<ProviderName, string> = {
   claude: 'CLAUDE',
 
@@ -17,6 +17,7 @@ const PROVIDER_LABEL: Record<ProviderName, string> = {
   strata: 'STRATA',
   deepseek: 'XOLOTL',
   openrouter: 'OPENROUTER',
+  allmodels: 'ALLMODELS',
 
 };
 

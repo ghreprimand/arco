@@ -8,6 +8,33 @@
 export const OPENROUTER_DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 export const OPENROUTER_MAX_PINNED_MODELS = 200;
 
+// ── Hosted API providers ──
+//
+// ALLMODELS (allmodels.io) is a second hosted, OpenAI-compatible API. It
+// shares OpenRouter's key storage, base-URL rule, per-tab options, history
+// replay and compaction, and differs only in what goes on the wire: a plain
+// OpenAI request with a bearer key, and a model name that is passed through
+// as typed. Everything the two have in common asks isHostedApiProvider();
+// only the request builders ask which one it is.
+export const ALLMODELS_DEFAULT_BASE_URL = 'https://api.allmodels.io/oai';
+export type HostedApiProvider = 'openrouter' | 'allmodels';
+export const HOSTED_API_PROVIDERS = ['openrouter', 'allmodels'] as const satisfies readonly HostedApiProvider[];
+export interface HostedApiInfo {
+  label: string;
+  defaultBaseUrl: string;
+  keyEnv: string;
+  baseEnv: string;
+  // The settings route, and the Settings section id suffix.
+  apiPath: string;
+}
+export const HOSTED_API: Record<HostedApiProvider, HostedApiInfo> = {
+  openrouter: { label: 'OpenRouter', defaultBaseUrl: OPENROUTER_DEFAULT_BASE_URL, keyEnv: 'OPENROUTER_API_KEY', baseEnv: 'OPENROUTER_BASE_URL', apiPath: '/api/openrouter' },
+  allmodels: { label: 'ALLMODELS', defaultBaseUrl: ALLMODELS_DEFAULT_BASE_URL, keyEnv: 'ALLMODELS_API_KEY', baseEnv: 'ALLMODELS_BASE_URL', apiPath: '/api/allmodels' },
+};
+export function isHostedApiProvider(value: unknown): value is HostedApiProvider {
+  return value === 'openrouter' || value === 'allmodels';
+}
+
 // The API key rides every request to the base URL, so an override may only be
 // https:// or plain http:// to this machine. Anything else is refused before
 // a request is built. There is no fallback to the default: a silently ignored
@@ -15,20 +42,24 @@ export const OPENROUTER_MAX_PINNED_MODELS = 200;
 const OPENROUTER_LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
 export type OpenRouterBaseResult = { ok: true; baseUrl: string } | { ok: false; error: string };
 
-export function validateOpenRouterBaseUrl(raw: unknown): OpenRouterBaseResult {
-  if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048) return { ok: false, error: 'The OpenRouter base URL is not a valid URL.' };
+export function validateHostedApiBaseUrl(raw: unknown, label: string): OpenRouterBaseResult {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048) return { ok: false, error: `The ${label} base URL is not a valid URL.` };
   let url: URL;
-  try { url = new URL(raw.trim()); } catch { return { ok: false, error: 'The OpenRouter base URL is not a valid URL.' }; }
-  if (url.username || url.password) return { ok: false, error: 'The OpenRouter base URL must not contain a user name or password.' };
-  if (url.search || url.hash) return { ok: false, error: 'The OpenRouter base URL must not contain a query or fragment.' };
+  try { url = new URL(raw.trim()); } catch { return { ok: false, error: `The ${label} base URL is not a valid URL.` }; }
+  if (url.username || url.password) return { ok: false, error: `The ${label} base URL must not contain a user name or password.` };
+  if (url.search || url.hash) return { ok: false, error: `The ${label} base URL must not contain a query or fragment.` };
   if (url.protocol === 'http:') {
     if (!OPENROUTER_LOOPBACK_HOSTS.includes(url.hostname.toLowerCase())) {
-      return { ok: false, error: 'The OpenRouter base URL must use https://. Plain http:// is accepted only for 127.0.0.1, localhost or [::1], so the API key is never sent unencrypted over a network.' };
+      return { ok: false, error: `The ${label} base URL must use https://. Plain http:// is accepted only for 127.0.0.1, localhost or [::1], so the API key is never sent unencrypted over a network.` };
     }
   } else if (url.protocol !== 'https:') {
-    return { ok: false, error: 'The OpenRouter base URL must start with https:// (or http:// for 127.0.0.1, localhost or [::1]).' };
+    return { ok: false, error: `The ${label} base URL must start with https:// (or http:// for 127.0.0.1, localhost or [::1]).` };
   }
   return { ok: true, baseUrl: `${url.origin}${url.pathname.replace(/\/+$/, '')}` };
+}
+
+export function validateOpenRouterBaseUrl(raw: unknown): OpenRouterBaseResult {
+  return validateHostedApiBaseUrl(raw, 'OpenRouter');
 }
 
 // A model slug is `author/name` with an optional `:variant` suffix. Arco
@@ -39,15 +70,30 @@ export function isOpenRouterModelSlug(value: unknown): value is string {
     && /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(value);
 }
 
-export function sanitizeOpenRouterModels(value: unknown): string[] {
+// ALLMODELS model names are whatever its endpoint accepts, so the only rule
+// is one run of printable characters with no spaces. Arco never checks the
+// name against a model list; the endpoint answers for it when a turn runs.
+export function isAllModelsModelSlug(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 200 && /^[\x21-\x7e]+$/.test(value);
+}
+
+export function isHostedApiModelSlug(provider: HostedApiProvider, value: unknown): value is string {
+  return provider === 'allmodels' ? isAllModelsModelSlug(value) : isOpenRouterModelSlug(value);
+}
+
+export function sanitizeHostedApiModels(provider: HostedApiProvider, value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const out: string[] = [];
   for (const item of value) {
     const slug = typeof item === 'string' ? item.trim() : '';
-    if (isOpenRouterModelSlug(slug) && !out.includes(slug)) out.push(slug);
+    if (isHostedApiModelSlug(provider, slug) && !out.includes(slug)) out.push(slug);
     if (out.length >= OPENROUTER_MAX_PINNED_MODELS) break;
   }
   return out;
+}
+
+export function sanitizeOpenRouterModels(value: unknown): string[] {
+  return sanitizeHostedApiModels('openrouter', value);
 }
 
 export interface OpenRouterCatalogModel {
@@ -59,7 +105,7 @@ export interface OpenRouterCatalogModel {
   reasoning: boolean;
 }
 
-// GET /api/openrouter. Never includes the key.
+// GET /api/openrouter and GET /api/allmodels. Never includes the key.
 export interface OpenRouterStatus {
   configured: boolean;
   source: 'stored' | 'env' | 'none';

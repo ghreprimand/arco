@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { CODEX_MODEL_INFO, CLAUDE_MODEL_EFFORTS, CLAUDE_EFFORTS, ollamaEffortsFor } from '@arco/shared';
 import type { TokenUsage, ProviderName, ModelName, EffortLevel, ClaudeCatalogSnapshot, CodexCatalogSnapshot, OllamaThinkingInfo } from '@arco/shared';
 
@@ -49,7 +50,7 @@ export function formatTokenCount(n: number): string {
 // Total tokens processed for a turn/job. Caches count toward the billable
 // pie chart but are much cheaper per-token, so we still surface them.
 export function totalTokens(t: TokenUsage, provider?: ProviderName): number {
-  if (provider === 'openrouter') return (t.input ?? 0) + (t.output ?? 0);
+  if (isHostedApiProvider(provider)) return (t.input ?? 0) + (t.output ?? 0);
   if (provider === 'codex') {
     return t.total ?? ((t.input ?? 0) + (t.output ?? 0));
   }
@@ -64,7 +65,7 @@ export function totalTokens(t: TokenUsage, provider?: ProviderName): number {
 // Claude shape and do not populate cache fields, leaving the result as input.
 export function contextTokens(t: TokenUsage, provider?: ProviderName): number {
   // Codex and OpenRouter report cached input as a subset of input.
-  if (provider === 'codex' || provider === 'openrouter') {
+  if (provider === 'codex' || isHostedApiProvider(provider)) {
     return t.input ?? 0;
   }
   return (t.input ?? 0) + (t.cacheCreate ?? 0);
@@ -142,6 +143,8 @@ export function effortsForProvider(provider: ProviderName | undefined): EffortLe
   // OpenRouter: sent as reasoning.effort to models that advertise reasoning;
   // None sends nothing, and other models ignore the setting.
   if (provider === 'openrouter') return ['none', 'low', 'medium', 'high', 'xhigh'];
+  // ALLMODELS: sent as reasoning_effort; None sends nothing.
+  if (provider === 'allmodels') return ['none', 'low', 'medium', 'high', 'max'];
   return [];
 }
 
@@ -252,7 +255,7 @@ export function contextPercentColor(percent: number): string {
 export function tokenHoverTitle(t: TokenUsage, labelPrefix?: string, provider?: ProviderName): string {
   const total = totalTokens(t, provider);
   const ctx = contextTokens(t, provider);
-  const ctxFormula = provider === 'codex' || provider === 'openrouter' ? 'input (cacheRead is a subset)' : 'input+cacheCreate';
+  const ctxFormula = provider === 'codex' || isHostedApiProvider(provider) ? 'input (cacheRead is a subset)' : 'input+cacheCreate';
   const lines: string[] = [];
   if (labelPrefix) lines.push(labelPrefix);
   lines.push(provider === 'claude' ? `${total.toLocaleString()} total usage` : `${total.toLocaleString()} total · ${ctx.toLocaleString()} ctx (${ctxFormula})`);
@@ -280,7 +283,7 @@ export function formatTokPerSec(rate: number): string {
 // includes its cache hits; Anthropic input excludes cache reads and writes.
 export function promptTokenCounts(t: TokenUsage, provider?: ProviderName): { fresh: number; prompt: number } {
   const cached = t.cacheRead ?? 0, created = t.cacheCreate ?? 0;
-  return provider === 'codex' || provider === 'openrouter'
+  return provider === 'codex' || isHostedApiProvider(provider)
     ? { fresh: Math.max(0, t.input - cached), prompt: t.input }
     : { fresh: t.input, prompt: t.input + cached + created };
 }

@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { requireClaudeNativeAccount } from '../providerAccounts.js';
 import { sanitizeOpenRouterParams } from '@arco/shared';
 // The settings of a new cluster member. Four paths create members:
@@ -136,7 +137,7 @@ export async function memberConfigFromSpec(m: ScratchMemberSpec, index: number, 
     ...(storedOutputStyle(m.outputStyle) ? { outputStyle: storedOutputStyle(m.outputStyle) } : {}),
   };
   if (m.provider === 'claude' && m.claudeTransport) config.claudeTransport = m.claudeTransport;
-  if (m.provider === 'openrouter') {
+  if (isHostedApiProvider(m.provider)) {
     const params = sanitizeOpenRouterParams(m.openrouterParams);
     if (params) config.openrouterParams = params;
   }
@@ -186,7 +187,7 @@ export async function memberModelRefusal(provider: ClusterMemberProvider, model:
   const inferred = inferClusterProviderFromModel(model);
   // An OpenRouter slug names its vendor (`anthropic/...`, `openai/...`); it is
   // never another provider's model id.
-  if (provider !== 'cursor' && provider !== 'openrouter' && inferred && inferred !== provider) return `provider_model_mismatch:${provider}:${model}`;
+  if (provider !== 'cursor' && !isHostedApiProvider(provider) && inferred && inferred !== provider) return `provider_model_mismatch:${provider}:${model}`;
   if (!(await isKnownModel(provider, model))) return `unknown_model:${model}`;
   return null;
 }

@@ -166,7 +166,7 @@ export async function executeHandoffHistory(callerId: string, input: unknown): P
 export async function appendHandoffNotice(cwd: string, callerId: string, artifactName: string, body: string, sourceKey?: string): Promise<string> {
  const wf = workflows.get(callerId);
  if (!sourceKey || !wf || !historyAccessAllowed(callerId, wf.config)) return body;
- if (!['claude', 'codex', 'cursor', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'].includes(wf.primary.provider)) return body;
+ if (!['claude', 'codex', 'cursor', 'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter', 'allmodels'].includes(wf.primary.provider)) return body;
  if (wf.primary.tools && !wf.primary.tools.includes('handoff_history')) return body;
  if (wf.primary.provider === 'lmstudio' && historyToolSupport(wf, wf.primary.model ?? '') !== true) return body;
  if (wf.primary.provider === 'llamacpp') {

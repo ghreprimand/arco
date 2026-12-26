@@ -15,6 +15,8 @@ import { getOllamaBase, probeOllama } from './providers/ollama.js';
 import { probeCodexLoggedIn } from './providers/codex.js';
 import { probeLlamacpp } from './providers/llamacpp.js';
 import { getDeepSeekBase, probeDeepSeek } from './providers/deepseek.js';
+import { HOSTED_API, isHostedApiProvider, type HostedApiProvider } from '@arco/shared';
+import { probeAllModels } from './providers/allmodels.js';
 import { probeOpenRouter } from './providers/openrouter.js';
 import { openRouterKeyStatus } from './providers/openrouterAuth.js';
 import { resolveOpenRouterBase } from './providers/openrouterBase.js';
@@ -96,6 +98,7 @@ export interface AuthStatusByProvider {
   cursor: AuthStatus;
   'antigravity-cli'?: AuthStatus;
   openrouter?: AuthStatus;
+  allmodels?: AuthStatus;
 }
 
 // Shell out to `claude auth status --json`. Safe to call repeatedly; the
@@ -340,11 +343,12 @@ async function getDeepSeekAuthStatus(): Promise<AuthStatus> {
 // OpenRouter: signed in means a key is stored or set in the environment and
 // the base URL passes the https-or-loopback rule. The status carries where
 // the key comes from, never the key.
-async function getOpenRouterAuthStatus(): Promise<AuthStatus> {
-  const [base, key] = await Promise.all([resolveOpenRouterBase(), openRouterKeyStatus()]);
-  const apiProvider = base.ok ? `openrouter:${base.baseUrl}` : 'openrouter';
+async function getOpenRouterAuthStatus(provider: HostedApiProvider = 'openrouter'): Promise<AuthStatus> {
+  const [base, key] = await Promise.all([resolveOpenRouterBase(provider), openRouterKeyStatus(provider)]);
+  const apiProvider = base.ok ? `${provider}:${base.baseUrl}` : provider;
   if (!base.ok) return { loggedIn: false, apiProvider, keySource: key.source, error: base.error };
-  const probe = await probeOpenRouter();
+  // ALLMODELS: the saved favorites only; no request is made.
+  const probe: Awaited<ReturnType<typeof probeOpenRouter>> = provider === 'allmodels' ? await probeAllModels() : await probeOpenRouter();
   return {
     loggedIn: probe.up,
     apiProvider,
@@ -393,7 +397,7 @@ async function getCursorAuthStatus(explicit = false): Promise<AuthStatus> {
 }
 
 export async function getAuthStatus(): Promise<AuthStatusByProvider> {
-  const [claude, ollama, codex, github, llamacpp, lmstudio, strata, deepseek, cursor, antigravity, openrouter] = await Promise.all([
+  const [claude, ollama, codex, github, llamacpp, lmstudio, strata, deepseek, cursor, antigravity, openrouter, allmodels] = await Promise.all([
     getClaudeAuthStatus(),
     getOllamaAuthStatus(),
     getCodexAuthStatus(),
@@ -405,8 +409,9 @@ export async function getAuthStatus(): Promise<AuthStatusByProvider> {
     getCursorAuthStatus(),
     antigravityStatus(),
     getOpenRouterAuthStatus(),
+    getOpenRouterAuthStatus('allmodels'),
   ]);
-  return { claude, ollama, codex, github, llamacpp, lmstudio, strata, deepseek, cursor, 'antigravity-cli': antigravity, openrouter };
+  return { claude, ollama, codex, github, llamacpp, lmstudio, strata, deepseek, cursor, 'antigravity-cli': antigravity, openrouter, allmodels };
 }
 
 // Explicit Connections check: probe only the operator-selected integration.
@@ -416,7 +421,7 @@ export async function getConnectionStatus(provider: AuthLoginTarget): Promise<Au
     claude:getClaudeAuthStatus, codex:getCodexAuthStatus,  github:getGithubAuthStatus, cursor:() => getCursorAuthStatus(true),
     'antigravity-cli': antigravityStatus,
     ollama:getOllamaAuthStatus, lmstudio:getLmstudioAuthStatus, strata:getStrataAuthStatus,
-    llamacpp:getLlamacppAuthStatus, deepseek:getDeepSeekAuthStatus, openrouter:getOpenRouterAuthStatus,
+    llamacpp:getLlamacppAuthStatus, deepseek:getDeepSeekAuthStatus, openrouter:() => getOpenRouterAuthStatus(), allmodels:() => getOpenRouterAuthStatus('allmodels'),
   };
   return probes[provider]();
 }
@@ -490,7 +495,10 @@ export async function triggerAuthLogin(provider: LoginSessionTarget = 'claude', 
       manual: 'Ollama has no auth. If the row reads "daemon not reachable", run `ollama serve` on this machine (or set OLLAMA_URL_BASE to point elsewhere).',
     };
   }
-  if (provider === 'openrouter') return { started: false, manual: 'OpenRouter has no sign-in. Save an API key in Settings > Providers & models > OpenRouter, or set OPENROUTER_API_KEY before starting Arco.' };
+  if (isHostedApiProvider(provider)) {
+    const info = HOSTED_API[provider];
+    return { started: false, manual: `${info.label} has no sign-in. Save an API key in Settings > Providers & models > ${info.label}, or set ${info.keyEnv} before starting Arco.` };
+  }
   if (provider === 'deepseek') return { started: false, manual: 'Use DeepSeek controls to load Exact or Light through the guarded Xolotl launcher. Endpoint defaults to http://127.0.0.1:8150/v1.' };
   if (provider === 'strata') return { started: false, manual: 'Start the standalone Strata service; configure settings.strata.baseUrl or STRATA_URL_BASE (default http://127.0.0.1:8081/v1).' };
   if (provider === 'lmstudio') {

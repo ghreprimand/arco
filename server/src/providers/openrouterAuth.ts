@@ -3,9 +3,12 @@ import { dirname, join } from 'node:path';
 import * as lockfile from 'proper-lockfile';
 import { atomicWriteFile } from '../atomicFile.js';
 import { arcoHome, assertTestHomeSafe } from '../arcoHome.js';
+import { HOSTED_API, type HostedApiProvider } from '@arco/shared';
 
-// The OpenRouter API key lives in ~/.arco/auth.json under `openrouter`, beside
-// the Claude Native credentials. The same rules apply: owner-only file mode,
+// The OpenRouter API key lives in ~/.arco/auth.json under `openrouter`, and the
+// ALLMODELS key under `allmodels`, beside the Claude Native credentials. Each
+// function takes the provider and touches only that provider's entry. The
+// same rules apply: owner-only file mode,
 // atomic replacement, and a lock on the file around every read-modify-write so
 // a concurrent token refresh and a key save cannot overwrite each other.
 //
@@ -64,48 +67,48 @@ export function normalizeOpenRouterKey(value: unknown): string | null {
   return key;
 }
 
-function storedKey(raw: Record<string, unknown>): OpenRouterStoredKey | null {
-  const entry = raw.openrouter as { apiKey?: unknown; updatedAt?: unknown } | undefined;
+function storedKey(raw: Record<string, unknown>, provider: HostedApiProvider): OpenRouterStoredKey | null {
+  const entry = raw[provider] as { apiKey?: unknown; updatedAt?: unknown } | undefined;
   const apiKey = normalizeOpenRouterKey(entry?.apiKey);
   if (!apiKey) return null;
   return { apiKey, updatedAt: typeof entry?.updatedAt === 'number' && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0 };
 }
 
-export async function loadOpenRouterKey(): Promise<OpenRouterStoredKey | null> {
-  try { return storedKey(await readRaw(authPath())); } catch { return null; }
+export async function loadOpenRouterKey(provider: HostedApiProvider = 'openrouter'): Promise<OpenRouterStoredKey | null> {
+  try { return storedKey(await readRaw(authPath()), provider); } catch { return null; }
 }
 
-export async function saveOpenRouterKey(value: unknown, now = Date.now()): Promise<boolean> {
+export async function saveOpenRouterKey(value: unknown, now = Date.now(), provider: HostedApiProvider = 'openrouter'): Promise<boolean> {
   const apiKey = normalizeOpenRouterKey(value);
   if (!apiKey) return false;
   await withLock(async (path) => {
     const data = await readRaw(path);
-    await atomicWriteFile(path, JSON.stringify({ ...data, openrouter: { apiKey, updatedAt: now } }, null, 2), { mode: 0o600 });
+    await atomicWriteFile(path, JSON.stringify({ ...data, [provider]: { apiKey, updatedAt: now } }, null, 2), { mode: 0o600 });
   });
   return true;
 }
 
-export async function clearOpenRouterKey(): Promise<void> {
+export async function clearOpenRouterKey(provider: HostedApiProvider = 'openrouter'): Promise<void> {
   await withLock(async (path) => {
     const data = await readRaw(path);
-    if (!('openrouter' in data)) return;
-    delete data.openrouter;
+    if (!(provider in data)) return;
+    delete data[provider];
     await atomicWriteFile(path, JSON.stringify(data, null, 2), { mode: 0o600 });
   });
 }
 
 // A saved key wins over the environment, so the key the operator sees as
 // "stored" in Settings is always the one a turn uses.
-export async function resolveOpenRouterKey(): Promise<{ key: string | null; source: OpenRouterKeySource; updatedAt?: number }> {
-  const stored = await loadOpenRouterKey();
+export async function resolveOpenRouterKey(provider: HostedApiProvider = 'openrouter'): Promise<{ key: string | null; source: OpenRouterKeySource; updatedAt?: number }> {
+  const stored = await loadOpenRouterKey(provider);
   if (stored) return { key: stored.apiKey, source: 'stored', updatedAt: stored.updatedAt };
-  const env = normalizeOpenRouterKey(process.env.OPENROUTER_API_KEY);
+  const env = normalizeOpenRouterKey(process.env[HOSTED_API[provider].keyEnv]);
   if (env) return { key: env, source: 'env' };
   return { key: null, source: 'none' };
 }
 
-export async function openRouterKeyStatus(): Promise<{ configured: boolean; source: OpenRouterKeySource; updatedAt?: number }> {
-  const { key, source, updatedAt } = await resolveOpenRouterKey();
+export async function openRouterKeyStatus(provider: HostedApiProvider = 'openrouter'): Promise<{ configured: boolean; source: OpenRouterKeySource; updatedAt?: number }> {
+  const { key, source, updatedAt } = await resolveOpenRouterKey(provider);
   return { configured: !!key, source, ...(updatedAt ? { updatedAt } : {}) };
 }
 

@@ -45,6 +45,7 @@ other providers retain their own effort values.
 | [DeepSeek (Xolotl)](#deepseek-xolotl) |
 | [llama.cpp](#llamacpp) |
 | [OpenRouter](#openrouter) |
+| [ALLMODELS](#allmodels) |
 | [External MCP integrations](#external-mcp-integrations) |
 | [Comparison matrix](#comparison-matrix) |
 | [Error-classifier taxonomy](#error-classifier-taxonomy) |
@@ -66,6 +67,7 @@ other providers retain their own effort values.
 | llama.cpp | (single) | low / high (`low` = `/no_think`) | None | Operator-managed GGUF catalog at `~/.arco/llamacpp.json`. Singleton `llama-server` process owned by Arco (`llamacppManager`); switching aliases SIGTERMs the old server and warms the new one. OpenAI-compatible chat-completions + SSE streaming. Same tool-loop runtime as Ollama, with in-place auto-recovery (reasoning runaway / stream stall / tool-cap / context fill). Override binary with `ARCO_LLAMACPP_BIN`. |
 | LM Studio | (single) | low / high (`low` = `/no_think`) | None | LM Studio reached via its **OpenAI-compatible** HTTP API (`/v1/chat/completions`, `/v1/models`) - not the native SDK. Joins ollama / llama.cpp on the serial local queue, same tool-loop runtime + recovery. Whatever model is loaded in the LM Studio app is the active model. Override base URL with `LMSTUDIO_URL_BASE` (default `http://localhost:1234`). |
 | OpenRouter | HTTPS API with a stored key | none / low / medium / high / xhigh, sent only to models that advertise reasoning | Transcript replay | Hosted models from many vendors. Runs in parallel, never on the local queue. Append-only prompt prefix with cache breakpoints, durable compaction, per-tab sampling options and a text-only mode; see [OpenRouter](#openrouter). |
+| ALLMODELS | HTTPS API with a stored key | none / low / medium / high / max, sent as `reasoning_effort` | Transcript replay | Hosted OpenAI-compatible API at allmodels.io. Same worker, options, replay and compaction as OpenRouter; plain OpenAI requests with a bearer key and a model name passed through as typed; see [ALLMODELS](#allmodels). |
 | DeepSeek / Xolotl | HTTP + guarded user services | none / low / medium / high | Transcript replay | Configured profiles with model-specific context, image, and tool capabilities, guarded loading and unloading, and source-version tracking; see [`docs/DEEPSEEK.md`](DEEPSEEK.md). |
 | Strata | (single HTTP worker + optional registered user services) | none / low / medium / high (`none`, `low` and `medium` pass through; any higher effort is sent as `high`) | Transcript replay | Standalone OpenAI-compatible service at `http://127.0.0.1:8081/v1`. The service reports installed model IDs, context and capabilities; one profile is resident at a time. Streaming reasoning, tools, image input, Chat web-only toggle, native tok/s, FREE VRAM and release notices. [Runbook](STRATA.md). |
 
@@ -2413,6 +2415,81 @@ a new conversation and the old summary stops applying. Incognito chats keep no
 history and cannot be compacted.
 
 `ARCO_OPENROUTER_MAX_TOOL_TURNS` (default 100, at most 500) limits the tool
+rounds of one turn.
+
+## ALLMODELS
+
+ALLMODELS (allmodels.io) is a hosted, OpenAI-compatible API. Arco talks to it
+with an API key through the same code as [OpenRouter](#openrouter): the shared
+HTTP worker, the key store, the per-tab options, the history replay and the
+compaction. `server/src/providers/allmodels.ts` holds what differs, which is
+the wire format. Usage is billed by ALLMODELS.
+
+It is offered on the same surfaces as OpenRouter and has the same exclusions:
+no Utility agent, Smart AUTO-PICKUP evaluator, Voice Computer mode, ISOLATED
+cluster members or Research cluster researchers. It is not a local model:
+turns run side by side and FREE VRAM does not touch it.
+
+### Key and endpoint
+
+- The key is saved from Settings > Providers & models > ALLMODELS, or from
+  Connections. It is kept in `~/.arco/auth.json` under
+  `allmodels: { apiKey, updatedAt }`, with the same owner-only mode, atomic
+  write and file lock as the OpenRouter key. The two keys are separate entries
+  and neither is used for the other provider.
+- `ALLMODELS_API_KEY` in the server environment is used when no key is saved.
+- The key is never written to `settings.json`, never sent to the browser,
+  never logged and never included in a support bundle. Error text from the
+  endpoint is scrubbed of the key before it is shown.
+- **TEST KEY** sends one `GET <base>/models` with `Authorization: Bearer <key>`
+  and no other credential header. HTTP 200 passes.
+- The base URL is `https://api.allmodels.io/oai`. `settings.allmodels.baseUrl`
+  or `ALLMODELS_BASE_URL` can replace it, under the same rule as OpenRouter:
+  `https://`, or `http://` to `127.0.0.1`, `localhost` or `[::1]` only.
+
+### Models
+
+Arco keeps no model list for ALLMODELS and asks `/models` only for the key
+test. A model field takes any name with no spaces, up to 200 characters, and
+the name is sent to `/chat/completions` exactly as typed. A wrong name fails
+when the turn runs, with the endpoint's own message.
+
+`settings.allmodels.models` holds saved favorite names. Model fields list
+them, and a tab or member started without a choice gets the first one.
+
+Because no capabilities are known, every model is offered tools and sent
+attached images. Turn on **Text-only (no tools)** for a model that cannot call
+tools; nothing switches it on automatically.
+
+### Requests
+
+| Part | ALLMODELS | OpenRouter |
+| --- | --- | --- |
+| Headers | `Authorization: Bearer <key>` and `Content-Type` | Also `HTTP-Referer` and `X-Title` |
+| Messages | Plain OpenAI messages with string content | `cache_control` parts on the stable prefix |
+| EFFORT | `reasoning_effort`: `low`, `medium`, `high` or `max`; None sends nothing | `reasoning: { effort }`, for models that list reasoning |
+| Usage | `stream_options: { include_usage: true }` | Also `usage: { include: true }` |
+| Routing | Nothing | `session_id` |
+| `reasoning_details` | Never sent back | Returned on tool rounds |
+
+Temperature, Min P, Repetition penalty and Frequency penalty are sent only
+when set; an unset field is absent from the request. The options are stored
+in the same `openrouterParams` blob, with the same ranges.
+
+### Shared with OpenRouter
+
+Text-only and Lean context, mail for a Text-only cluster member, the saved
+long reply, the static system prompt with the plan and open work sent beside
+the turn's message, and manual and automatic compaction all work as described
+under [OpenRouter](#openrouter). The summary is saved to the same
+`openrouter-compact-boundary.json` file in the workflow's folder.
+
+The context meter and automatic compaction need a context size, and ALLMODELS
+reports none. Arco measures against 128,000 tokens for every model.
+`ARCO_ALLMODELS_CONTEXT_WINDOW` (4,096 to 4,000,000) sets another size. With a
+model whose real window is smaller, use COMPACT before the meter fills.
+
+`ARCO_ALLMODELS_MAX_TOOL_TURNS` (default 100, at most 500) limits the tool
 rounds of one turn.
 
 ## External MCP integrations

@@ -8,6 +8,7 @@
 // Atomic write pattern mirrors planStore.ts (tmp + rename). File is small
 // (cap 50 presets × ~20 members × small JSON) so we read+rewrite whole.
 
+import { isHostedApiProvider } from '@arco/shared';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { homedir } from 'os';
@@ -91,7 +92,7 @@ function isMemberTier(v: unknown): v is MemberTier {
 }
 
 function isClusterMemberProvider(v: unknown): v is ClusterMemberProvider {
-  return v === 'claude' || v === 'codex' || v === 'ollama' || v === 'llamacpp' || v === 'cursor' || v === 'openrouter';
+  return v === 'claude' || v === 'codex' || v === 'ollama' || v === 'llamacpp' || v === 'cursor' || isHostedApiProvider(v);
 }
 
 // Validate + normalize a single member entry. Throws on hard reject; returns
@@ -166,7 +167,7 @@ function normalizeMember(raw: unknown, idx: number): ClusterPresetMember {
     if (r.webAccess === false) out.webAccess = false;
   }
   if (provider === 'claude' && (r.claudeTransport === 'native' || r.claudeTransport === 'cli')) out.claudeTransport = r.claudeTransport;
-  if (provider === 'openrouter') {
+  if (isHostedApiProvider(provider)) {
     const params = sanitizeOpenRouterParams(r.openrouterParams);
     if (params) out.openrouterParams = params;
   }

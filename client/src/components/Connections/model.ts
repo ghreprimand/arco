@@ -1,3 +1,4 @@
+import { HOSTED_API, isHostedApiProvider } from '@arco/shared';
 import type { AuthStatus, AuthStatusByProvider, ConnectionCatalog, ConnectionDefinition } from '@arco/shared';
 import { claudeAuthPresentation, claudeConnection } from '../../utils/claudeAuth';
 
@@ -7,7 +8,7 @@ export const KINDS = [
   { id:'local', label:'Local models', description:'Connect a separately installed runtime. No models are installed by this screen.' },
   { id:'tool', label:'Tool accounts', description:'Accounts for features such as GitHub. These do not provide AI models.' },
 ] as const;
-const IDS = ['claude','codex','cursor','ollama','lmstudio','strata','llamacpp','deepseek','openrouter','github','antigravity-cli'];
+const IDS = ['claude','codex','cursor','ollama','lmstudio','strata','llamacpp','deepseek','openrouter','allmodels','github','antigravity-cli'];
 export function parseConnectionCatalog(body: unknown): ConnectionCatalog | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as ConnectionCatalog;
@@ -79,7 +80,7 @@ export function credentialSource(p: ConnectionDefinition, status: AuthStatus | u
     return `Native: ${view.nativeText}. CLI: ${view.cliText}. Default and each additional Native account have separate sign-ins. Claude CLI has its own sign-in.`;
   }
   if (status?.accountStatuses?.length) return 'Configured account profiles; individual status is listed below.';
-  if (p.id === 'openrouter') return status?.keySource === 'stored' ? 'An API key is saved in Arco. It is never shown.' : status?.keySource === 'env' ? 'Using OPENROUTER_API_KEY from the server environment.' : 'No API key. Save one below.';
+  if (isHostedApiProvider(p.id)) return status?.keySource === 'stored' ? 'An API key is saved in Arco. It is never shown.' : status?.keySource === 'env' ? `Using ${HOSTED_API[p.id].keyEnv} from the server environment.` : 'No API key. Save one below.';
   if (p.kind === 'local') return 'Service availability; no account identity is reported.';
   if (p.kind === 'desktop') return 'Desktop detection only; account access is not verified.';
   if (status?.apiProvider === 'openai-api-key') return 'OpenAI API key reported active; API usage is billed separately.';

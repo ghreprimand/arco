@@ -4,7 +4,7 @@ import * as directorContinue from '../directorContinue.js';
 import { buildReplacementHistory, replacementHistoryNotice } from '../replacementHistory.js';
 import { takeReplacementHistoryPreview } from './transcriptWorkerHandlers.js';
 import { existingClusterMemberRefusal } from '../existingClusterMembers.js';
-import { isOpenRouterModelSlug, isClusterCreationSettings, isClusterMessageGuard, clusterDirectorProblem, isClusterDirector, normalizeClusterRoleText, presetForText } from '@arco/shared';
+import { isHostedApiModelSlug, isHostedApiProvider, isClusterCreationSettings, isClusterMessageGuard, clusterDirectorProblem, isClusterDirector, normalizeClusterRoleText, presetForText } from '@arco/shared';
 import { disabledClusterProvider, localCapacityRefusal, memberProvider } from '../localCapacity.js';
 // server/src/ws/clusterHandlers.ts — cluster WS handler region extracted from
 // index.ts (docs/ARCHITECTURE.md). Behavior-preserving, move-only.
@@ -1489,10 +1489,10 @@ export async function isKnownCatalogModel(provider: ClusterMemberProvider, model
       // The models `agy models` lists; Gemini ids only.
       const { installedModels } = await antigravityStatus();
       return installedModels.includes(modelId);
-    } else if (provider === 'openrouter') {
+    } else if (isHostedApiProvider(provider)) {
       // Any well-formed slug: a model newer than the cached list, or a custom
       // one, is allowed here and checked by OpenRouter when the member runs.
-      return isOpenRouterModelSlug(modelId);
+      return isHostedApiModelSlug(provider, modelId);
     } else if (provider === 'llamacpp') {
       const catalog = await readLlamacppCatalog();
       if (catalog.models.length > 0) {

@@ -67,3 +67,41 @@ test('REPLACE lists OpenRouter, starts from the saved request options and sends 
     await act(async () => root.unmount());
   }
 });
+
+test('REPLACE lists ALLMODELS, takes a model name with no author part and sends the member options', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ models: [], pinned: [], exists: false }));
+  const sent: any[] = [];
+  const doc = dom.window.document;
+  const root = createRoot(doc.body);
+  const field = (label: string) => doc.querySelector(`input[aria-label="ALLMODELS ${label}"]`) as HTMLInputElement;
+  const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
+  const type = (input: HTMLInputElement, value: string) => act(async () => { setValue.call(input, value); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
+  try {
+    useAppStore.setState({ wsSendRaw: (msg: unknown) => { sent.push(msg); }, authStatus: {} as never, isProviderEnabled: () => true, jobs: { old: { id: 'old', messages: [], reviews: [], handoffs: [], config: {
+      name: 'writer', primaryProvider: 'allmodels', primaryModel: 'plain-model', primaryEffort: 'medium', openrouterParams: { temperature: 0.8, disableTools: true, leanContext: true } } } } } as never);
+    const member = { workflowId: 'old', role: 'Writer', accessMode: 'standard' };
+    const cluster = { clusterId: 'cluster', members: [member], autoCompaction: null };
+    await act(async () => root.render(createElement(ReplaceMemberDialog, { cluster: cluster as never, member: member as never, onClose() {} })));
+
+    const provider = doc.querySelector('select[data-help="cluster.replace.provider"]') as HTMLSelectElement;
+    assert.equal(provider.value, 'allmodels');
+    assert.equal(doc.querySelector('input[aria-label="OpenRouter Temperature"]'), null, 'the fields are named for the provider');
+    assert.deepEqual(['Temperature', 'Min P'].map((label) => field(label).value), ['0.8', '']);
+    assert.deepEqual(['Text-only', 'Lean context'].map((label) => field(label).checked), [true, true]);
+    // Any name without spaces is a model; nothing checks it against a list.
+    const model = field('model');
+    assert.equal(model.value, 'plain-model');
+    assert.equal(model.getAttribute('aria-invalid'), 'false');
+    await type(model, 'other-model.v2');
+    await act(async () => model.dispatchEvent(new dom.window.Event('focusout', { bubbles: true })));
+    await type(field('Min P'), '0.05');
+    const submit = [...doc.querySelectorAll('button')].find((button) => /^REPLACE/.test(button.textContent ?? ''))!;
+    await act(async () => { submit.click(); await new Promise((resolve) => setTimeout(resolve, 50)); });
+    assert.equal(sent.length, 1);
+    // The provider is unchanged, so only the new model is sent.
+    assert.deepEqual([sent[0].type, 'provider' in sent[0], sent[0].model], ['cluster_member_replace', false, 'other-model.v2']);
+    assert.deepEqual(sent[0].openrouterParams, { temperature: 0.8, min_p: 0.05, disableTools: true, leanContext: true });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

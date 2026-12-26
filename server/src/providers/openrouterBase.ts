@@ -1,17 +1,19 @@
-import { OPENROUTER_DEFAULT_BASE_URL, validateOpenRouterBaseUrl, type OpenRouterBaseResult } from '@arco/shared';
+import { HOSTED_API, validateHostedApiBaseUrl, type HostedApiProvider, type OpenRouterBaseResult } from '@arco/shared';
 import { readSettings } from '../settings.js';
 
-// settings.openrouter.baseUrl, then OPENROUTER_BASE_URL, then the default.
+// settings.<provider>.baseUrl, then the provider's base-URL environment
+// variable (OPENROUTER_BASE_URL, ALLMODELS_BASE_URL), then its default.
 // The saved value is a literal URL (no command or environment references) and
 // is validated again here, so a hand-edited settings file gets the same
 // https-or-loopback rule as the Settings form.
-export async function resolveOpenRouterBase(): Promise<OpenRouterBaseResult> {
-  const configured = (await readSettings()).openrouter?.baseUrl?.trim();
-  return validateOpenRouterBaseUrl(configured || process.env.OPENROUTER_BASE_URL?.trim() || OPENROUTER_DEFAULT_BASE_URL);
+export async function resolveOpenRouterBase(provider: HostedApiProvider = 'openrouter'): Promise<OpenRouterBaseResult> {
+  const info = HOSTED_API[provider];
+  const configured = (await readSettings())[provider]?.baseUrl?.trim();
+  return validateHostedApiBaseUrl(configured || process.env[info.baseEnv]?.trim() || info.defaultBaseUrl, info.label);
 }
 
-export async function getOpenRouterBase(): Promise<string> {
-  const base = await resolveOpenRouterBase();
+export async function getOpenRouterBase(provider: HostedApiProvider = 'openrouter'): Promise<string> {
+  const base = await resolveOpenRouterBase(provider);
   if (!base.ok) throw new Error(base.error);
   return base.baseUrl;
 }

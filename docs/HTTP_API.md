@@ -998,6 +998,14 @@ Returns `{ models: [{ id, name, numCtx?, vision, tools, reasoning }],
 fetchedAt?, error? }` from the five-minute catalog cache. `?refresh=1` reads
 the catalog again. A failed refresh keeps the last list and sets `error`.
 
+### `GET /api/allmodels` / `POST /api/allmodels`
+
+The same shapes and actions as `/api/openrouter`, for the ALLMODELS key, base
+URL and favorite models. `pinned` is the favorite list. `set-models` accepts
+any name with no spaces. `test-key` sends one `GET <base>/models` with the
+bearer key; its `test` has no `label`. There is no `/api/allmodels/models`
+route, because Arco keeps no model list for this provider.
+
 ### `POST /api/ollama-unload`
 
 The `keep_alive:0` unload trick (open-webui's `/api/unload`) - frees a model's VRAM on demand, targeting the **specific** backend it's loaded on (the console knows it from the aggregation row). Operator-initiated + non-destructive (reversible: the next turn reloads from disk).
@@ -1773,6 +1781,7 @@ Returns the per-provider auth snapshot:
   ollama: AuthStatus,
   llamacpp: AuthStatus,
   openrouter: AuthStatus,           // loggedIn = a key is stored or in the environment; keySource says which, never the key
+  allmodels: AuthStatus,            // the same; installedModels is the saved favorites
   deepseek: AuthStatus,             // prepared Exact/Light availability; live residency from /api/deepseek
   strata: AuthStatus,               // standalone Strata; context + image modalities from /models
   lmstudio: AuthStatus,             // local runtime; loggedIn = LM Studio server reachable

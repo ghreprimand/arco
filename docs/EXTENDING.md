@@ -4,7 +4,7 @@ Six recipes document how to add providers, primitives, skills, themes, shaders, 
 
 ## Adding a new provider
 
-Supported providers include Claude (`cli` and `native` transports), Codex (`exec` and `appserver` transports), Ollama, llama.cpp, LM Studio (OpenAI-compatible `/v1`), Strata (standalone `/v1`, shared HTTP worker), DeepSeek through Xolotl (provider key `deepseek`, the same shared HTTP worker), OpenRouter (hosted, the same shared HTTP worker through connection hooks), Cursor (`cursor-agent` via the Agent Client Protocol, with ACP and print transports), and Antigravity CLI (`agy acp`). Cursor embeds reasoning effort in the model id and reports its catalog through the CLI. To add a new one (let's call it `foo`):
+Supported providers include Claude (`cli` and `native` transports), Codex (`exec` and `appserver` transports), Ollama, llama.cpp, LM Studio (OpenAI-compatible `/v1`), Strata (standalone `/v1`, shared HTTP worker), DeepSeek through Xolotl (provider key `deepseek`, the same shared HTTP worker), OpenRouter and ALLMODELS (hosted, the same shared HTTP worker through connection hooks), Cursor (`cursor-agent` via the Agent Client Protocol, with ACP and print transports), and Antigravity CLI (`agy acp`). Cursor embeds reasoning effort in the model id and reports its catalog through the CLI. To add a new one (let's call it `foo`):
 
 > **Several providers use a subdirectory layout** rather than a single file (claude-native/, codex-appserver/, cursor/):
 > - `server/src/providers/claude-native/`: in-process Anthropic SDK worker. Read `docs/PROVIDERS.md` under `Claude Native` and `docs/GOTCHAS.md` under `Claude Native transport` before touching it; the forced-first-system-block, replay-on-restart pair-flush, and depth-1 Task cap are load-bearing.
@@ -18,7 +18,7 @@ Supported providers include Claude (`cli` and `native` transports), Codex (`exec
 In `shared/src/protocol/providers.ts` (the `ProviderName` union lives in the split protocol directory, re-exported via the `shared/src/protocol.ts` barrel):
 
 ```ts
-export type ProviderName = 'claude' | 'ollama' | 'codex' | 'llamacpp' | 'lmstudio' | 'strata' | 'deepseek' | 'cursor' | 'antigravity-cli' | 'openrouter' | 'foo';
+export type ProviderName = 'claude' | 'ollama' | 'codex' | 'llamacpp' | 'lmstudio' | 'strata' | 'deepseek' | 'cursor' | 'antigravity-cli' | 'openrouter' | 'allmodels' | 'foo';
 ```
 
 Add to `PRIMARY_PROVIDERS` if foo can be a primary.

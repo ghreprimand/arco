@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
 import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
 import { selectedClaudeTransport } from '../../utils/claudeAuth';
@@ -177,8 +178,8 @@ export function ReplaceMemberDialog({
               ? (authStatus?.llamacpp?.installedModels?.[0] ?? '')
             : next === 'antigravity-cli'
               ? (authStatus?.['antigravity-cli']?.installedModels?.[0] ?? '')
-            : next === 'openrouter'
-              ? String(defaultModelForProvider('openrouter', catalogs))
+            : isHostedApiProvider(next)
+              ? String(defaultModelForProvider(next, catalogs))
               : (cursorCatalog?.models?.find((m) => m.isDefault)?.id ?? 'auto');
     setModel(first);
     setEffort('medium');
@@ -246,7 +247,7 @@ export function ReplaceMemberDialog({
           onChange={(e) => pickProvider(e.target.value as ClusterMemberProvider)}
           style={menuStyle}
         >
-          {(['claude', 'codex', 'ollama', 'llamacpp', 'cursor', ...(provider === 'antigravity-cli' || memberProviderAvailable('antigravity-cli', authStatus, isProviderEnabled) ? ['antigravity-cli'] : []), ...(provider === 'openrouter' || memberProviderAvailable('openrouter', authStatus, isProviderEnabled) ? ['openrouter'] : [])] as ClusterMemberProvider[]).map((p) => (
+          {(['claude', 'codex', 'ollama', 'llamacpp', 'cursor', ...(provider === 'antigravity-cli' || memberProviderAvailable('antigravity-cli', authStatus, isProviderEnabled) ? ['antigravity-cli'] : []), ...(provider === 'openrouter' || memberProviderAvailable('openrouter', authStatus, isProviderEnabled) ? ['openrouter'] : []), ...(provider === 'allmodels' || memberProviderAvailable('allmodels', authStatus, isProviderEnabled) ? ['allmodels'] : [])] as ClusterMemberProvider[]).map((p) => (
             <option key={p} value={p} disabled={accessMode === 'isolated' && !isolatedUsable(p)}>{p === 'antigravity-cli' ? 'GEMINI' : p.toUpperCase()}</option>
           ))}
         </select>
@@ -258,7 +259,7 @@ export function ReplaceMemberDialog({
         style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10px' }}
       >
         MODEL
-        {provider === 'openrouter' ? <OpenRouterModelInput value={model} onChange={setModel} /> : <select
+        {isHostedApiProvider(provider) ? <OpenRouterModelInput provider={provider} value={model} onChange={setModel} /> : <select
           className="display-font"
           data-help="cluster.replace.model"
           value={model}

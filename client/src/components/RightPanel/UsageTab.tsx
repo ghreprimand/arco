@@ -29,6 +29,7 @@ const PROVIDER_COLORS: Partial<Record<ProviderName, string>> = {
   strata: '#e5ae71',
   deepseek: '#64a8fa',
   openrouter: '#8f9bff',
+  allmodels: '#5cc8b8',
 
   cursor: '#6cc6d6',
 };

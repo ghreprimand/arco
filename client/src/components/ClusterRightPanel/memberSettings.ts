@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { resolveOutputStyle, type AutoCompactionPolicy, type ClusterMemberProvider, type ClusterMemberTuning, type MemberTier, type WorkflowConfig } from '@arco/shared';
 
 // The member settings ADD WORKERS and REPLACE show besides provider, model,
@@ -51,6 +52,6 @@ export function memberTuning(v: MemberSettings, provider: ClusterMemberProvider)
     efficiencyToolFilter: shown.toolFilter ? v.efficiencyToolFilter : 'off',
     fastMode: shown.fastMode ? v.fastMode : false,
     autoCompaction: v.autoCompaction,
-    openrouterParams: provider === 'openrouter' ? v.openrouterParams : {},
+    openrouterParams: isHostedApiProvider(provider) ? v.openrouterParams : {},
   };
 }

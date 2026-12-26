@@ -16,6 +16,7 @@
 // step is one more bounded leg the operator explicitly asks for. Never wired
 // into the primary turn loop. Clears the four-question test.
 
+import { isHostedApiProvider } from '@arco/shared';
 import { randomUUID } from 'node:crypto';
 import type { WorkerManager, WorkerManagerEvent, WorkerResult } from '../workers/WorkerManager.js';
 import { disposeClaudeNativeWorker } from '../providers/claude-native/index.js';
@@ -67,7 +68,7 @@ const NO_TOOLS: string[] = [];
 // already limits it to reading.
 export function readOnlyFileTools(provider: string): string[] {
   if (provider === 'claude') return ['Read', 'Grep', 'Glob'];
-  if (provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || provider === 'strata' || provider === 'deepseek' || provider === 'openrouter') return ['Read', 'Grep', 'Glob'];
+  if (provider === 'ollama' || provider === 'llamacpp' || provider === 'lmstudio' || provider === 'strata' || provider === 'deepseek' || isHostedApiProvider(provider)) return ['Read', 'Grep', 'Glob'];
   return NO_TOOLS;
 }
 

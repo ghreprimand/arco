@@ -1,3 +1,4 @@
+import { HOSTED_API, isHostedApiProvider } from '@arco/shared';
 import { ClaudeNativeAccountPicker } from '../ClaudeNativeAccountPicker';
 import { useClaudeNativeCatalogFor } from '../../hooks/useClaudeNativeCatalog';
 import { selectedClaudeTransport } from '../../utils/claudeAuth';
@@ -265,7 +266,7 @@ export function ClusterMembersSection({
                         key={p}
                         onClick={() => {
                           if (p === m.provider) return;
-                          const nextModel: ModelName = p === 'openrouter' ? (openrouterPinned ? modelsFor(p)[0]?.value ?? '' : '') as ModelName : modelsFor(p)[0]?.value
+                          const nextModel: ModelName = isHostedApiProvider(p) ? (p === 'allmodels' || openrouterPinned ? modelsFor(p)[0]?.value ?? '' : '') as ModelName : modelsFor(p)[0]?.value
                             ?? (p === 'codex' ? DEFAULT_CODEX_MODEL : p === 'claude' ? 'opus' : p === 'cursor' ? 'auto' as ModelName : '' as ModelName);
                           onUpdateMember(m.key, {
                             provider: p,
@@ -322,8 +323,8 @@ export function ClusterMembersSection({
                       onChange={(id) => onUpdateMember(m.key, { model: id as ModelName })}
                       selectStyle={inputStyle}
                     />
-                  ) : m.provider === 'openrouter' ? (
-                    <OpenRouterModelInput value={String(m.model)} onChange={(id) => onUpdateMember(m.key, { model: id as ModelName })} />
+                  ) : isHostedApiProvider(m.provider) ? (
+                    <OpenRouterModelInput provider={m.provider} value={String(m.model)} onChange={(id) => onUpdateMember(m.key, { model: id as ModelName })} />
                   ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(104px, 1fr))', gap: '6px' }}>
                     {modelsFor(m.provider).length === 0 && (
@@ -458,10 +459,10 @@ export function ClusterMembersSection({
 
                 <div className="display-font" style={{ ...labelStyle, marginBottom: 0, borderTop: '1px solid var(--color-border-hairline)', paddingTop: '10px' }}>TUNING FOR THIS MEMBER</div>
 
-                {m.provider === 'openrouter' && (
+                {isHostedApiProvider(m.provider) && (
                   <div data-help="cluster.member.openrouter-params">
-                    <label className="display-font" style={labelStyle}>OPENROUTER REQUEST OPTIONS</label>
-                    <OpenRouterParamsFields compact live value={m.openrouterParams} onChange={(openrouterParams) => onUpdateMember(m.key, { openrouterParams })} />
+                    <label className="display-font" style={labelStyle}>{HOSTED_API[m.provider].label.toUpperCase()} REQUEST OPTIONS</label>
+                    <OpenRouterParamsFields provider={m.provider} compact live value={m.openrouterParams} onChange={(openrouterParams) => onUpdateMember(m.key, { openrouterParams })} />
                   </div>
                 )}
 

@@ -1,5 +1,6 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { OpenRouterModelInput } from './OpenRouterFields';
-import { isOpenRouterModelSlug } from '@arco/shared';
+import { isHostedApiModelSlug } from '@arco/shared';
 import { useEffect } from 'react';
 import type { ProviderName, ModelName, EffortLevel } from '@arco/shared';
 import { useAppStore } from '../stores/appStore';
@@ -43,7 +44,7 @@ export function RunAsPicker({ current, selection, onChange, onNormalize = onChan
   const { claude: claudeNativeCatalog, codex: codexCatalog, ollamaModels, llamacppModels, lmstudioModels, strataModels, deepseekModels = [] } = catalogs;
   const codexAccounts = settings?.providerAccounts?.codex ?? [];
 
-  const availableProviders = (['claude', 'codex', 'cursor',   'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'] as ProviderName[]).filter((p) => {
+  const availableProviders = (['claude', 'codex', 'cursor',   'ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter', 'allmodels'] as ProviderName[]).filter((p) => {
     if (!isProviderEnabled(p)) return false;
 
     if (p === 'ollama') return !!authStatus?.ollama?.loggedIn && ollamaModels.length > 0;
@@ -77,7 +78,7 @@ export function RunAsPicker({ current, selection, onChange, onNormalize = onChan
   // catalog arriving mid-render (alias becomes invalid). Same as
   // ReviewDialog. Uses onChange because state is owned by the parent.
   useEffect(() => {
-    if (selection.provider === 'openrouter' && isOpenRouterModelSlug(String(selection.model))) return;
+    if (isHostedApiProvider(selection.provider) && isHostedApiModelSlug(selection.provider, String(selection.model))) return;
     if (modelChoices.length === 0) return;
     if (!modelChoices.includes(selection.model)) {
       onNormalize({
@@ -159,13 +160,13 @@ export function RunAsPicker({ current, selection, onChange, onNormalize = onChan
         ))}
       </div>
       <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '4px' }}>
-        {selection.provider === 'openrouter' && <OpenRouterModelInput value={String(selection.model)} onChange={(id) => setModel(id as ModelName)} />}
-        {selection.provider !== 'openrouter' && modelChoices.length === 0 && (
+        {isHostedApiProvider(selection.provider) && <OpenRouterModelInput provider={selection.provider} value={String(selection.model)} onChange={(id) => setModel(id as ModelName)} />}
+        {!isHostedApiProvider(selection.provider) && modelChoices.length === 0 && (
           <div style={{ fontSize: '10px', color: 'var(--color-fg-muted)', fontStyle: 'italic', padding: '4px' }}>
             No models available: install one in {selection.provider}.
           </div>
         )}
-        {(selection.provider === 'openrouter' ? [] : modelChoices).map((m) => {
+        {(isHostedApiProvider(selection.provider) ? [] : modelChoices).map((m) => {
           const desc = selection.provider === 'codex' ? codexCatalog?.models?.find((cm) => cm.id === m)?.description : undefined;
           return (
             <Pill key={m} active={selection.model === m} onClick={() => setModel(m)} small title={desc}>

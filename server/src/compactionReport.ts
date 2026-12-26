@@ -3,7 +3,7 @@
 // state. compactionCounter.ts installs the sink when the server loads.
 // A Fold (context_folded) is not a compaction here.
 
-export type CompactionSource = 'claude-native' | 'claude-cli' | 'codex' | 'ollama' | 'openrouter';
+export type CompactionSource = 'claude-native' | 'claude-cli' | 'codex' | 'ollama' | 'openrouter' | 'allmodels';
 export interface CompactionReport {
   workflowId: string;
   source: CompactionSource;

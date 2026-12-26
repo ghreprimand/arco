@@ -8,6 +8,7 @@ import { actions } from './actions';
 import { providers } from './providers';
 import { deepseekGuide } from './deepseek';
 import { openrouterGuide } from './openrouter';
+import { allmodelsGuide } from './allmodels';
 import { strataGuide } from './strata';
 import { plans } from './plans';
 import { configuration } from './configuration';
@@ -33,6 +34,7 @@ export const MANUAL_SECTIONS: Section[] = [
   ...strataGuide,
   ...deepseekGuide,
   ...openrouterGuide,
+  ...allmodelsGuide,
   ...plans,
   ...configuration,
   ...powerFeatures,

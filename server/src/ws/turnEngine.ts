@@ -1,3 +1,4 @@
+import { HOSTED_API, isHostedApiProvider } from '@arco/shared';
 import { normalizedWorkflowEffort } from '../effortValidation.js';
 import { resolveWorkflowSkillPins } from '../clusterSkills.js';
 import { ensureWorkflowMetadata, providerConversationState, saveProviderSession, announceReplacementConversation, markConversationReading, reportHistoryLoadFailure } from '../providerConversation.js';
@@ -78,7 +79,7 @@ import { PrimaryBackgroundTracker } from '../primaryBackgroundTracker.js';
 import { renderTranscript,summarizePriorTurns } from '../primitives/exportContext.js';
 import { projectOpenRouterHistory, readOpenRouterBoundary } from '../providers/openrouterHistory.js';
 import { renderOpenRouterTranscript } from '../providers/openrouterCompaction.js';
-import { openRouterModelLacksTools } from '../providers/openrouter.js';
+import { hostedApiClient } from '../providers/hostedApi.js';
 import { drainTextOnlyPeerMail, routeTextOnlyReply } from './textOnlyPeerMail.js';
 import { runPrimaryTurn,type PrimaryConfig } from '../primitives/seedWorker.js';
 import { newSkillActivityEmitter, emitDeliveredSkills, type ActivitySkill, type KnownSkill } from '../skillActivity.js';
@@ -714,7 +715,7 @@ export function revokeBusy(wf: WorkflowState): void {
   if (wasQueued || compact) {
     const workflowId = [...workflows].find(([, current]) => current === wf)?.[0];
     if (workflowId) broadcastWorkflow(workflowId, { type: 'system_notice', workflowId,
-      content: `${wf.primary.provider === 'openrouter' ? 'OpenRouter' : 'Ollama manual'} compaction cancelled. Click COMPACT again to retry.` });
+      content: `${isHostedApiProvider(wf.primary.provider) ? HOSTED_API[wf.primary.provider].label : 'Ollama manual'} compaction cancelled. Click COMPACT again to retry.` });
   }
   lastBusyClaim.set(wf, ++busyClaimSeq);
   busyRevocations.set(wf, (busyRevocations.get(wf) ?? 0) + 1);
@@ -959,7 +960,7 @@ export async function autoHandoffAvailableFor(workflowId: string, wf: WorkflowSt
 }
 
 export function freshAutoCompactionPercent(provider: string, transport: string, outcome: { error?: string; lastPromptTokens?: number; modelContextWindow?: number; freshContextWindow?: number }): number | undefined {
-  if (outcome.error || !(provider === 'antigravity-cli' || provider === 'openrouter' || (provider === 'claude' && transport === 'native') || (provider === 'codex' && transport === 'appserver'))) return undefined;
+  if (outcome.error || !(provider === 'antigravity-cli' || isHostedApiProvider(provider) || (provider === 'claude' && transport === 'native') || (provider === 'codex' && transport === 'appserver'))) return undefined;
   const numerator = outcome.lastPromptTokens;
   const denominator = provider === 'codex' ? outcome.freshContextWindow : outcome.modelContextWindow;
   if (typeof numerator !== 'number' || !Number.isFinite(numerator) || numerator <= 0 || typeof denominator !== 'number' || !Number.isFinite(denominator) || denominator <= 0) return undefined;
@@ -980,7 +981,7 @@ export async function maybeAutoCompactPolicy(
   if (reading.provider !== wf.primary.provider || reading.sessionId !== wf.primarySessionId) return false;
   const gemini = reading.provider === 'antigravity-cli';
   // OpenRouter has no provider session: its conversation is the saved events.
-  if (reading.provider !== 'claude' && reading.provider !== 'codex' && reading.provider !== 'openrouter' && !gemini) return false;
+  if (reading.provider !== 'claude' && reading.provider !== 'codex' && !isHostedApiProvider(reading.provider) && !gemini) return false;
   if ((reading.provider === 'codex' || gemini) && !reading.sessionId) return false;
   const isFencedGemini = () => {
     const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
@@ -2069,11 +2070,11 @@ export async function handleUserMessage(
   } = resolveTurnSettings({ provider: wf.primary.provider, config: wf.config, cascade, isolatedMember, primitive });
   // A text-only OpenRouter member is sent no tools. Resolved once, so the
   // system prompt, the peer mail and the reply routing below agree.
-  const openrouterTextOnly = wf.primary.provider === 'openrouter' && !chatMode
-    && (openrouterParams?.disableTools === true || await openRouterModelLacksTools(String(wf.primary.model)));
+  const openrouterTextOnly = isHostedApiProvider(wf.primary.provider) && !chatMode
+    && (openrouterParams?.disableTools === true || await hostedApiClient(wf.primary.provider).modelLacksTools(String(wf.primary.model)));
   // Lean context (OpenRouter): the knowledge base, the skills list, the plan
   // note, the shared cluster plan and the open-work list are not sent.
-  const leanContext = wf.primary.provider === 'openrouter' && !chatMode && openrouterParams?.leanContext === true;
+  const leanContext = isHostedApiProvider(wf.primary.provider) && !chatMode && openrouterParams?.leanContext === true;
   // In-turn compaction follows the tab's or cluster's auto-compaction policy
   // (the plan-review step, a Chat-style request, leaves it off below).
   const inTurnClusterId = clusterStore.getClusterIdForWorkflow(workflowId);
@@ -2227,7 +2228,7 @@ export async function handleUserMessage(
       // OpenRouter gets the plan note after the message, once (see the turn
       // context below): in front of it, the next request's replay of this
       // turn would not match what was sent.
-      let promptWithPlan = planPrefix && wf.primary.provider !== 'openrouter' ? planPrefix + promptWithSkills : promptWithSkills;
+      let promptWithPlan = planPrefix && !isHostedApiProvider(wf.primary.provider) ? planPrefix + promptWithSkills : promptWithSkills;
       if (inlinedPeerMail) promptWithPlan = `${promptWithPlan}\n\n${inlinedPeerMail}`;
       if (firstIteration && primitive === 'plan-review' && wf.primary.provider === 'cursor') {
         const prior = renderTranscript(await replayWorkflowEvents(cwd, workflowId, 0)).slice(-48_000);
@@ -2248,7 +2249,7 @@ export async function handleUserMessage(
       // pending). Static text — no timestamps or random ids — so the prefix
       // cache hits cleanly across turns.
       let ollamaReplay: import('@arco/shared').WorkerConfig['ollamaReplay'];
-      const retainLocalFiles = ['ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter'].includes(wf.primary.provider);
+      const retainLocalFiles = ['ollama', 'llamacpp', 'lmstudio', 'strata', 'deepseek', 'openrouter', 'allmodels'].includes(wf.primary.provider);
       let openrouterCompactSummary: string | undefined;
       // The history this OpenRouter request replays, for finding the plan
       // copy it already holds.
@@ -2329,7 +2330,7 @@ export async function handleUserMessage(
         } catch (err) {
           console.error(`[arco] [${workflowId.slice(0, 8)}] ollama transcript build failed:`, err);
         }
-      } else if (wf.primary.provider === 'openrouter') {
+      } else if (isHostedApiProvider(wf.primary.provider)) {
         // OpenRouter bills cached input at a fraction of fresh input, and a
         // cache only matches an unchanged prefix. So the replay is the saved
         // turns in order and nothing else: no recomputed prior-turn digest in
@@ -2512,7 +2513,7 @@ export async function handleUserMessage(
         // of it would be dropped by the parser. The notice rides the new
         // message with the rest of the turn context (below), which keeps the
         // cached prefix unchanged and is replayed as sent.
-        else if (wf.primary.provider === 'openrouter') openrouterMailNotice = peerMessagesPrologue;
+        else if (isHostedApiProvider(wf.primary.provider)) openrouterMailNotice = peerMessagesPrologue;
         else finalAppend = finalAppend ? `${peerMessagesPrologue}\n\n${finalAppend}` : peerMessagesPrologue;
       }
 
@@ -2558,7 +2559,7 @@ export async function handleUserMessage(
       // providers, Claude CLI's --append-system-prompt), the open-work list
       // changes too often to sit in it: it rides the turn's message instead.
       // Native, Codex, Cursor and Gemini keep it where it was.
-      const localHttpProvider = wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter';
+      const localHttpProvider = wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || isHostedApiProvider(wf.primary.provider);
       const openWorkInUserTurn = localHttpProvider || (wf.primary.provider === 'claude' && claudeTransport === 'cli');
       if (turnClusterId && turnResearchDirector) {
         const plan = await clusterPlanBridge.readClusterPlan(turnClusterId).catch(() => null);
@@ -2625,16 +2626,16 @@ export async function handleUserMessage(
       const textOnlyMember = openrouterTextOnly && !!turnClusterId;
       if (textOnlyMember) {
         finalSystemPrompt = buildTextOnlyClusterSystemPrompt(finalSystemPrompt, turnClusterRole);
-      } else if (!chatMode && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter')) {
+      } else if (!chatMode && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || isHostedApiProvider(wf.primary.provider))) {
         finalSystemPrompt = withLocalTurnWaitInstructions(finalSystemPrompt, turnClusterRole);
       }
 
-      if (turnClusterId && !textOnlyMember && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter')) {
+      if (turnClusterId && !textOnlyMember && (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || isHostedApiProvider(wf.primary.provider))) {
         if (clusterAccessMode === 'standard') {
           finalSystemPrompt = buildLocalClusterSystemPrompt({
             base: finalSystemPrompt,
             // OpenRouter is sent the plan with the turn's message (below).
-            clusterPlan: wf.primary.provider === 'openrouter' ? undefined : turnClusterPlan,
+            clusterPlan: isHostedApiProvider(wf.primary.provider) ? undefined : turnClusterPlan,
             clusterRole: turnResearchDirector ? `${turnClusterRole ?? ''}\n\n${researchDirectorDoctrine()}`.trim() : turnClusterRole,
             clusterEfficiencyDoctrine: turnClusterEfficiencyDoctrine,
             clusterProgressDoctrine: turnClusterProgressDoctrine,
@@ -2656,13 +2657,13 @@ export async function handleUserMessage(
         let planDigest: string | undefined;
         let noteDigest: string | undefined;
         const digestOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
-        const planNote = wf.primary.provider === 'openrouter' ? planPrefix.trim() : '';
+        const planNote = isHostedApiProvider(wf.primary.provider) ? planPrefix.trim() : '';
         if (planNote) {
           const digest = digestOf(planNote);
           const held = openrouterReplayed?.findLast((event): event is import('@arco/shared').TurnContextMessage => event.type === 'turn_context' && typeof event.noteDigest === 'string');
           if (held?.noteDigest !== digest) { turnContext.push(planNote); noteDigest = digest; }
         }
-        if (wf.primary.provider === 'openrouter' && turnClusterId && !textOnlyMember && !leanContext && clusterAccessMode === 'standard' && turnClusterPlan && turnClusterPlan.trim().length > 0) {
+        if (isHostedApiProvider(wf.primary.provider) && turnClusterId && !textOnlyMember && !leanContext && clusterAccessMode === 'standard' && turnClusterPlan && turnClusterPlan.trim().length > 0) {
           const digest = digestOf(turnClusterPlan);
           const held = openrouterReplayed?.findLast((event): event is import('@arco/shared').TurnContextMessage => event.type === 'turn_context' && typeof event.planDigest === 'string');
           if (held?.planDigest !== digest) {
@@ -2675,7 +2676,7 @@ export async function handleUserMessage(
         if (turnContext.length > 0) {
           const content = turnContext.join('\n\n');
           promptWithPlan = `${promptWithPlan}\n\n${content}`;
-          if (wf.primary.provider === 'openrouter') broadcastWorkflow(workflowId, { type: 'turn_context', workflowId, content, ...(planDigest ? { planDigest } : {}), ...(noteDigest ? { noteDigest } : {}) });
+          if (isHostedApiProvider(wf.primary.provider)) broadcastWorkflow(workflowId, { type: 'turn_context', workflowId, content, ...(planDigest ? { planDigest } : {}), ...(noteDigest ? { noteDigest } : {}) });
         }
       }
 
@@ -2794,7 +2795,7 @@ export async function handleUserMessage(
       // this case so the model stays anchored to what is really on disk.
       const inGenesisCreative = !!genesisSeed && genesisSeed.creative === true;
       if ((inGenesisScratch || inGenesisCreative || genesisSeed?.planOnly) && genesisSeed) {
-        if (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || wf.primary.provider === 'openrouter') {
+        if (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || isHostedApiProvider(wf.primary.provider)) {
           finalSystemPrompt = buildGenesisSystemBlock(genesisSeed, { base: finalSystemPrompt });
         } else {
           const genesisBlock = buildGenesisSystemBlock(genesisSeed);
@@ -2802,7 +2803,7 @@ export async function handleUserMessage(
         }
       }
       if (genesisSeed?.github?.create && genesisSeed.github.visibility === 'public') {
-        if (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || wf.primary.provider === 'openrouter') {
+        if (wf.primary.provider === 'ollama' || wf.primary.provider === 'llamacpp' || wf.primary.provider === 'lmstudio' || (wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek') || isHostedApiProvider(wf.primary.provider)) {
           finalSystemPrompt = finalSystemPrompt
             ? `${PUBLIC_REPO_SAFETY_SYSTEM_BLOCK}\n\n${finalSystemPrompt}`
             : PUBLIC_REPO_SAFETY_SYSTEM_BLOCK;
@@ -3305,7 +3306,7 @@ export async function handleUserMessage(
             ...est,
           });
         }
-      } else if ((wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || wf.primary.provider === 'openrouter') && typeof outcome.lastPromptTokens === 'number' && outcome.modelContextWindow) {
+      } else if ((wf.primary.provider === 'strata' || wf.primary.provider === 'deepseek' || isHostedApiProvider(wf.primary.provider)) && typeof outcome.lastPromptTokens === 'number' && outcome.modelContextWindow) {
         // Use Strata's discovered window and the final call's actual prompt;
         // never count summed tool-loop input as context occupancy.
         const est = promptContextEstimate(outcome.lastPromptTokens, outcome.modelContextWindow, Date.now());

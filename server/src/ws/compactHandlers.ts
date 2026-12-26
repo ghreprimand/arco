@@ -1,3 +1,4 @@
+import { HOSTED_API, isHostedApiProvider } from '@arco/shared';
 import { AntigravityProvider, registerAntigravityCompact, clearAntigravityCompact } from '../providers/antigravity/index.js';
 import { antigravityChatWorkspace } from '../chatMode.js';
 import type { ProviderEvents } from '../providers/types.js';
@@ -152,40 +153,43 @@ async function compactOpenRouter(
   }
   const cwd = workflowCwds.get(workflowId) ?? wf.config.workingDirectory;
   if (!cwd || wf.config.incognito) {
-    send(ws, { type: 'error', message: 'OpenRouter compaction needs a saved conversation. An Incognito chat keeps none; start a new chat instead.' });
+    send(ws, { type: 'error', message: `${isHostedApiProvider(wf.primary.provider) ? HOSTED_API[wf.primary.provider].label : 'This'} compaction needs a saved conversation. An Incognito chat keeps none; start a new chat instead.` });
     return;
   }
   const model = wf.primary.model;
+  const provider = wf.primary.provider;
+  if (!isHostedApiProvider(provider)) return;
+  const label = HOSTED_API[provider].label;
   const abort = new AbortController();
   const claim = () => { const token = claimBusy(wf, false); trackOllamaCompaction(wf, abort); return token; };
   const busyToken = claimGuard ? await claimGuard(claim) : claim();
   if (busyToken === false) return;
   const stillOwner = () => workflows.get(workflowId) === wf && ownsBusy(wf, busyToken)
-    && wf.primary.provider === 'openrouter' && wf.primary.model === model;
+    && wf.primary.provider === provider && wf.primary.model === model;
   const clusterId = clusterStore.getClusterIdForWorkflow(workflowId);
   publishActivity({ kind: 'worker_compaction_started', workflowId, clusterId });
   broadcastTransient(workflowId, { type: 'primary_turn_started', workflowId, startedAt: Date.now() });
   void notifyClusterStateForWorkflow(workflowId);
-  emit(`[openrouter] Compacting conversation: asking ${model || 'the model'} for a summary. The transcript above is kept.`);
+  emit(`[${provider}] Compacting conversation: asking ${model || 'the model'} for a summary. The transcript above is kept.`);
   let ok = false;
   try {
     const events = await replayEvents(cwd, workflowId, 0);
-    const result = await compactOpenRouterHistory({ cwd, workflowId, model: model ?? '', events, chat: isChatWorkflow(wf.config), stillOwner, signal: abort.signal });
+    const result = await compactOpenRouterHistory({ cwd, workflowId, provider, model: model ?? '', events, chat: isChatWorkflow(wf.config), stillOwner, signal: abort.signal });
     if (result.ok) {
       ok = true;
       // Characters, not tokens: the next turn reports the real count.
       const percent = Math.max(0, Math.round((1 - result.afterChars / result.beforeChars) * 100));
       broadcastWorkflow(workflowId, {
         type: 'ctx_action', workflowId, action: 'compact', trigger: autoDetail ? 'auto-threshold' : 'operator',
-        detail: `${autoDetail ? `${autoDetail} - ` : ''}Saved OpenRouter summary of ${result.foldedTurns} repl${result.foldedTurns === 1 ? 'y' : 'ies'}`,
+        detail: `${autoDetail ? `${autoDetail} - ` : ''}Saved ${label} summary of ${result.foldedTurns} repl${result.foldedTurns === 1 ? 'y' : 'ies'}`,
       });
-      emit(`[openrouter] Conversation compacted: ${result.foldedTurns} repl${result.foldedTurns === 1 ? 'y' : 'ies'} summarized, replayed history about ${percent}% shorter. The next turn sends the system prompt, this summary and what follows. The transcript above is unchanged.`);
-      reportCompaction({ workflowId, source: 'openrouter' });
+      emit(`[${provider}] Conversation compacted: ${result.foldedTurns} repl${result.foldedTurns === 1 ? 'y' : 'ies'} summarized, replayed history about ${percent}% shorter. The next turn sends the system prompt, this summary and what follows. The transcript above is unchanged.`);
+      reportCompaction({ workflowId, source: provider });
     } else if (ownsBusy(wf, busyToken)) {
-      emit(`[openrouter] Compact ${result.reason === 'cancelled' ? 'cancelled' : `did not run: ${result.reason}`}. The full history is still sent.${result.reason === 'cancelled' ? '' : ' Use HANDOFF if the context is full.'}`);
+      emit(`[${provider}] Compact ${result.reason === 'cancelled' ? 'cancelled' : `did not run: ${result.reason}`}. The full history is still sent.${result.reason === 'cancelled' ? '' : ' Use HANDOFF if the context is full.'}`);
     }
   } catch (err) {
-    if (ownsBusy(wf, busyToken)) emit(`[openrouter] Compact failed: ${err instanceof Error ? err.message : String(err)}. The full history is still sent.`);
+    if (ownsBusy(wf, busyToken)) emit(`[${provider}] Compact failed: ${err instanceof Error ? err.message : String(err)}. The full history is still sent.`);
   } finally {
     finishOllamaCompaction(wf, abort);
   }
@@ -212,14 +216,14 @@ export async function handleCompactWorkflow(ws: WebSocket, session: Session, msg
   }
   const provider = wf.primary.provider;
   if (!supportsManualCompact(provider)) {
-    send(ws, { type: 'error', message: 'Native compact is available on Codex, Cursor, Claude Native, Ollama, Antigravity, and OpenRouter — use Handoff on other providers.' });
+    send(ws, { type: 'error', message: 'Native compact is available on Codex, Cursor, Claude Native, Ollama, Antigravity, OpenRouter, and ALLMODELS — use Handoff on other providers.' });
     return;
   }
   if (provider === 'ollama' && !isChatWorkflow(wf.config) && !wf.config.voiceOperator) {
     await compactOllamaAgent(workflowId, wf, claimGuard);
     return;
   }
-  if (provider === 'openrouter') {
+  if (isHostedApiProvider(provider)) {
     await compactOpenRouter(ws, workflowId, wf, claimGuard, autoDetail, onSuccess);
     return;
   }

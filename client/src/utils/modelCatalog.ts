@@ -27,6 +27,8 @@ export interface ModelCatalogs {
   openrouterModels?: string[];
   openrouterLabels?: Record<string, string>;
   openrouterPinned?: boolean;
+  // ALLMODELS: the saved favorite model names. Any other name can be typed.
+  allmodelsModels?: string[];
 }
 
 const STATIC_CLAUDE_MODELS: ModelName[] = [...CLAUDE_MODELS] as ModelName[];
@@ -57,6 +59,7 @@ export function modelsForProvider(provider: ProviderName, c: ModelCatalogs): Mod
   if (provider === 'deepseek') return (c.deepseekModels ?? []) as ModelName[];
   if (provider === 'strata') return c.strataModels as ModelName[];
   if (provider === 'lmstudio') return c.lmstudioModels as ModelName[];
+  if (provider === 'allmodels') return (c.allmodelsModels ?? []) as ModelName[];
   if (provider === 'openrouter') return (c.openrouterModels ?? []) as ModelName[];
   return [];
 }
@@ -88,6 +91,7 @@ export function defaultModelForProvider(provider: ProviderName, c: ModelCatalogs
   if (provider === 'lmstudio') return (c.lmstudioModels[0] ?? '') as ModelName;
   // Only a pinned model is a default: the first entry of the whole catalog
   // is an arbitrary model at an arbitrary price.
+  if (provider === 'allmodels') return (c.allmodelsModels?.[0] ?? '') as ModelName;
   if (provider === 'openrouter') return (c.openrouterPinned ? c.openrouterModels?.[0] ?? '' : '') as ModelName;
   return '' as ModelName;
 }
@@ -131,5 +135,6 @@ export function useModelCatalogs(overrides?: Partial<ModelCatalogs>): ModelCatal
     openrouterModels: authStatus?.openrouter?.installedModels ?? [],
     openrouterLabels: authStatus?.openrouter?.installedModelLabels,
     openrouterPinned: authStatus?.openrouter?.modelsPinned === true,
+    allmodelsModels: authStatus?.allmodels?.installedModels ?? [],
   }), [authStatus, claude, codex, cursor, oClaude, oCodex, oCursor]);
 }

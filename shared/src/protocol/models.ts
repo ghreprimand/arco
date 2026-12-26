@@ -826,6 +826,8 @@ export interface AuthStatusByProvider {
   // OpenRouter: loggedIn == an API key is stored or set in the environment.
   // The key itself never leaves the server; `keySource` says where it is.
   openrouter?: AuthStatus;
+  // ALLMODELS: the same meaning as openrouter.
+  allmodels?: AuthStatus;
 }
 
 // Fired on WS connect when the server has detected one or more CLI help

@@ -85,6 +85,7 @@ export const PROVIDER_LABELS: Record<ProviderName, string> = {
   strata: 'Strata (local)',
   deepseek: 'DeepSeek via Xolotl (local, optional)',
   openrouter: 'OpenRouter (API key)',
+  allmodels: 'ALLMODELS (API key)',
 };
 
 export const LOCAL_PROVIDERS: ProviderName[] = ['ollama', 'lmstudio', 'llamacpp', 'strata', 'deepseek'];

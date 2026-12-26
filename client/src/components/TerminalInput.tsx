@@ -1,3 +1,4 @@
+import { isHostedApiProvider } from '@arco/shared';
 import { PendingAttachments } from './composer/PendingAttachments';
 import { useAttachmentUpload } from './composer/useAttachmentUpload';
 import { useClaudeNativeCatalogFor } from '../hooks/useClaudeNativeCatalog';
@@ -622,7 +623,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
       || provider === 'antigravity-cli'
       || (provider === 'claude' && resolvedClaudeTransport === 'native')
       || provider === 'ollama'
-      || provider === 'openrouter'
+      || isHostedApiProvider(provider)
     );
   // §2.1 — Fold is Claude-Native-only (it splices the in-process messages[]).
   const foldVisible = !!onFold && provider === 'claude' && resolvedClaudeTransport === 'native';
@@ -1363,7 +1364,7 @@ export function TerminalInput({ job, researchProject = false, onSend, onCancel, 
                 ? 'Native /compact: Codex summarizes earlier thread history server-side so the next turn starts with a smaller prompt. App-server compact path; far cheaper than a Handoff.'
                 : provider === 'cursor'
                   ? 'Native /compress: Cursor summarizes older conversation context inside the live ACP session. Arco sends the slash command without cluster or north-star prompt prefixes.'
-                : provider === 'openrouter'
+                : isHostedApiProvider(provider)
                   ? 'Ask this model for one summary and save it. Later turns send the summary in place of the older history; the conversation on screen is kept.'
                 : provider === 'ollama'
                   ? 'Compact this Chat request at the start of your next message.'
@@ -2363,12 +2364,12 @@ function ChipPopover({
       label: authStatus?.[provider]?.installedModelLabels?.[id] ?? id,
       subline: 'Loads for the next message · one profile at a time',
     }));
-  } else if (provider === 'openrouter' && (authStatus?.openrouter?.installedModels?.length ?? 0) > 0 && (authStatus?.openrouter?.installedModels?.length ?? 0) <= 40) {
+  } else if (isHostedApiProvider(provider) && (authStatus?.[provider]?.installedModels?.length ?? 0) > 0 && (authStatus?.[provider]?.installedModels?.length ?? 0) <= 40) {
     // Pinned models. The whole catalog is too long for this popover; CONFIG
     // has the searchable field.
-    entries = (authStatus?.openrouter?.installedModels ?? []).map((id) => ({
+    entries = (authStatus?.[provider]?.installedModels ?? []).map((id) => ({
       value: id as ModelName,
-      label: authStatus?.openrouter?.installedModelLabels?.[id] ?? id,
+      label: authStatus?.[provider]?.installedModelLabels?.[id] ?? id,
       subline: id,
     }));
   } else {
