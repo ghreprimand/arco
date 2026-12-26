@@ -5,6 +5,8 @@ and semantic versioning. New entries go under Unreleased; releases appear newest
 
 ## Unreleased
 
+- Show every reply in a cluster conversation after a browser reconnects far behind. A browser that lost its connection while a turn was open, and was then sent few or no saved records, added later text to the reply that was still open. That one reply then stood in for every turn between, so their replies were missing from the conversation and from Show earlier turns, although they were saved. Saved replies are now shown wherever the cached reply does not hold their text, and a reconnect that skips records starts a new reply. Nothing saved on disk is changed.
+
 - Stop Claude Native conversations from failing with "prompt is too long". Arco checks the size of each request, including new tool results, images and PDFs, before sending it. Older history is compacted first when AUTO-COMPACTION allows it; tool results that still do not fit are left out and the agent is told how to read them in smaller parts. When web pages or PDFs the agent asked for together with a local tool overflow the request, Arco leaves those web results out, tells the agent and continues the turn once. Text from one fetched page is limited to an eighth of the model's context, at most 100,000 tokens. If a request cannot be made to fit, a notice explains what to do.
 
 - Resume a rewound Claude Native conversation after a restart with its recent turns and a digest of older ones instead of the whole history, and keep more recent turns when the saved log holds old copies of the cluster task board. Nothing saved on disk is changed.

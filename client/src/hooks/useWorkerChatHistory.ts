@@ -87,10 +87,94 @@ function textOverlap(left: string, right: string): number {
 
 const extent = (row: ChatMessage) => row.eventEndSeq ?? row.eventSeq ?? 0;
 
+const SAVED_ROW_CUT = '[Chat row truncated. The full record remains in saved history.]';
+
+// A cached reply normally holds the text of every saved reply inside its
+// sequence range, and those saved rows are dropped as copies. A browser that
+// missed records while a turn was open (a reconnect that replayed nothing)
+// kept appending later text to the same row, so its range grew across turns
+// whose text it never received. Its text is then two runs: one that follows
+// the row's first record, and one that ends at its last record. The saved
+// rows inside the range are kept, and the cached row is cut to the text they
+// do not supply: text older than the first saved row stays at the row's
+// start, and text newer than the last saved row follows them, still
+// streaming when the row was. Text is left out only where a saved row is
+// found to hold it; where the two runs cannot be told apart, all of it stays.
+function withoutBorrowedRange(group: ChatMessage[], saved: ReadonlySet<ChatMessage>): ChatMessage[] {
+  let pieces: Map<ChatMessage, ChatMessage[]> | undefined;
+  // A saved row the server shortened cannot be compared with cached text.
+  const cut = (row: ChatMessage) => !!row.savedTextLength || row.content.endsWith(SAVED_ROW_CUT);
+  for (let i = 0; i < group.length; i++) {
+    const cached = group[i];
+    const end = extent(cached);
+    if (saved.has(cached) || cached.savedTextLength || end === cached.eventSeq) continue;
+    const inside: ChatMessage[] = [];
+    for (let j = i + 1; j < group.length && group[j].eventSeq! <= end; j++) {
+      if (saved.has(group[j]) && extent(group[j]) <= end) inside.push(group[j]);
+    }
+    const text = cached.content;
+    let cursor = 0;
+    if (!inside.some(row => {
+      if (cut(row)) return false;
+      const at = text.indexOf(row.content, cursor);
+      if (at >= 0) cursor = at + row.content.length;
+      return at < 0;
+    })) continue;
+    const top = Math.max(...inside.map(extent));
+    const startCovered = inside[0].eventSeq === cached.eventSeq;
+    // The run after the row's first record. With the row's start loaded it
+    // is a prefix of the saved text. Otherwise it runs up to the first saved
+    // row found whole, or cannot be told from the later run.
+    let next = startCovered ? 0 : inside.findIndex(row => !cut(row) && text.includes(row.content));
+    const anchored = next >= 0;
+    cursor = anchored && !startCovered ? text.indexOf(inside[next].content) : 0;
+    let before = text.slice(0, cursor);
+    for (; anchored && next < inside.length && !cut(inside[next]); next++) {
+      const part = inside[next].content;
+      if (text.startsWith(part, cursor)) { cursor += part.length; continue; }
+      let same = 0;
+      while (cursor + same < text.length && same < part.length && text[cursor + same] === part[same]) same++;
+      cursor += same;
+      next++;
+      break;
+    }
+    // The run that ends at the row's last record: what follows the last
+    // saved row found whole, or the end of the last saved row.
+    let after = text.slice(cursor);
+    let found = -1;
+    let from = cursor;
+    let previous: ChatMessage | undefined = inside[next - 1];
+    let lead = '';
+    for (const row of inside.slice(Math.max(next, 0))) {
+      const at = cut(row) ? -1 : text.indexOf(row.content, from);
+      if (at >= 0) {
+        if (found < 0) lead = previous?.content.endsWith(text.slice(cursor, at)) ? '' : text.slice(cursor, at);
+        from = found = at + row.content.length;
+      } else if (found < 0) previous = row;
+    }
+    const last = inside[inside.length - 1];
+    if (found >= 0) after = lead + text.slice(found);
+    else if (anchored && !cut(last)) after = after.slice(textOverlap(last.content, after));
+    const kept: ChatMessage[] = [];
+    if (end === top) {
+      // Every later record is inside the saved rows; only older text is new.
+      if (!anchored) before = text;
+      after = '';
+    }
+    if (before.trim()) kept.push({ ...cached, content: before, eventEndSeq: cached.eventSeq, isStreaming: false });
+    if (end > top && (after.trim() || cached.isStreaming)) {
+      kept.push({ ...cached, id: `${cached.id}::after-${top}`, content: after, eventSeq: top + 1, eventEndSeq: end });
+    }
+    (pieces ??= new Map()).set(cached, kept);
+  }
+  return pieces ? group.flatMap(row => pieces.get(row) ?? [row]) : group;
+}
+
 export function mergeWorkerHistory(live: ChatMessage[], earlier: ChatMessage[]): ChatMessage[] {
   if (!earlier.length) return live;
   const other = new Map<string, ChatMessage>();
   const replies = new Map<string, ChatMessage[]>();
+  const saved = new Set(earlier);
   // Old cached duration rows lack an event sequence. Match only that format
   // by its timestamp and text, keeping the cached row ID for the viewport.
   const savedStamps = new Map<string, number>();
@@ -132,10 +216,14 @@ export function mergeWorkerHistory(live: ChatMessage[], earlier: ChatMessage[]):
     if (at === undefined) placed.set(row.id, merged.push(row) - 1);
     else if ((row.eventSeq ?? Infinity) < (merged[at].eventSeq ?? Infinity)) merged[at] = row;
   }
+  const inOrder = (a: ChatMessage, b: ChatMessage) => a.eventSeq! - b.eventSeq! || extent(b) - extent(a)
+    || Number(b.isStreaming) - Number(a.isStreaming) || b.content.length - a.content.length;
   for (const group of replies.values()) {
-    group.sort((a, b) => a.eventSeq! - b.eventSeq! || extent(b) - extent(a) || Number(b.isStreaming) - Number(a.isStreaming) || b.content.length - a.content.length);
+    group.sort(inOrder);
+    const rows = withoutBorrowedRange(group, saved);
+    if (rows !== group) rows.sort(inOrder);
     let current: ChatMessage | undefined;
-    for (const row of group) {
+    for (const row of rows) {
       if (!current) { current = row; continue; }
       if (row.eventSeq! <= extent(current)) {
         if (current.savedTextLength || row.savedTextLength) {

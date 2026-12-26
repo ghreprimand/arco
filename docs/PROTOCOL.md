@@ -144,6 +144,13 @@ its persisted chat (the blank-workers bug - a mid-stream interrupt persisted
 `lastSeq≈head` with no messages, and reconnect replay-since-seq then had nothing
 left to resend).
 
+A batch need not continue from the client's `lastSeq`: a reconnect more than 5000
+records behind gets the recent tail only, and that tail can begin inside a turn.
+When the first record of a batch is not `lastSeq + 1`, the client closes the
+reply row that was open and clears its turn start before ingesting the batch, as
+it does for a `workflow_state_snapshot` with `snapshotOnly`. The snapshot that
+follows restores the turn start.
+
 ```ts
 { type: 'replay_batch', workflowId: string, events: unknown[] }
 ```

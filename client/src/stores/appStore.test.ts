@@ -160,6 +160,35 @@ test('a complete saved answer supersedes a cached prefix or suffix and keeps a n
   assert.deepEqual(mergeWorkerHistory([live], [saved]), [{ ...saved, content: 'one two three four', eventEndSeq: 13, isStreaming: true }]);
 });
 
+test('a cached reply whose range covers turns it never received does not hide their saved replies', () => {
+  // The browser fell behind while turn A was open, was sent no records for
+  // the turns between, and appended the live text of turn C to the same row.
+  const cached = msg('primary-a', 10, { content: 'A1 C2 C3', eventSeq: 10, eventEndSeq: 43, phase: 'passthrough' });
+  const reply = (id: string, content: string, eventSeq: number, eventEndSeq = eventSeq) =>
+    msg(id, eventSeq, { content, eventSeq, eventEndSeq, phase: 'passthrough' });
+  const b = reply('saved-b', 'B1 B2', 20, 22);
+  const c1 = reply('saved-c1', 'C1 ', 40);
+  const c2 = reply('saved-c2', 'C2 ', 41, 42);
+  // The newest pages load first: the start of the cached row is not covered.
+  assert.deepEqual(mergeWorkerHistory([cached], [b, c1, c2]).map(row => [row.eventSeq, row.content]),
+    [[10, 'A1 '], [20, 'B1 B2'], [40, 'C1 '], [41, 'C2 '], [43, 'C3']]);
+  // With its own turn loaded, only the text newer than the saved rows stays.
+  const a = reply('saved-a', 'A1 A2', 10, 11);
+  assert.deepEqual(mergeWorkerHistory([cached], [a, b, c1, c2]).map(row => row.content), ['A1 A2', 'B1 B2', 'C1 ', 'C2 ', 'C3']);
+  // The saved window can end before the live text does: that text follows the
+  // saved rows and keeps streaming, and the part a saved row supplies is left out.
+  const open = { ...cached, isStreaming: true };
+  const tail = (rows: ReturnType<typeof msg>[]) => mergeWorkerHistory([open], rows).map(row => [row.eventSeq, row.content, row.isStreaming]);
+  assert.deepEqual(tail([a, b, c1]), [[10, 'A1 A2', false], [20, 'B1 B2', false], [40, 'C1 ', false], [41, 'C2 C3', true]]);
+  // Without its own turn loaded the two runs cannot be told apart: all of it stays with the live end.
+  assert.deepEqual(tail([b, c1]), [[20, 'B1 B2', false], [40, 'C1 ', false], [41, 'A1 C2 C3', true]]);
+  // A cached first answer that is only a prefix of the saved one is still a copy.
+  assert.deepEqual(mergeWorkerHistory([reply('primary-a', 'A1 ', 10)], [a]), [a]);
+  // A cached row that holds every saved reply in its range stays one row.
+  const whole = { ...cached, content: 'A1 A2B1 B2C1 C2 C3' };
+  assert.deepEqual(mergeWorkerHistory([whole], [a, b, c1, c2]), [whole]);
+});
+
 test('a message recorded more than once in saved history is one row at its first place', () => {
   const sent = msg('peer-sent-m1', 100, { role: 'peer-sent', content: 'note', eventSeq: 14 });
   const repeat = { ...sent, eventSeq: 31 };

@@ -87,6 +87,23 @@ test('a new turn does not append onto the prior turn\'s late bubble', () => {
   assert.deepEqual(passthroughBubbles(wfid), ['late', 'next']);
 });
 
+test('text replayed after skipped records does not join the reply that was open before them', () => {
+  const wfid = 'wf-gap-1';
+  freshJob(wfid);
+  send({ type: 'primary_turn_started', workflowId: wfid, startedAt: 1000, seq: 1 });
+  send({ type: 'primary_text', workflowId: wfid, phase: 'passthrough', text: 'early', seq: 2 });
+  // The browser fell behind here. A reconnect far behind is sent the recent
+  // tail only, and a tail can start inside a later turn.
+  send({ type: 'replay_batch', workflowId: wfid, events: [
+    { type: 'primary_text', workflowId: wfid, phase: 'passthrough', text: 'much ', seq: 9000 },
+    { type: 'primary_text', workflowId: wfid, phase: 'passthrough', text: 'later', seq: 9001 },
+  ] });
+  send({ type: 'workflow_state_snapshot', workflowId: wfid, workers: {}, busy: true, turnStartedAt: 5000, transcriptTail: [], lastSeq: 9001 });
+  send({ type: 'primary_text', workflowId: wfid, phase: 'passthrough', text: ' still', seq: 9002 });
+  const rows = useAppStore.getState().jobs[wfid].messages.filter((m) => m.role === 'assistant');
+  assert.deepEqual(rows.map((m) => [m.content, m.eventSeq, m.eventEndSeq ?? m.eventSeq]), [['early', 2, 2], ['much later still', 9000, 9002]]);
+});
+
 test('older Antigravity handoff events restore the draft without sending or losing existing text', async () => {
  const { useDraftStore } = await import('../stores/draftStore.js');const id='handoff-draft-fixture';freshJob(id);useDraftStore.getState().setDraft(id,'existing text');
  const draft='Read the handoff document at .arco/workflows/fixture/handoffs/handoff.md and continue.';

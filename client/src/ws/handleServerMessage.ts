@@ -110,6 +110,21 @@ function splitPrimaryText(workflowId: string): void {
     ref[phase] = null;
   }
 }
+// Records were skipped between the last one this browser saw and the next one
+// it gets: a reconnect far behind is sent the recent tail only, and a rotated
+// log sends no records at all. Text that follows belongs to a later part of
+// the conversation, so it must not join the reply row that was open when the
+// browser fell behind. That row would then cover the sequence range of turns
+// whose text it never received, and their saved replies would be hidden as
+// copies of it. The state snapshot that follows restores the turn start.
+function closeTextAcrossGap(workflowId: string): void {
+  splitPrimaryText(workflowId);
+  getStreamRef(workflowId).parentTurnId = null;
+  useAppStore.setState((s) => {
+    const job = s.jobs[workflowId];
+    return job?.turnStartedAt === undefined ? s : { jobs: { ...s.jobs, [workflowId]: { ...job, turnStartedAt: undefined } } };
+  });
+}
 // A row that sits between two parts of a turn's text: a question card, its
 // answer (a steer), a peer message or any system row. Text that arrives after
 // one starts a new row below it, so the chat keeps the event order live and on
@@ -1441,6 +1456,7 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
           // snapshot time. On the rotation fallback (snapshotOnly=true) the
           // client's saved lastSeq may have been far behind; force-set so
           // future events line up with the authoritative server counter.
+          if (msg.snapshotOnly === true) closeTextAcrossGap(msg.workflowId);
           if (typeof msg.lastSeq === 'number') {
             store.updateLastSeq(msg.workflowId, msg.lastSeq, msg.snapshotOnly === true);
           }
@@ -1474,6 +1490,11 @@ function handleMessage(msg: ServerMessage, deps: WsDeps): void {
           // the ingest is all-or-nothing (persisted lastSeq can never outrun
           // persisted chat — the blank-workers bug), React batches
           // it into one render, and the debounced persist flushes once.
+          {
+            const first = (msg.events as { seq?: unknown }[]).find((ev) => typeof ev?.seq === 'number')?.seq as number | undefined;
+            const seen = useAppStore.getState().jobs[msg.workflowId]?.lastSeq ?? 0;
+            if (first !== undefined && seen > 0 && first > seen + 1) closeTextAcrossGap(msg.workflowId);
+          }
           whileReplaying(() => { for (const ev of msg.events) {
             const inner = ev as ServerMessage;
             // Defense-in-depth: the server filters embedded workflow_created
